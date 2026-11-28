@@ -1,21 +1,21 @@
 {
   "name": "browser-stable",
-  "version": "5b31ff946309736077f0c4ee23bb85d0a0a1c181",
+  "version": "2ced669bc364aaadc953d5891c0d3edb6f521a00",
   "assets": {},
   "channel": "nixos-26.05",
-  "rev": "5b31ff946309736077f0c4ee23bb85d0a0a1c181",
-  "narHash": "sha256-CiSQ3/bsP5gXG2SQzOgwhqwl9MkBRhQQqJd3YmpaYL4=",
-  "chromium": "158.0.8127.36",
+  "rev": "2ced669bc364aaadc953d5891c0d3edb6f521a00",
+  "narHash": "sha256-Gja9/QSid9d+cZFxkfouWo1V75Sm04sSFXQ9ZpwERXs=",
+  "chromium": "158.0.8127.88",
   "outPaths": {
-    "x86_64-linux": "/nix/store/ixapsxbldzjj79rjjxamn5d5rgcwr20g-ungoogled-chromium-158.0.8127.36",
-    "aarch64-linux": "/nix/store/q2psgq1v7yjm92x22szc0rc3mfsfgnvh-ungoogled-chromium-158.0.8127.36"
+    "x86_64-linux": "/nix/store/nvihj3fmlv96z5l02rd49hdpla4y0biy-ungoogled-chromium-158.0.8127.88",
+    "aarch64-linux": "/nix/store/c5kx6rczmlpp0564qwh2jc8zfxmlqryy-ungoogled-chromium-158.0.8127.88"
   },
   "browsers": {
     "chromium": {
-      "version": "158.0.8127.36",
+      "version": "158.0.8127.88",
       "outPaths": {
-        "x86_64-linux": "/nix/store/54ws4g5cbz5vqwllpvyczbvz2cn4lx85-chromium-158.0.8127.36",
-        "aarch64-linux": "/nix/store/qspai0bmckcw2c2a08n18f88r7xx435i-chromium-158.0.8127.36"
+        "x86_64-linux": "/nix/store/p0frqxc6jrlcxnhy0jk4di8hv691fcry-chromium-158.0.8127.88",
+        "aarch64-linux": "/nix/store/xscvgbapx3ihvj6kc2lqzs9ia1y2qxrk-chromium-158.0.8127.88"
       }
     },
     "google-chrome": {
@@ -37,7 +37,7 @@
     }
   },
   "released": {
-    "at": "2026-11-27T19:30:35.590Z",
+    "at": "2026-11-28T19:33:38.426Z",
     "kind": "seen"
   }
 }
