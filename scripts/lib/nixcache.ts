@@ -1,11 +1,14 @@
-// Would anything from nixpkgs have to be built? The nixpkgs bump's cache
-// check (update.ts): a bump is only offered once every nixpkgs build the
-// flake's packages need is on cache.nixos.org, so users never compile
-// nixpkgs themselves.
+// Would anything from nixpkgs have to be built? The nixpkgs and
+// nixpkgs-stable bumps' cache check (update.ts): a bump is only offered once
+// every nixpkgs build it needs is on cache.nixos.org, so users never compile
+// nixpkgs themselves and the NixOS-stable checks' harness tools don't time
+// out building from source.
 //
 // "Ours" can't be told from a derivation, so it's measured: the same
 // working tree is walked twice, at main's nixpkgs (the baseline) and at the
-// bumped one. A walk starts at every packages.<system>.* output and asks
+// bumped one. A walk starts at the chosen set's outputs (packages.<system>.*
+// for the main bump; legacyPackages.<system>.stable, .stableChecks and
+// .stableSmokeTools for nixpkgs-stable) and asks
 // cache.nixos.org for each output it needs; whatever isn't there must be
 // built, and its own inputs are walked in turn, the way Nix decides what to
 // build. At the baseline, what must be built is the flake's own work
@@ -118,15 +121,19 @@ export const showWith = (budget: Budget): Show => (paths) => {
 };
 
 /** Which outputs a check covers: the flake's packages, or the NixOS-stable
- * set (legacyPackages.<system>.stable). */
-export type Tops = "packages" | "stable";
-const attrOf = (system: string, tops: Tops) => (tops === "packages" ? `.#packages.${system}` : `.#legacyPackages.${system}.stable`);
+ * packages, their checks and their runner smoke tools evaluated in one call
+ * ("stableAll"). */
+export type Tops = "packages" | "stableAll";
+const attrOf = (system: string, tops: Tops) => (tops === "packages" ? `.#packages.${system}` : `.#legacyPackages.${system}`);
+const applyOf = (tops: Tops) => (tops === "stableAll"
+  ? "l: let d = s: map (p: p.drvPath) (builtins.attrValues s); in d l.stable ++ d l.stableChecks ++ d l.stableSmokeTools"
+  : "ps: map (p: p.drvPath) (builtins.attrValues ps)");
 
 /** The .drv of every output of that set of the flake in ROOT, as it is on
  * disk now (flake.lock and versions/ included). Evaluating writes them to
  * the store. */
 export function topsOf(system: string, dir = ROOT, budget = unlimited(), tops: Tops = "packages"): string[] {
-  const json = run("nix", ["eval", "--json", attrOf(system, tops), "--apply", "ps: map (p: p.drvPath) (builtins.attrValues ps)"],
+  const json = run("nix", ["eval", "--json", attrOf(system, tops), "--apply", applyOf(tops)],
     { cwd: dir, timeout: budget.left(NIX_TIMEOUT_MS) });
   return [...new Set<string>(JSON.parse(json))].sort();
 }

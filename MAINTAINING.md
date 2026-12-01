@@ -80,8 +80,11 @@ listed in `PROBLEMS` in `scripts/ci/issues.ts`. These seven need explaining:
 
 **`bump-waiting`.** The nixpkgs bump, the NixOS stable pin
 (`versions/nixpkgs-stable.json`) and the browser pins each wait while
-cache.nixos.org doesn't have their builds yet. The nixpkgs bump also waits
-while the packages don't evaluate at the new revision. The nixpkgs and
+cache.nixos.org doesn't have their builds yet (including the NixOS-stable
+checks and their runner smoke tools for `versions/nixpkgs-stable.json`). The
+nixpkgs bump also waits
+while the packages don't evaluate at the new revision, and the NixOS stable
+pin while its packages, checks or smoke tools don't. The nixpkgs and
 browser-pin issues name the builds that aren't on cache.nixos.org yet (held
 up by a Hydra failure, say, or an aarch64 build that's behind), or say the
 cache couldn't be checked; the NixOS stable pin's gives only the first line
