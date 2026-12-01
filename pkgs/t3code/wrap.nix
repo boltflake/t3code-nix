@@ -124,6 +124,9 @@ let
       electron ? null,
       # Every provider this t3code supports: driver name -> package.
       availableProviders,
+      # Drivers this channel's t3code no longer has, driver -> why
+      # (gone-providers.nix).
+      goneProviders ? { },
       providers ? builtins.attrNames availableProviders,
       excludeProviders ? [ ],
       previewBrowser,
@@ -157,6 +160,7 @@ let
       helper = import ./select-providers.nix {
         inherit lib;
         available = availableProviders;
+        gone = goneProviders;
       };
       selected = helper.select { inherit providers excludeProviders; };
       # The update notice's bundled providers (desktop app): package name ->
@@ -368,6 +372,9 @@ let
         unwrapped = app;
         electron = app.passthru.electron or null;
         providers = selected;
+        # Every provider this t3code supports (the smoke test's and the
+        # doctor's list).
+        inherit availableProviders;
         acpRuntimes = runtimeNames;
         previewBrowser = if withPreviewBrowser then previewBrowser else null;
         cliPreviewBrowser = if withCli && withPreviewBrowser then cliPreviewBrowser else null;

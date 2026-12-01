@@ -91,7 +91,9 @@ in
           (`claude-code`, `cursor-agent`, `kiro-cli`). `null` keeps the
           package's own set: all ten for `t3code`, the four free ones for
           `t3code-free`. A misspelt name fails the build with the nearest
-          match. Applies as an override of `package` (and of the CLI), so
+          match. Nightlies from 0.1.14-nightly.20261201.5530 on have no
+          `grok` (asking for it is an error; excluding it does nothing). Applies as an override of
+          `package` (and of the CLI), so
           `package` must be one of this flake's `t3code*` or `t3*` packages
           with providers.
         '';

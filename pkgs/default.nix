@@ -75,12 +75,12 @@ let
     chrome-headless-shell = previewBrowser "t3code";
     chrome-headless-shell-nightly = previewBrowser "t3code-nightly";
 
-    # T3 Code with every provider it supports (see providers.nix) and its
-    # preview browser
-    t3 = wrap self.t3-unwrapped "t3";
-    t3-nightly = wrap self.t3-unwrapped-nightly "t3-nightly";
-    t3code = wrap self.t3code-unwrapped "t3code";
-    t3code-nightly = wrap self.t3code-unwrapped-nightly "t3code-nightly";
+    # T3 Code with every provider its channel supports (see providers.nix,
+    # gone-providers.nix) and its preview browser
+    t3 = wrap self.t3-unwrapped "t3" "latest";
+    t3-nightly = wrap self.t3-unwrapped-nightly "t3-nightly" "nightly";
+    t3code = wrap self.t3code-unwrapped "t3code" "latest";
+    t3code-nightly = wrap self.t3code-unwrapped-nightly "t3code-nightly" "nightly";
 
     # The same with the free providers only and no preview browser: nothing
     # unfree in the closure, so the binary cache can hold all of it.
@@ -91,7 +91,7 @@ let
     doctor = callPackage ./doctor/package.nix {
       inherit (self) t3code t3;
       inherit nixpkgs;
-      availableProviders = providers;
+      availableProviders = providersFor "latest" self.t3-unwrapped.version;
       cache = import ../lib/cache.nix;
     };
 
@@ -144,13 +144,14 @@ let
   previewBrowser =
     pin: callPackage ./chrome-headless-shell/package.nix { inherit ((versions.load pin)) browser; };
   wrap =
-    unwrapped: pin:
+    unwrapped: pin: channel:
     callPackage ./t3code/wrap.nix (
       {
         inherit unwrapped;
         # Passed, or callPackage would fill it with nixpkgs' `electron`.
         electron = null;
-        availableProviders = providers;
+        availableProviders = providersFor channel unwrapped.version;
+        goneProviders = goneFor channel unwrapped.version;
         previewBrowser = previewBrowser pin;
       }
       // (cliFor.${pin} or { })
@@ -168,6 +169,17 @@ let
     };
   };
   providers = import ./t3code/providers.nix set;
+  # The drivers a channel's T3 Code at `version` no longer has, driver ->
+  # why, and its providers: providers.nix's, less those.
+  goneFor =
+    channel: version:
+    lib.mapAttrs (_: e: e.why) (
+      lib.filterAttrs (
+        _: e: builtins.compareVersions version e.since >= 0
+      ) (import ./t3code/gone-providers.nix).${channel}
+    );
+  providersFor =
+    channel: version: builtins.removeAttrs providers (builtins.attrNames (goneFor channel version));
   # The `-free` variants. The name stays on a later `.override { providers =
   # … }`, even one that adds an unfree provider: the name says where it
   # started, `passthru.providers` what it bundles.
@@ -175,8 +187,8 @@ let
     pkg:
     pkg.override {
       providers = builtins.filter (
-        driver: !builtins.elem (lib.getName providers.${driver}) (import ./unfree.nix)
-      ) (builtins.attrNames providers);
+        driver: !builtins.elem (lib.getName pkg.availableProviders.${driver}) (import ./unfree.nix)
+      ) (builtins.attrNames pkg.availableProviders);
       withPreviewBrowser = false;
       variant = "-free";
     };

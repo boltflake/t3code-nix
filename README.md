@@ -208,8 +208,8 @@ in **GitHub Releases** (one per latest T3 Code release), in
 | Package | What it is |
 | --- | --- |
 | `t3code` (default) | Desktop app (latest channel) with all ten providers and the preview browser; free parts come from the [binary cache](#binary-cache), unfree ones are fetched from their vendors |
-| `t3code-nightly` | Desktop app (nightly channel; the app itself isn't cached) |
-| `t3` / `t3-nightly` | Headless CLI and server, with all ten providers |
+| `t3code-nightly` | Desktop app (nightly channel; the app itself isn't cached), with its release's providers |
+| `t3` / `t3-nightly` | Headless CLI and server, with all ten providers (nine on nightlies without `grok`, see [Agent providers](#agent-providers)) |
 | `t3code-free`, `t3-free` | Latest app and CLI with only the four free providers (`codex`, `fx`, `opencode`, `pi`) and no preview browser, served ready-made from the binary cache |
 | `t3code-unwrapped`, `t3-unwrapped` (+ `-nightly`) | App and CLI without providers or the preview browser |
 | `chrome-headless-shell` (+ `-nightly`) | Pinned headless Chrome used for HTML previews, patched for NixOS (unfree) |
@@ -228,6 +228,11 @@ Provider names: `codex`, `claudeAgent` (`claude`, `claude-code`), `cursor`
 (`cursor-agent`), `grok`, `fx`, `opencode`, `antigravity`, `kiro`
 (`kiro-cli`), `muse`, `pi`. Sign-in is handled per provider (via each CLI's
 login command or from T3 Code).
+
+Nightlies from 0.1.14-nightly.20261201.5530 on bundle nine: T3 Code dropped
+its `grok` driver there (Grok Build runs through the `cursor` provider). With
+such a package, `excludeProviders = [ "grok" ]` does nothing and
+`providers = [ "grok" ]` is an error. The `grok` package itself is still here.
 
 | Package | What it is |
 | --- | --- |

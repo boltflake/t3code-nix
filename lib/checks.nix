@@ -189,9 +189,13 @@ let
   guard = import ./guard.nix { inherit lib; };
   # t3code driver id -> the bundled package that provides it.
   drivers = import ../pkgs/t3code/providers.nix packages;
-  expected = builtins.toFile "t3-expected-providers.json" (
-    builtins.toJSON (lib.mapAttrs (_: p: p.version) drivers)
-  );
+  # What a wrapped t3's smoke expects: its channel's drivers (providers.nix
+  # less gone-providers.nix's), at their versions.
+  expected =
+    t3:
+    builtins.toFile "${t3.name}-expected-providers.json" (
+      builtins.toJSON (lib.mapAttrs (_: p: p.version) t3.availableProviders)
+    );
   # Just the smoke script and its one helper, so changes elsewhere in scripts/
   # don't rerun the smoke tests.
   smokeScripts = runCommand "t3-smoke-scripts" { } ''
@@ -213,7 +217,7 @@ let
         FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
       }
       ''
-        node ${smokeScripts}/t3-smoke.ts ${t3}/bin/t3 ${expected} ${t3.previewBrowser.platform} ${t3.previewBrowser.version}
+        node ${smokeScripts}/t3-smoke.ts ${t3}/bin/t3 ${expected t3} ${t3.previewBrowser.platform} ${t3.previewBrowser.version}
         touch $out
       '';
 
@@ -893,6 +897,69 @@ let
       "a package in excludeProviders is an error" = fails (pick {
         excludeProviders = [ packages.grok ];
       });
+      # gone-providers.nix: a channel's packages from a driver's `since` on
+      # leave it out (the stable set has no nightly packages).
+      "a channel leaves out the drivers its t3code no longer has" =
+        let
+          gone = import ../pkgs/t3code/gone-providers.nix;
+          check =
+            ch: p:
+            let
+              left = builtins.attrNames (
+                lib.filterAttrs (_: e: builtins.compareVersions p.unwrapped.version e.since >= 0) gone.${ch}
+              );
+            in
+            builtins.attrNames p.availableProviders == builtins.attrNames (builtins.removeAttrs drivers left)
+            && map lib.getName p.providers == map lib.getName (builtins.attrValues p.availableProviders);
+        in
+        builtins.all (check "latest") [
+          packages.t3
+          packages.t3code
+        ]
+        && builtins.all (check "nightly") (
+          builtins.filter (p: p != null) [
+            (packages.t3-nightly or null)
+            (packages.t3code-nightly or null)
+          ]
+        )
+        && packages.t3.availableProviders ? grok;
+      "excluding a gone driver does nothing; asking for one is an error that says why" =
+        let
+          helper = import ../pkgs/t3code/select-providers.nix {
+            inherit lib;
+            available = builtins.removeAttrs drivers [ "grok" ];
+            gone.grok = "the reason";
+          };
+          sel = args: map lib.getName (helper.select ({ excludeProviders = [ ]; } // args));
+          all = builtins.attrNames (builtins.removeAttrs drivers [ "grok" ]);
+        in
+        sel {
+          providers = all;
+          excludeProviders = [ "grok" ];
+        } == sel { providers = all; }
+        &&
+          sel {
+            providers = [ "codex" ];
+            excludeProviders = [ "grok" ];
+          } == [ "codex" ]
+        && fails (sel {
+          providers = [ "grok" ];
+        })
+        && fails (sel {
+          providers = [
+            "codex"
+            "grok"
+          ];
+        })
+        && fails (
+          helper.named {
+            providers = [ "grok" ];
+            excludeProviders = [ ];
+          }
+        )
+        &&
+          helper.goneMessage "grok"
+          == ''t3code: "grok" isn't a provider of this T3 Code release: the reason. The providers are: ${lib.concatStringsSep ", " all}. See the README, "Agent providers".'';
       "the error suggests the nearest name" =
         lib.hasInfix ''unknown provider "codx"; did you mean "codex"?'' (unknown "codx")
         && lib.hasInfix ''did you mean "claude"?'' (unknown "Claud")
@@ -1147,6 +1214,13 @@ let
         channel = "nightly";
         cli.enable = true;
       };
+      # Its CLI bundles the app's providers: t3-nightly's own, unless the two
+      # nightly pins differ in a driver gone-providers.nix lists.
+      nightlyCli =
+        if packages ? t3-nightly then
+          packages.t3-nightly.override { inherit (packages.t3code-nightly) providers; }
+        else
+          null;
       picked = system self.nixosModules.default {
         enable = true;
         providers = [
@@ -1950,7 +2024,7 @@ let
         && !builtins.elem packages.t3code off.environment.systemPackages;
       "channel = nightly installs t3code-nightly, and cli.enable t3-nightly" =
         builtins.elem (packages.t3code-nightly or null) nightly.environment.systemPackages
-        && builtins.elem (packages.t3-nightly or null) nightly.environment.systemPackages
+        && builtins.elem nightlyCli nightly.environment.systemPackages
         && installed nightly "t3code" == [ ];
       "channel = \"latest\" is the default, and \"stable\" isn't a channel" =
         real.programs.t3code.channel == "latest"
@@ -1985,8 +2059,28 @@ let
         && packages.t3-unwrapped.pname == "t3-unwrapped"
         && packages.t3-unwrapped.version == (pinOf "t3").version;
       "no CLI unless cli.enable" = installed real "t3" == [ ];
+      # The doctor's providers are what the build's T3 Code supports: the
+      # app's when it's installed, else the CLI's (they differ while a
+      # channel's two pins differ in a driver gone-providers.nix lists).
+      "the doctor lists the installed app's providers, or on a server-only host the CLI's" =
+        let
+          names = c: builtins.attrNames (doctorOf c).channelProviders;
+          nightlyServer = system self.nixosModules.default {
+            channel = "nightly";
+            server.enable = true;
+            server.users = [ "u" ];
+          };
+        in
+        names real == builtins.attrNames packages.t3code.availableProviders
+        && (
+          !(packages ? t3-nightly)
+          || (
+            names nightly == builtins.attrNames packages.t3code-nightly.availableProviders
+            && names nightlyServer == builtins.attrNames packages.t3-nightly.availableProviders
+          )
+        );
       "cli.enable installs the CLI package, with its completions" =
-        map (p: p.drvPath) (installed nightly "t3-nightly") == [ (packages.t3-nightly or null).drvPath ];
+        map (p: p.drvPath) (installed nightly "t3-nightly") == [ nightlyCli.drvPath or null ];
       "providers and excludeProviders pick the app's and the CLI's providers" =
         providersOf picked "t3code" == [ [ "codex" ] ] && providersOf picked "t3" == [ [ "codex" ] ];
       "they override whatever package is" =

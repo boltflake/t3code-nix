@@ -181,7 +181,10 @@ the checks, the updater and the docs treat it like the others.
    `pkgs/t3code/providers.nix` lists exactly those drivers, and the t3
    smoke test fails when T3 Code has one that isn't there. The package is
    named after the vendor's program (`claude-code`, `kiro-cli`), and
-   `providers.nix` maps T3 Code's driver name to it.
+   `providers.nix` maps T3 Code's driver name to it. When a channel's
+   T3 Code drops a driver (its smoke test reports it `gone`), list it for
+   that channel in `pkgs/t3code/gone-providers.nix`, with why; remove the
+   provider once no channel has it.
 2. **The vendor's prebuilt release, as shipped.** No package is built
    from source or from npm (the one build tool compiled is wrap-buddy, for
    opencode). The package installs the vendor's own Linux build

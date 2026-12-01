@@ -19,7 +19,8 @@
   t3code,
   t3,
   cache,
-  # Every provider by t3code driver name (pkgs/t3code/providers.nix).
+  # Every provider by t3code driver name (pkgs/t3code/providers.nix), for
+  # a build whose app and CLI don't say: theirs (their channel's) win.
   availableProviders,
   # T3 Code's release channel: "latest" or "nightly".
   channel ? "latest",
@@ -85,6 +86,25 @@ let
     pi = "pi";
   };
   plain = p: builtins.unsafeDiscardStringContext (toString p);
+  # The providers this build's T3 Code supports (its channel's, at its
+  # release): the installed app's (inside nixGL's wrapper if there is one),
+  # else the CLI's (a server-only host runs only the CLI), else the given
+  # ones. The two can differ while a channel's app and CLI pins do.
+  fromApp = (if appInner != null then appInner else t3code).passthru.availableProviders or null;
+  fromCli = t3.passthru.availableProviders or null;
+  firstOf = lib.findFirst (x: x != null) availableProviders;
+  channelProviders = firstOf (
+    if appInstalled then
+      [
+        fromApp
+        fromCli
+      ]
+    else
+      [
+        fromCli
+        fromApp
+      ]
+  );
   # The bundled packages by name: a provider bundled from another build
   # (`providers = [ pkgs.codex … ]`) is described as that build. One bundled
   # under another name (say a `claude-code-bin`) isn't matched to its driver
@@ -105,7 +125,7 @@ let
         "${driver} ${name} - - ${commands.${driver}}\n"
       else
         "${driver} ${lib.getName p} ${lib.getVersion p} ${plain p} ${commands.${driver}}\n"
-    ) availableProviders
+    ) channelProviders
   );
   # The desktop app's Electron (lib/electron.nix): which, and why.
   e = t3code.passthru.electron or null;
@@ -208,6 +228,7 @@ doctor.overrideAttrs (old: {
     # The app it was built for (module-eval checks which set it came from).
     inherit
       commands
+      channelProviders
       t3code
       cliInstalled
       appTelemetry
