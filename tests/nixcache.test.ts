@@ -254,3 +254,17 @@ test("parseShow: a fixed output's hash as SRI from either layout, and never-subs
   assert.equal(get("b").hash, "sha256-qqqq");
   assert.deepEqual(["c", "d", "e"].map((k) => !!get(k).local), [true, true, false]);
 });
+
+test("compare: a check's uncached nixpkgs harness tool is reported missing, and passes once cached", async () => {
+  const g = new Graph();
+  const nodeOld = g.add("nodejs-26.13.1", [], { tag: "a" });
+  const nodeNew = g.add("nodejs-26.14.0", [], { tag: "b" });
+  const checkOld = g.add("stable-t3-smoke", [[nodeOld, ["out"]]], { tag: "a" });
+  const checkNew = g.add("stable-t3-smoke", [[nodeNew, ["out"]]], { tag: "b" });
+  const missing = await compare({ "aarch64-linux": [checkOld.path] }, { "aarch64-linux": [checkNew.path] },
+    g.show, cache(new Set(outs(nodeOld))));
+  assert.deepEqual(missing, { missing: ["aarch64-linux: nodejs-26.14.0"], unknown: [] });
+  const cached = await compare({ "aarch64-linux": [checkOld.path] }, { "aarch64-linux": [checkNew.path] },
+    g.show, cache(new Set(outs(nodeOld, nodeNew))));
+  assert.deepEqual(cached, { missing: [], unknown: [] });
+});

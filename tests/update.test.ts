@@ -3,7 +3,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as u from "../scripts/update.ts";
@@ -12,6 +12,7 @@ import { Fake } from "./fake-gh.ts";
 import { requiredAssets, select } from "../shared/channels.ts";
 import { GITHUB, highestTag } from "../shared/sources.ts";
 import { io, VENDORS } from "../scripts/lib/vendors.ts";
+import { Budget } from "../scripts/lib/nixcache.ts";
 import { clearFetched, timing, type Pin } from "../scripts/lib/util.ts";
 
 let dir: string;
@@ -810,9 +811,92 @@ test("nixpkgs-stable: on-main always; moves when due and cached; waits otherwise
     r = await go(hist(30));
     assert.deepEqual([r.changed, kinds(r)], [[], ["on-main"]], "at the channel's revision: nothing to say, never pass");
     assert.ok(!kinds(r).includes("pass"));
+    // Evaluation or check failure: waits (with stderr detail) and opens bump-waiting after 14 days.
+    released.delete("nixos-26.11");
+    pinFile("a".repeat(40));
+    u.stableBumper.check = async () => { throw Object.assign(new Error("nix failed"), { stderr: "error: attribute 'nodejs_26' missing\n" }); };
+    r = await go(hist(8));
+    assert.deepEqual([r.changed, kinds(r)], [[], ["on-main", "waiting"]]);
+    assert.match(r.observations[1].detail, /couldn't check the move\nerror: attribute 'nodejs_26' missing/);
+    r = await go(hist(15));
+    assert.deepEqual([r.changed, kinds(r)], [[], ["on-main", "waiting", "bump-waiting"]]);
+    assert.doesNotMatch(r.observations[2].detail, /nodejs_26/, "bump-waiting keeps only the first line");
   } finally {
     Object.assign(ch, { rev: real.rev, released: real.released, prefetch: real.prefetch });
     u.stableBumper.check = real.check;
+  }
+});
+
+test("stableBumper.check: swaps pin via staged backup, compares both pins, and restores on success or throw", async () => {
+  const real = { tops: u.stableBumper.tops, compare: u.stableBumper.compare };
+  const versionsDir = join(dir, "versions");
+  mkdirSync(versionsDir);
+  const pinPath = join(versionsDir, "nixpkgs-stable.json");
+  const curText = `${JSON.stringify({ name: "nixpkgs-stable", version: "a".repeat(40), assets: {}, channel: "nixos-26.05", rev: "a".repeat(40), narHash: "sha256-old" }, null, 2)}\n`;
+  const nextPin = { name: "nixpkgs-stable", version: "b".repeat(40), assets: {}, channel: "nixos-26.11", rev: "b".repeat(40), narHash: "sha256-new" };
+  const revOnDisk = () => JSON.parse(readFileSync(pinPath, "utf8")).rev as string;
+  try {
+    // Happy path: evaluates current then proposed pin; restores original bytes before compare.
+    writeFileSync(pinPath, curText);
+    const seen: string[] = [];
+    let compared: [Record<string, string[]>, Record<string, string[]>, string] | null = null;
+    u.stableBumper.tops = () => {
+      const r = revOnDisk();
+      seen.push(r);
+      return { "aarch64-linux": [r] };
+    };
+    u.stableBumper.compare = async (base, next) => {
+      compared = [base, next, revOnDisk()];
+      return { missing: ["aarch64-linux: nodejs-26.14.0"], unknown: [] };
+    };
+    const v = await u.stableBumper.check(dir, new Budget(60_000), nextPin, curText);
+    assert.deepEqual(v, { missing: ["aarch64-linux: nodejs-26.14.0"], unknown: [] });
+    assert.deepEqual(seen, ["a".repeat(40), "b".repeat(40)]);
+    assert.deepEqual(compared, [{ "aarch64-linux": ["a".repeat(40)] }, { "aarch64-linux": ["b".repeat(40)] }, "a".repeat(40)]);
+    assert.equal(readFileSync(pinPath, "utf8"), curText, "pin restored after check");
+    assert.deepEqual(readdirSync(versionsDir), ["nixpkgs-stable.json"], "no leftover backup/temp files");
+
+    // Any failure evaluating the proposed pin rejects with the same error and restores the pin.
+    seen.length = 0;
+    const boom = Object.assign(new Error("nix failed"), { status: 1, stderr: "error: attribute 'nodejs_26' missing" });
+    u.stableBumper.tops = () => {
+      const r = revOnDisk();
+      seen.push(r);
+      if (r === "b".repeat(40)) throw boom;
+      return { "aarch64-linux": ["ok"] };
+    };
+    await assert.rejects(u.stableBumper.check(dir, new Budget(60_000), nextPin, curText), (e) => e === boom);
+    assert.deepEqual(seen, ["a".repeat(40), "b".repeat(40)]);
+    assert.equal(readFileSync(pinPath, "utf8"), curText);
+    assert.deepEqual(readdirSync(versionsDir), ["nixpkgs-stable.json"]);
+
+    // Staged backup rename: restoration never opens the live pin for a truncating write
+    // (succeeds even if the installed pin is read-only) and leaves no temp/backup files.
+    if (process.getuid?.() !== 0) {
+      u.stableBumper.tops = () => {
+        if (revOnDisk() === "b".repeat(40)) {
+          chmodSync(pinPath, 0o444);
+          throw new Error("eval failed");
+        }
+        return { "aarch64-linux": ["ok"] };
+      };
+      await assert.rejects(u.stableBumper.check(dir, new Budget(60_000), nextPin, curText), /eval failed/);
+      assert.equal(readFileSync(pinPath, "utf8"), curText, "backup rename restores read-only pin");
+      assert.deepEqual(readdirSync(versionsDir), ["nixpkgs-stable.json"], "no leftover backup/temp files");
+
+      // Atomic pin swap: if staging or installing fails, the existing pin bytes remain intact.
+      u.stableBumper.tops = () => ({ "aarch64-linux": ["ok"] });
+      chmodSync(versionsDir, 0o555);
+      try {
+        await assert.rejects(u.stableBumper.check(dir, new Budget(60_000), nextPin, curText), /EACCES/);
+        assert.equal(readFileSync(pinPath, "utf8"), curText, "original pin untouched when swap fails");
+      } finally {
+        chmodSync(versionsDir, 0o755);
+      }
+      assert.deepEqual(readdirSync(versionsDir), ["nixpkgs-stable.json"]);
+    }
+  } finally {
+    Object.assign(u.stableBumper, real);
   }
 });
 

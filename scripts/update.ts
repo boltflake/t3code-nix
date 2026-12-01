@@ -32,11 +32,12 @@
 //   on-main          the nixpkgs revision main locks (lets a nixpkgs test
 //                    failure at exactly that revision close, and a
 //                    bump-waiting issue opened at another revision)
-//   waiting          a nixpkgs bump was due but isn't offered yet: something
-//                    from nixpkgs isn't on cache.nixos.org, or couldn't be
-//                    checked (a note in the run's summary)
-//   bump-waiting     the same, with flake.lock unchanged on main for more
-//                    than 14 days (an issue)
+//   waiting          a nixpkgs or nixpkgs-stable bump was due but isn't
+//                    offered yet: something from nixpkgs isn't on
+//                    cache.nixos.org, or couldn't be checked (a note in
+//                    the run's summary)
+//   bump-waiting     the same, with flake.lock or versions/nixpkgs-stable.json
+//                    unchanged on main for more than 14 days (an issue)
 //   waiting          also a browser pin declining a move (lib/browserpins.ts;
 //                    closes only resolve-failed)
 //   browser-waiting  a browser pin's move held by chromium or google-chrome
@@ -64,7 +65,7 @@
 // reported `held` are resolved once more without skipping, and that second
 // pass replaces the first's report for them (candidate.ts still drops held
 // inputs if upstream moved something new in between).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { appendPage, classify, decisive, fillRules, isComplete, select, type Repository } from "../shared/channels.ts";
@@ -78,7 +79,7 @@ import { electronPin } from "./lib/electron.ts";
 import { activeChannels, CHANNELS, pairOf, type Reader } from "./lib/electron-fallback.ts";
 import { buildGithubPin } from "./lib/pin-github.ts";
 import { buildVendorPin, Skip, VENDORS } from "./lib/vendors.ts";
-import { currentPin, fail, Failed, getJson, nixpkgsRev, ROOT, run, sameBytes, settleReleased, tryRun, UA, UNVERIFIED, VERSIONS, writeJson, type FetchJson, type Pin } from "./lib/util.ts";
+import { currentPin, fail, Failed, getJson, nixpkgsRev, rewriteJson, ROOT, run, sameBytes, settleReleased, tryRun, UA, UNVERIFIED, VERSIONS, writeJson, type FetchJson, type Pin } from "./lib/util.ts";
 
 export const INCOMPLETE_GRACE_MS = 60 * 60 * 1000;
 
@@ -643,25 +644,41 @@ export async function maybeBump(report: Report, held: Set<string>, now: Date, h:
  * toggle's libraries): moved by the main bump's rules (each new T3 Code on
  * the latest channel, at least weekly, counted from its own file), and at once when a
  * newer NixOS release is out of beta; to the newest revision of the newest
- * released channel, only once the stable set needs nothing cache.nixos.org
- * lacks. Like the browser pins it reports `on-main` for main's revision and
- * `waiting` when it declines a move, never `pass`; `bump-waiting` after 14
- * days. Its own input, so holds and retries are the usual ones. */
+ * released channel, only once the stable packages, their checks and their
+ * runner smoke tools need nothing cache.nixos.org lacks. Like the browser
+ * pins it reports `on-main` for main's revision and `waiting` when it
+ * declines a move, never `pass`; `bump-waiting` after 14 days. Its own
+ * input, so holds and retries are the usual ones. */
 export const STABLE_PIN = "nixpkgs-stable";
 type StablePin = Pin & { channel: string; rev: string; narHash: string };
-/** The cache check for a move: the stable set at the current pin against
- * the stable set at the proposed one (the pin file swapped in and put back).
- * Tests replace it. */
+/** The cache check for a move: the NixOS-stable packages, their checks and
+ * their runner smoke tools at the current pin against the proposed one (the
+ * original pin staged to a sibling backup, the proposed pin installed
+ * atomically, and the backup renamed back in `finally`). If the set doesn't
+ * evaluate at the proposed pin, the move isn't offered (passing tests don't
+ * show the cache has everything, and the failure may be passing) and waits.
+ * Tests replace `tops`, `compare`, or `check`. */
 export const stableBumper = {
+  tops: (dir: string, budget: Budget) => allTops(dir, budget, "stableAll"),
+  compare: (base: Record<string, string[]>, next: Record<string, string[]>, budget: Budget) => compare(base, next, null, undefined, budget),
   async check(dir: string, budget: Budget, pin: StablePin, current: string) {
     const path = join(dir, "versions", `${STABLE_PIN}.json`);
-    const base = allTops(dir, budget, "stable");
-    writeFileSync(path, `${JSON.stringify(pin, null, 2)}\n`);
+    const backup = `${path}.${process.pid}.orig`;
+    const base = stableBumper.tops(dir, budget);
+    let next: Record<string, string[]>;
+    let swapped = false;
     try {
-      return await compare(base, allTops(dir, budget, "stable"), null, undefined, budget);
+      // Stage the original bytes on the same filesystem before swapping so
+      // restoration is a pure rename (no allocation, no truncating write).
+      writeFileSync(backup, current);
+      rewriteJson(path, pin);
+      swapped = true;
+      next = stableBumper.tops(dir, budget);
     } finally {
-      writeFileSync(path, current);
+      if (swapped) renameSync(backup, path);
+      else rmSync(backup, { force: true });
     }
+    return await stableBumper.compare(base, next, budget);
   },
 };
 /** The resolve job's NixOS-stable observations, about main's checkout:
@@ -765,7 +782,8 @@ export async function maybeBumpStable(report: Report, held: Set<string>, now: Da
     const c = report.changed.find((x) => x.name === STABLE_PIN);
     if (c) c.why = why;
   } catch (e: any) {
-    return waiting(rev, `couldn't check the move: ${String(e?.message ?? e).split("\n").slice(-3).join(" ")}`, true);
+    const detail = String(e?.stderr || e?.message || e).trim().split("\n").slice(-5).join("\n");
+    return waiting(rev, `couldn't check the move\n${detail}`, true);
   }
 }
 
