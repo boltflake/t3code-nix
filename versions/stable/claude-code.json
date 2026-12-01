@@ -1,20 +1,20 @@
 {
   "name": "claude-code",
-  "version": "2.1.333",
+  "version": "2.1.334",
   "assets": {
     "x86_64-linux": {
-      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.333/linux-x64/claude",
-      "hash": "sha256-2LTrhbffVEpy1pB3kEjsXv9gwUdfAM3U9z0MRzY0lns=",
-      "checksumSource": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.333/manifest.json"
+      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.334/linux-x64/claude",
+      "hash": "sha256-OPibWszgxljNAUWttTsnvNJvoEbwaNhY8t+YyfBGewU=",
+      "checksumSource": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.334/manifest.json"
     },
     "aarch64-linux": {
-      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.333/linux-arm64/claude",
-      "hash": "sha256-mPu2ZFcSEHaGz/xYE7HPkEhhHr9bfcwv6EPOv5X/dbI=",
-      "checksumSource": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.333/manifest.json"
+      "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.334/linux-arm64/claude",
+      "hash": "sha256-oVwArkP2FSXZggujt8cjCTIo3LXtJsEoXKl2D3yVrfk=",
+      "checksumSource": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.334/manifest.json"
     }
   },
   "released": {
-    "at": "2026-11-30T22:34:30.000Z",
+    "at": "2026-12-01T22:14:22.000Z",
     "kind": "published"
   }
 }
