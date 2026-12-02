@@ -1,22 +1,22 @@
 {
   "name": "grok",
-  "version": "1.0.97",
+  "version": "1.0.98",
   "assets": {
     "x86_64-linux": {
-      "url": "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.97-linux-x86_64",
-      "hash": "sha256-Naae89TUgOXEyuGZ/gfDnqqWEM96a1In13oi9KK1AnA=",
-      "md5": "B87qPPyI7NZlBbBUm96Piw==",
+      "url": "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.98-linux-x86_64",
+      "hash": "sha256-YOmumvvg8G7RVId1k6MaJkYLa8YTdOurHsEAkmHFsKo=",
+      "md5": "gp0/Hvedpb2QgMv11xKk8A==",
       "checksumSource": "none (downloaded)"
     },
     "aarch64-linux": {
-      "url": "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.97-linux-aarch64",
-      "hash": "sha256-AYWvx2qOAmu7iGugMUWOIgU6g24ikgsBuoGocAXhJt0=",
-      "md5": "L+SGbiW9Pr/1I/2aJdhXAw==",
+      "url": "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.98-linux-aarch64",
+      "hash": "sha256-O4x0ohMSRXMHOHZeKhVpn1lPBn50z9QSE1IGLNSRWiA=",
+      "md5": "ck2nNqmhg0xfxGRvIuWycQ==",
       "checksumSource": "none (downloaded)"
     }
   },
   "released": {
-    "at": "2026-11-30T17:36:04.000Z",
+    "at": "2026-12-01T04:35:46.000Z",
     "kind": "uploaded"
   }
 }
