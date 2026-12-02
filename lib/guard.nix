@@ -238,6 +238,7 @@ let
       "plugins"
       "remote-control"
       "update"
+      "usage"
     ];
     "claude-code" = [
       "agents"
