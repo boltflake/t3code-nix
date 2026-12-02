@@ -1,10 +1,10 @@
 {
   "name": "browser-stable",
-  "version": "3fa8acbc070dd90e4fca0ddf94ed5d7a891c889b",
+  "version": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
   "assets": {},
   "channel": "nixos-26.11",
-  "rev": "3fa8acbc070dd90e4fca0ddf94ed5d7a891c889b",
-  "narHash": "sha256-ktTR7WJl5cgkvMsqlU7QSa49E9jg8R6MwjbjVrbWNc4=",
+  "rev": "ddb397fda8b255035d717e1d2b9170f57a8edfc7",
+  "narHash": "sha256-G8xrdE/SekvMGFcFUBT6yRhWtfuewfq9tCb70HiSy3k=",
   "chromium": "158.0.8127.88",
   "outPaths": {
     "x86_64-linux": "/nix/store/ykkl8d2a0i1mzpdkzjnj50b13lhsq8zl-ungoogled-chromium-158.0.8127.88",
@@ -19,25 +19,25 @@
       }
     },
     "google-chrome": {
-      "version": "158.0.8127.88",
+      "version": "158.0.8127.107",
       "outPaths": {
-        "x86_64-linux": "/nix/store/2prspm29ch3rhcgiv3mz5yv3icdg18ww-google-chrome-158.0.8127.88",
-        "aarch64-linux": "/nix/store/r1xm9wyby0gi29q1vjdxw073hlj3lj35-google-chrome-158.0.8127.88"
+        "x86_64-linux": "/nix/store/qpygs6zgdb1gd65gln7x51fqylx2s2p4-google-chrome-158.0.8127.107",
+        "aarch64-linux": "/nix/store/4cqxj2c8i8cc2q17nrf2aky3d5y9y5ph-google-chrome-158.0.8127.107"
       },
       "assets": {
         "x86_64-linux": {
-          "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.88-1_amd64.deb",
-          "hash": "sha256-play2wCoy38ToddU9qrZH4QBSQZFLG37fz6tkwNdoDs="
+          "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.107-1_amd64.deb",
+          "hash": "sha256-+tgkZAzyLDDQEHlS5PpyXaMH4knjQB/85nEG6SKdbHg="
         },
         "aarch64-linux": {
-          "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.88-1_arm64.deb",
-          "hash": "sha256-bHQ5mBJAun+wXDU0tKo+oxBM44jzAMK732aIT4xVQJg="
+          "url": "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_158.0.8127.107-1_arm64.deb",
+          "hash": "sha256-Uhm5OuVnyMzE6AYm0cX5WRRyIsrulhuO+mvS9g8bn6U="
         }
       }
     }
   },
   "released": {
-    "at": "2026-12-01T18:04:38.290Z",
+    "at": "2026-12-02T14:42:42.933Z",
     "kind": "seen"
   }
 }
