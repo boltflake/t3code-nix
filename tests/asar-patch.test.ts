@@ -253,7 +253,8 @@ test("a changed file without integrity gets none; an added one gets it", () => {
 
 // The update notice.
 
-for (const version of ["0.1.13", "nightly"]) {
+const memoizedNightly = "0.1.14-nightly.20261202.5597";
+for (const version of ["0.1.13", "nightly", memoizedNightly]) {
   test(`${version}: the notice applies, every edit once, and only those files change`, () => {
     const files = fixture(version);
     const path = archive(files);
@@ -282,6 +283,26 @@ for (const version of ["0.1.13", "nightly"]) {
     }
   });
 }
+
+test("the memoized sidebar shows the notice and preserves its click guard and dialog", () => {
+  const sidebar = patchSidebar(fixture(memoizedNightly)[SIDEBAR]);
+  assert.doesNotThrow(() => new Script(sidebar));
+  assert.match(sidebar, /let De=Ee,Oe=null;if\(__t3nix\|\|_e\|\|N\|\|F\)/);
+  assert.match(sidebar, /children:\[Oe,De\]/);
+  assert.match(sidebar, /L=__t3nix&&__t3nixIcon===`idle`\?`available`/);
+  const bindings = sidebar.match(/V=!__t3nix.*?,\[se,ce\]/)![0].slice(0, -",[se,ce]".length);
+  const presentation = new Function("__t3nix", "N", "I", "a", "F", "M", "Ie", "Je", "qe", "pr",
+    `const z=false,t={},i=null,r=null,n=()=> "Check";let ${bindings};return {H,W,G};`);
+  const check = (notice: { summary: string } | null, plan = false, checking = false, busy = false, run = false) =>
+    presentation(notice, plan, checking, busy, run, { summary: "Provider update" }, () => false, () => false, () => null, () => false);
+  const notice = { summary: "Rebuild to update" };
+  assert.deepEqual(check(null), { H: "Check", W: true, G: false });
+  assert.deepEqual(check(notice), { H: notice.summary, W: false, G: false });
+  assert.deepEqual(check(notice, true), { H: "Provider update. Rebuild to update", W: false, G: false });
+  assert.equal(check(notice, false, true).W, true);
+  assert.equal(check(notice, false, false, true).W, true);
+  assert.equal(check(notice, false, false, false, true).W, true);
+});
 
 /** The patched hide check, as a function of what it reads. */
 function hidePredicate(text: string) {
@@ -371,6 +392,18 @@ function skips(files: Record<string, string>, why: RegExp) {
   assert.equal(run(reasonOnly, false).status, 0);
   assert.deepEqual(contents(path), contents(reasonOnly));
 }
+
+test("the memoized sidebar must return the button alongside the dialog", () => {
+  const files = fixture(memoizedNightly);
+  for (const [from, to] of [
+    ["children:[Oe,De]", "children:[De]"],
+    [":ke=e[56],ke}", ":ke=e[56],De}"],
+  ]) {
+    const sidebar = files[SIDEBAR].replace(from, to);
+    assert.notEqual(sidebar, files[SIDEBAR]);
+    skips({ ...files, [SIDEBAR]: sidebar }, /sidebar fragment: 0 matches/);
+  }
+});
 
 test("0.1.10's web UI doesn't fit: the notice is skipped whole", () => {
   skips(fixture("0.1.10"), /tooltip helper: in 0 web UI files/);
