@@ -87,9 +87,86 @@ function assetWith(a: Asar, re: RegExp, name: string): { path: string; text: str
 // The notice's sentence, which the shim (update-notice.cjs) writes into the
 // state: the web UI edits carry no wording of their own.
 const NOTICE = (v: string) => `${v}.nixUpdate.summary`;
+const SIDEBAR_HIDE = /if\(![\w$]+&&![\w$]+&&![\w$]+\)return null;let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=[\w$]+\?\.downloadPercent\?\?null/;
+const SIDEBAR_RENDER = /if\(([\w$]+)\|\|([\w$]+)\|\|([\w$]+)\)\{let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=([\w$]+)\?\.downloadPercent\?\?null/;
+
+/** The compiler-memoized sidebar renders the button and dialog separately. */
+function patchMemoizedSidebar(text: string): string {
+  const render = only(text, SIDEBAR_RENDER, "sidebar render");
+  const [, , plan, driftRun, state] = render;
+  const start = text.lastIndexOf("function ", render.index!);
+  const end = text.indexOf("function ", render.index!);
+  if (start === -1) throw new Miss("sidebar render: not in a function");
+  const component = text.slice(start, end === -1 ? text.length : end);
+  const bindings = only(
+    component,
+    /,\{iconStatus:(?<icon>[\w$]+),showUpdateDetails:(?<details>[\w$]+),showUpdateIconState:(?<highlight>[\w$]+)\}=[\w$]+\(\{action:[\w$]+,showsEverything:[\w$]+,run:[\w$]+,isDownloading:[\w$]+,showCheckIcon:(?<checking>[\w$]+)\}\),/,
+    "sidebar icon",
+  );
+  const { icon, details, highlight, checking } = bindings.groups!;
+  const esc = escapeRegExp;
+  const ui = only(
+    component.slice(bindings.index! + bindings[0].length),
+    new RegExp(
+      `^(?<tip>${ID})=!${esc(details)}&&!${esc(checking)}\\?${ID}\\(${esc(state)},${ID},${ID}\\):null,` +
+      `(?<title>${ID})=(?<titleValue>${esc(plan)}\\?(?<summary>${ID}\\.summary):.*?),` +
+      `(?<disabled>${ID})=${esc(checking)}\\?!0:${esc(plan)}\\?!1:${esc(details)}\\?${ID}\\(${esc(state)}\\):!${ID}\\(${esc(state)}\\),` +
+      `(?<blocked>${ID})=\\k<disabled>\\|\\|(?<busy>${ID})\\|\\|${esc(driftRun)},` +
+      `(?<notes>${ID})=!${esc(driftRun)}&&${ID}\\(${esc(details)},${esc(state)}\\),`,
+    ),
+    "sidebar tooltip and click guard",
+  );
+  const { tip, title, titleValue, summary, disabled, blocked, busy, notes } = ui.groups!;
+  const click = only(component, new RegExp(`(${ID})=async\\(\\)=>\\{let ${ID}=window\\.desktopBridge;if\\(${esc(blocked)}\\)return;if\\(${esc(plan)}\\)`), "sidebar click");
+  only(component, new RegExp(`"aria-disabled":${esc(blocked)}\\|\\|void 0,.*?onClick:${esc(click[1])},`), "sidebar button");
+  only(component, /\.checkForUpdate\(\)\.then\(/, "sidebar update check");
+  const at = start + bindings.index!;
+  const renderAt = render.index!;
+  const afterBindings = at + bindings[0].length + ui[0].length;
+  if (afterBindings > renderAt || component.includes("__t3nix")) throw new Miss("sidebar render: unexpected component");
+  const [, dialog, button] = only(
+    text.slice(afterBindings, renderAt),
+    new RegExp(`let (${ID})=${ID},(${ID})=null;$`),
+    "sidebar render bindings",
+  );
+  only(
+    component.slice(renderAt - start),
+    new RegExp(
+      `return (?<cache>${ID})\\[(?<dialogSlot>\\d+)\\]!==${esc(dialog)}\\|\\|\\k<cache>\\[(?<buttonSlot>\\d+)\\]!==${esc(button)}\\?\\(` +
+      `(?<fragment>${ID})=\\(0,${ID}\\.jsxs\\)\\(${ID}\\.Fragment,\\{children:\\[${esc(button)},${esc(dialog)}\\]\\}\\),` +
+      `\\k<cache>\\[\\k<dialogSlot>\\]=${esc(dialog)},\\k<cache>\\[\\k<buttonSlot>\\]=${esc(button)},` +
+      `\\k<cache>\\[(?<fragmentSlot>\\d+)\\]=\\k<fragment>\\):\\k<fragment>=\\k<cache>\\[\\k<fragmentSlot>\\],\\k<fragment>\\}\\s*$`,
+    ),
+    "sidebar fragment",
+  );
+
+  const notice = `${state}?.nixUpdate`;
+  const iconBinding = bindings[0]
+    .replace(`iconStatus:${icon},`, "iconStatus:__t3nixIcon,")
+    .replace(`showUpdateIconState:${highlight}`, "showUpdateIconState:__t3nixHighlight");
+  // Keep the compiler's original cache inputs (including the derived icon
+  // status). The dialog is already mounted outside the button's condition.
+  const insert = `,__t3nix=${notice}${iconBinding}` +
+    `${icon}=__t3nix&&__t3nixIcon===\`idle\`?\`available\`:__t3nixIcon,` +
+    `${highlight}=__t3nixHighlight||!!__t3nix&&!${checking},`;
+  const presentation = ui[0]
+    .replace(`${tip}=!${details}&&!${checking}?`, () => `${tip}=!__t3nix&&!${details}&&!${checking}?`)
+    .replace(`${title}=${titleValue},`, () =>
+      `${title}=__t3nix?(${plan}?${summary}+\`. \`:\`\`)+__t3nix.summary:(${titleValue}),`)
+    .replace(`${blocked}=${disabled}||${busy}||${driftRun}`, () =>
+      `${blocked}=${disabled}&&(!__t3nix||${checking})||${busy}||${driftRun}`)
+    .replace(`${notes}=!${driftRun}&&`, () => `${notes}=!__t3nix&&!${driftRun}&&`);
+  return text.slice(0, at) + insert + presentation +
+    text.slice(afterBindings, renderAt) +
+    "if(__t3nix||" + text.slice(renderAt + 3);
+}
 
 /** The sidebar component (main-*.js): its new text. */
 export function patchSidebar(text: string): string {
+  if (SIDEBAR_RENDER.test(text)) {
+    if (SIDEBAR_HIDE.test(text)) throw new Miss("sidebar: both render shapes match");
+    return patchMemoizedSidebar(text);
+  }
   // The button hides unless (upstream) desktop || plan || run. Now: a
   // notice || plan || run || upstream's update dialog open (it renders
   // below this return, so hiding mustn't unmount it).
@@ -209,7 +286,7 @@ export function applyNotice(a: Asar, main: string, shim: Buffer): string {
   const menu = around(main, "main.cjs", "menu hook", "const handleCheckForUpdatesMenuClick = gen(function* () {", "\n\tif (globalThis.__t3codeNixUpdateNotice?.menu()) return;", "after");
   const policy = around(menu, "main.cjs", "policy hook", "\tconst policy = yield* DesktopUpdatePolicy;\n", "\tglobalThis.__t3codeNixUpdateNotice?.policy(policy);\n", "after");
   const boot = around(a.text(BOOT), "boot.cjs", "shim require", 'require("./compileCache.cjs");', 'require("./nix-update-notice.cjs");\n', "before");
-  const sidebar = assetWith(a, /if\(![\w$]+&&![\w$]+&&![\w$]+\)return null;let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=[\w$]+\?\.downloadPercent\?\?null/, "hide check");
+  const sidebar = assetWith(a, new RegExp(`${SIDEBAR_HIDE.source}|${SIDEBAR_RENDER.source}`), "hide check");
   const sidebarText = patchSidebar(sidebar.text);
   const logic = assetWith(a, /\?\{title:[\w$]+\([\w$]+\(`Updates unavailable`\)\)/, "tooltip helper");
   // One file for both (a bundler that folds them together): both edits on it.
