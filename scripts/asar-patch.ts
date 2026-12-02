@@ -117,7 +117,13 @@ function patchMemoizedSidebar(text: string): string {
     "sidebar tooltip and click guard",
   );
   const { tip, title, titleValue, summary, disabled, blocked, busy, notes } = ui.groups!;
-  const click = only(component, new RegExp(`(${ID})=async\\(\\)=>\\{let ${ID}=window\\.desktopBridge;if\\(${esc(blocked)}\\)return;if\\(${esc(plan)}\\)`), "sidebar click");
+  // Newer nightlies open the dialog for additional cases beyond the displayed plan.
+  // Identify that branch by its action while preserving upstream's predicate.
+  const click = only(component, new RegExp(
+    `(${ID})=async\\(\\)=>\\{let (?<bridge>${ID})=window\\.desktopBridge;if\\(${esc(blocked)}\\)return;` +
+    `if\\(${ID}\\)\\{${ID}\\(!0\\),(?<source>${ID})\\(\`dialog\`\\),${ID}\\(\\{quiet:!0\\}\\)\\.finally\\(\\(\\)=>\\k<source>\\(null\\)\\);return\\}` +
+    `if\\(!\\k<bridge>\\|\\|!${esc(state)}\\)return;`,
+  ), "sidebar click");
   only(component, new RegExp(`"aria-disabled":${esc(blocked)}\\|\\|void 0,.*?onClick:${esc(click[1])},`), "sidebar button");
   only(component, /\.checkForUpdate\(\)\.then\(/, "sidebar update check");
   const at = start + bindings.index!;
