@@ -393,6 +393,14 @@ function skips(files: Record<string, string>, why: RegExp) {
   assert.deepEqual(contents(path), contents(reasonOnly));
 }
 
+test("the nightly sidebar can use a separate predicate to open the update dialog", () => {
+  const source = fixture(memoizedNightly)[SIDEBAR];
+  const sidebar = source.replace("if(W)return;if(N){", "if(W)return;if(P){");
+  assert.notEqual(sidebar, source);
+  assert.ok(patchSidebar(sidebar).includes("if(W)return;if(P){"));
+  assert.throws(() => patchSidebar(sidebar.replace("c(`dialog`)", "c(`button`)")), /sidebar click: 0 matches/);
+});
+
 test("the memoized sidebar must return the button alongside the dialog", () => {
   const files = fixture(memoizedNightly);
   for (const [from, to] of [
