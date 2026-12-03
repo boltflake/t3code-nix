@@ -204,9 +204,6 @@ export const incomplete = (sets: Map<string, SetResult>, name: string) => {
   return !s || (s.passed && !SYSTEMS.every((sys) => s.systems.has(sys)));
 };
 
-/** An input's note (a browser pin's Chromium), leading its issue's detail. */
-const about = (i: Input) => (i.note ? `${i.note}: ` : "");
-
 // The NixOS-stable results (stable.ts): stable-<set>-<system>.json, kept
 // apart from the default's. Written where vendor code runs, so only their
 // shape and check names are taken from them.
@@ -361,7 +358,7 @@ export function decide(inputs: Input[], sets: Map<string, SetResult>, st: Stable
   if (!mainOk && !incomplete(sets, "main") && !defaultAlive) {
     return { final: [], electron: [], observations: [obs("env-broken", null, null, `main fails on its own and so does every change; main: ${failingChecks(sets, "main")}`)] };
   }
-  const observations = failed.map((i) => obs("test-failed", i.name, i.to, `${about(i)}fails on its own on top of main: ${why(i)}`));
+  const observations = failed.map((i) => obs("test-failed", i.name, i.to, `fails on its own on top of main: ${why(i)}`));
   if (unknown.length) {
     observations.push(obs("update-failed", null, null,
       `no complete test result for ${unknown.map((i) => `${i.name} (${why(i)})`).join(", ")}; not held, the next run retries`));
@@ -433,7 +430,7 @@ export function verdict(inputs: Input[], dir: string, set: string, names: string
     // Its tests failed: not a tree mismatch or a lost tree file, which hold
     // nothing (below).
     observations.push(...chosen.map((i) => obs("combination-failed", i.name, i.to,
-      `${about(i)}passes on its own but fails together with: ${names.filter((n) => n !== i.name).join(", ")}; ${failingChecks(sets, set)}`)));
+      `passes on its own but fails together with: ${names.filter((n) => n !== i.name).join(", ")}; ${failingChecks(sets, set)}`)));
   } else {
     observations.push(obs("update-failed", null, null,
       `${set} can't be published: ${passed(sets, set) ? "the systems' tree files differ or one is missing" : failingChecks(sets, set)}`));

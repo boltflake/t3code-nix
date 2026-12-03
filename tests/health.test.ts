@@ -196,3 +196,9 @@ test("health: a timed send's auth error is watcher-auth, a long failure watcher-
   // A reply without the timed field still reads as before.
   assert.deepEqual(kinds(assess(health(key({})), null, {}, [], now)), ["watcher-healthy"]);
 });
+
+test("health: retired source errors in legacy /health replies never stall health", () => {
+  const err = { error: { kind: "http", message: "HTTP 502", since: ago(STUCK_MS + 60_000) } };
+  const h = health(key({}), key({}, { sources: { nixos: err, boat: err } }));
+  assert.deepEqual(kinds(assess(h, null, {}, [], now)), ["watcher-healthy"]);
+});

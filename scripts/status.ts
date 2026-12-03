@@ -29,7 +29,6 @@ import { liveView, type OpenIssue, type Run } from "./status-live.ts";
 import { differing, SNAPSHOT } from "./lib/snapshot.ts";
 import { CHANNELS, electronNote, type Channel, type Reader } from "./lib/electron-fallback.ts";
 import { T3 } from "./lib/packages.ts";
-import { OPTIONAL } from "./lib/browserpins.ts";
 import { compareVersions } from "./update.ts";
 
 /** A commit's files, for the Electron note. */
@@ -55,23 +54,6 @@ export interface Row {
   /** The desktop apps only: what git says about their Electron
    * (scripts/lib/electron-fallback.ts electronNote). */
   electron?: string | null;
-  /** The browser pins only: their browsers, ungoogled-chromium (the
-   * default, the one that gates the pin) first, and the NixOS channel they
-   * come from (the page shows it as the pin's version, the browsers under it). */
-  browsers?: Browser[];
-  channel?: string;
-}
-
-/** One of a browser pin's browsers: its version (null: not recorded, as in
- * a pin from before the pins recorded each browser, or not evaluated) and the
- * systems the pin moved without it. */
-export interface Browser { name: string; version: string | null; unavailable: string[] }
-export function browsersOf(pin: { chromium: string; browsers?: Record<string, { version?: string | null; unavailable?: Record<string, string> } | undefined> }): Browser[] {
-  return [{ name: "ungoogled-chromium", version: pin.chromium, unavailable: [] },
-    ...OPTIONAL.map((name) => {
-      const b = pin.browsers?.[name];
-      return { name, version: typeof b?.version === "string" ? b.version : null, unavailable: Object.keys(b?.unavailable ?? {}).sort() };
-    })];
 }
 
 /** NixOS stable at REF: whether its snapshot has main's pins, and where
@@ -97,7 +79,7 @@ export function stableView(ref = "HEAD", issues: OpenIssue[] | null = null): Sta
  * which it has the same version (see `identity`). */
 export interface Stay {
   name: string;
-  /** What's compared: the shown version, or a browser pin's browsers. */
+  /** What's compared: the shown version. */
   identity: string;
   /** The pin at the stay's last commit, and at its first. */
   pin: Pin;
@@ -113,8 +95,8 @@ export interface Stay {
 export type Counted = true | "added" | "re-added" | "returned" | "older";
 
 /** A pin's version for telling stays apart: what the page shows, except that
- * a browser pin (a nixpkgs revision that moves at least weekly) is its three
- * browsers' versions only, without the channel or the availability notes. */
+ * a historical browser pin (a nixpkgs revision that moved weekly) is its
+ * browsers' versions only, without the channel or availability notes. */
 const isBrowser = (pin: any) => typeof pin.channel === "string" && typeof pin.chromium === "string";
 export function identity(pin: Pin & { chromium?: string; browsers?: Record<string, any> }): string {
   if (!isBrowser(pin)) return shownVersion(pin);
@@ -202,8 +184,8 @@ export function stays(ref = "HEAD"): Map<string, Stay[]> {
       out.set(name, list);
     }
   }
-  // Release times: the stay's newest metadata; a browser pin's from its
-  // first commit, since each weekly move records a fresh `seen` time.
+  // Release times: the stay's newest metadata; a historical browser pin's from
+  // its first commit, since each weekly move recorded a fresh `seen` time.
   for (const list of out.values()) {
     for (const s of list) {
       Object.assign(s, timing((isBrowser(s.pin) ? s.first : s.pin).released, s.published));
@@ -313,7 +295,7 @@ export interface Delivery {
   released: Released | null;
   gap: number | null;
 }
-// The stay's first pin: a browser pin's later weekly moves (same browsers)
+// The stay's first pin: later commits with the same shown version
 // mustn't change what status.json says about it.
 const delivery = (s: Stay): Delivery => ({ version: s.first.version, shown: shownVersion(s.first), published: s.published, released: s.released, gap: s.gap });
 
@@ -326,7 +308,7 @@ export function rows(ref = "HEAD", all = stays(ref)): Row[] {
     const history = list.filter((s) => s.counted === true).slice(-10).reverse().map(delivery);
     const electron = (CHANNELS as readonly string[]).includes(pin.name) ? electronNote(atRef(ref), pin.name as Channel) : undefined;
     return { name: pin.name, version: shownVersion(pin), released, published, gap, notes: releaseNotes(pin), counted: now?.counted ?? "added", history,
-      ...(electron ? { electron } : {}), ...(isBrowser(pin) ? { browsers: browsersOf(pin as any), channel: (pin as any).channel } : {}) };
+      ...(electron ? { electron } : {}) };
   });
 }
 
@@ -462,10 +444,7 @@ export function decide(built: { digest: string; packages: Row[]; stable?: Stable
   // files (so the first site with them deploys during an outage too) and
   // the stable snapshot (its
   // issue number comes from the live reads, so an outage alone can't move it).
-  // A browser pin's browsers and channel are also in its version, so they're
-  // left out: a site from before they were added still compares equal.
-  const pins = (list: any) => (Array.isArray(list) ? list.map(({ browsers, channel, ...r }: any) => r) : list);
-  const pinned = (s: any) => JSON.stringify({ packages: pins(s?.packages), current: s?.stable?.current, differing: s?.stable?.differing, delivery: s?.delivery, updates: s?.updates });
+  const pinned = (s: any) => JSON.stringify({ packages: s?.packages, current: s?.stable?.current, differing: s?.stable?.differing, delivery: s?.delivery, updates: s?.updates });
   if (liveFailed && pinned(site) === pinned(built)) return { deploy: false, fail: true };
   if (site.digest === built.digest) return { deploy: false, fail: false };
   return { deploy: true, fail: false };

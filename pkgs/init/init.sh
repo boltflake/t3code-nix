@@ -467,6 +467,6 @@ echo
 echo "Next, build your system with it:"
 echo "  $rebuild"
 [ "$fellBack" = 0 ] || echo "(Your host name, ${current:-unknown}, can't be a configuration's name, so it's \`nixos\`.)"
-echo "Options for T3 Code (providers, the server, agent tools) are in flake.nix's comments."
+echo "Options for T3 Code (providers, the server, channels) are in flake.nix's comments."
 echo "To go back before rebuilding, delete $dir/flake.nix. After rebuilding, delete it"
 echo "(and flake.lock) and rebuild again, or boot the previous generation."

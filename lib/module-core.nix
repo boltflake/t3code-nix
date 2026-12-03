@@ -57,8 +57,8 @@ in
           your machine, T3 Code's latest channel only). The same T3 Code and
           providers either way, normally at the same versions; NixOS stable can
           be a set behind when a release fails only there. Picks where the
-          defaults of `package`, the CLI, the server's `t3`, the doctor and the
-          agent tools come from; an explicitly set `package` wins, and then the
+          defaults of `package`, the CLI, the server's `t3` and the doctor
+          come from; an explicitly set `package` wins, and then the
           providers follow it. See the README, "NixOS stable".
         '';
       };
@@ -181,59 +181,6 @@ in
           app only; the CLI and the server don't check. Applies as an
           override of `package`. See the README, "Update notices".
         '';
-      };
-
-      agentTools.boat.enable = lib.mkEnableOption ''
-        boat, boat.dev's sandbox CLI, an agent tool: a command-line tool the
-        agents use themselves. Works without `enable`; it's never part of T3
-        Code'';
-
-      agentTools.agent-browser = {
-        enable = lib.mkEnableOption ''
-          agent-browser, Vercel's headless browser CLI for agents, an agent
-          tool. Works without `enable`; it's never part of T3 Code'';
-        package = lib.mkOption {
-          type = lib.types.package;
-          default = ours.agent-browser;
-          defaultText = lib.literalExpression "t3code-nix.packages.\${system}.agent-browser";
-          description = ''
-            The agent-browser to install: this flake's, an `.override { … }`
-            of it, or `pkgs.agent-browser` from the overlay.
-          '';
-        };
-        browserChannel = lib.mkOption {
-          type = lib.types.nullOr (
-            lib.types.enum [
-              "unstable"
-              "stable"
-            ]
-          );
-          default = null;
-          description = ''
-            Which of this flake's browser pins agent-browser's browser comes
-            from: `"unstable"` (nixos-unstable's) or `"stable"` (the newest
-            NixOS release's). `null` keeps the package's own choice. A package
-            whose `browser` is a package keeps that browser either way.
-          '';
-        };
-        browser = lib.mkOption {
-          type = lib.types.nullOr (
-            lib.types.enum [
-              "ungoogled-chromium"
-              "chromium"
-              "google-chrome"
-            ]
-          );
-          default = null;
-          description = ''
-            Which browser agent-browser drives: `"ungoogled-chromium"` (the
-            package's default), `"chromium"`, or `"google-chrome"` (unfree:
-            allowed with this flake's packages; with the overlay's package,
-            your nixpkgs' `allowUnfree` decides). `null` keeps the package's
-            own choice. A package whose `browser` is a package keeps that
-            browser either way.
-          '';
-        };
       };
 
       providersOnPath = lib.mkOption {
@@ -538,29 +485,9 @@ in
       claudeBundled = builtins.any (p: lib.getName p == "claude-code") bundled;
       # Whether the machine settings apply (the NixOS module's rules): the
       # Claude Code policy when the app or the server bundles claude-code, the
-      # binary cache for the app, the server or an agent tool.
+      # binary cache for the app or the server.
       wantsPolicy = (cfg.enable || srv.enable) && claudeBundled;
-      wantsCache =
-        cfg.enable || srv.enable || cfg.agentTools.boat.enable || cfg.agentTools.agent-browser.enable;
-
-      # agent-browser with the module's browser and browserChannel, where set. A
-      # package whose `browser` is a package keeps it (the package decides), and
-      # only this flake's packages (which record `browserChoice`) are overridden:
-      # another agent-browser with either option set is an assertion failure.
-      abCfg = cfg.agentTools.agent-browser;
-      abAsked = abCfg.browser != null || abCfg.browserChannel != null;
-      abOurs = abCfg.package ? browserChoice && abCfg.package ? override;
-      agentBrowser =
-        if !abAsked || !abOurs || abCfg.package.browserChoice == "package" then
-          abCfg.package
-        else
-          abCfg.package.override (
-            lib.optionalAttrs (abCfg.browser != null) { inherit (abCfg) browser; }
-            // lib.optionalAttrs (abCfg.browserChannel != null) { inherit (abCfg) browserChannel; }
-          );
-      agentTools =
-        lib.optional cfg.agentTools.boat.enable ours.boat
-        ++ lib.optional cfg.agentTools.agent-browser.enable agentBrowser;
+      wantsCache = cfg.enable || srv.enable;
 
       # `t3code-nix doctor`, knowing this configuration (a server-only host
       # too).
@@ -588,10 +515,6 @@ in
 
       # Checks on any configuration.
       assertions = [
-        {
-          assertion = !(cfg.agentTools.agent-browser.enable && abAsked && !abOurs);
-          message = "${ns}: agentTools.agent-browser.browser and .browserChannel work only with t3code-nix's agent-browser (its packages or its overlay's); unset them, or set agentTools.agent-browser.package to it.";
-        }
         {
           assertion = !(onStable && cfg.channel == "nightly");
           message = "${ns}: NixOS stable (nixpkgs = \"stable\") has T3 Code's latest channel only; set channel = \"latest\", or nixpkgs = \"unstable\" for nightly.";

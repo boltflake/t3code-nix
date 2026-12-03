@@ -70,7 +70,7 @@ listed in `PROBLEMS` in `scripts/ci/issues.ts`. These seven need explaining:
 
 | Issue | What it means | What to do | It closes when |
 | --- | --- | --- | --- |
-| `bump-waiting` | nixpkgs, the NixOS stable pin or a browser pin hasn't moved on `main` for 14 days | Read what it names | The pin moves on `main` |
+| `bump-waiting` | nixpkgs or the NixOS stable pin hasn't moved on `main` for 14 days | Read what it names | The pin moves on `main` |
 | `downgrade` | Upstream pulled a release, and `main` followed it back | Nothing; it blocks no update | That pin is back at the pulled version or higher |
 | `integrity` | A pin's file changed without a new version | Nothing when the vendor's checksum vouches for the new file, which is then pinned; for grok, which publishes none, check the file, then re-pin it | `main` pins the new file |
 | `guard-review` | A release's help doesn't match the lists in `lib/guard.nix` | Update the lists | A later published run matches |
@@ -78,18 +78,17 @@ listed in `PROBLEMS` in `scripts/ci/issues.ts`. These seven need explaining:
 | `watcher-stalled` | `/health` didn't answer, either cron key's state wasn't saved in the last 30 minutes, or a source, the update dispatch, or the hourly start of `pages.yml` or `health.yml` has failed for over 6 hours (a disabled `pages.yml` shows here after 6 hours; a disabled `health.yml` can't report itself, and once the update run re-enables it, the next successful send can clear the error before health reads it. After a rollback to a watcher version without the hourly starts, a start error saved before it stays in `/health` until the next deploy) | Look at the watcher (`/health`, the Worker's logs) | Three health checks in a row find the watcher healthy |
 | `tooling-outdated` | The CI's own tooling has a newer version that nothing else updates (weekly): a GitHub Ubuntu runner image, a Node LTS line, or the pinned actionlint knowing the labels `.github/actionlint.yaml` names | Do what it says, as an ordinary change | The weekly check finds it current |
 
-**`bump-waiting`.** The nixpkgs bump, the NixOS stable pin
-(`versions/nixpkgs-stable.json`) and the browser pins each wait while
-cache.nixos.org doesn't have their builds yet (including the NixOS-stable
-checks and their runner smoke tools for `versions/nixpkgs-stable.json`). The
-nixpkgs bump also waits
+**`bump-waiting`.** The nixpkgs bump and the NixOS stable pin
+(`versions/nixpkgs-stable.json`) each wait while cache.nixos.org doesn't
+have their builds yet (including the NixOS-stable checks and their runner
+smoke tools for `versions/nixpkgs-stable.json`). The nixpkgs bump also waits
 while the packages don't evaluate at the new revision, and the NixOS stable
-pin while its packages, checks or smoke tools don't. The nixpkgs and
-browser-pin issues name the builds that aren't on cache.nixos.org yet (held
-up by a Hydra failure, say, or an aarch64 build that's behind), or say the
-cache couldn't be checked; the NixOS stable pin's gives only the first line
-of its reason (that the move waits for the cache, or why it couldn't look).
-Each run's summary has the details.
+pin while its packages, checks or smoke tools don't. The nixpkgs issue names
+the builds that aren't on cache.nixos.org yet (held up by a Hydra failure,
+say, or an aarch64 build that's behind), or says the cache couldn't be
+checked; the NixOS stable pin's gives only the first line of its reason
+(that the move waits for the cache, or why it couldn't look). Each run's
+summary has the details.
 
 **`downgrade`.** When upstream pulls a release (deletes it, or marks it a
 draft or prerelease again), `main` follows its pointer back to the earlier
@@ -330,17 +329,6 @@ with. `doctor-scenarios` feeds it records it writes itself, so no check
 notices if codex changes that format. On a codex update whose release
 touches `pid.rs` or the daemon's arguments, recheck the doctor by hand
 against a real codex daemon started outside Nix.
-
-**agent-browser's browser pins.** `versions/browser-unstable.json` and
-`versions/browser-stable.json` don't move with the flake's nixpkgs bump.
-A pin moves when its channel's version of any of the three browsers
-changes, and at least weekly, but only once ungoogled-chromium's builds for
-both systems are on cache.nixos.org. The stable pin moves to the next NixOS
-release once that release is out of beta.
-
-Only ungoogled-chromium's tests can hold a pin back. If Chromium or Chrome
-isn't available yet, the pin waits for it at most three days, then moves
-without it. A problem with either opens an issue of its own.
 
 **The Electron record.** `ci/electron-runtime.json` says which Electron
 `"auto"` picks for the flake's own Desktop app packages on each system,

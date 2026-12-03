@@ -285,21 +285,18 @@ test("reads: only open issues, with their metadata", async () => {
   assert.deepEqual(await readIssues(gh as any), [{ number: 1, key: "test-failed/codex/-", version: "1.1" }]);
 });
 
-test("live: a browser pin has no watcher entry: current unless an issue holds it, testing while a run tests it", () => {
-  const h = health(key("2026-11-13T11:55:00Z", { "nixos/nixos-unstable": "b".repeat(40) }));
-  const bp = pin("browser-unstable", "a".repeat(40), { channel: "nixos-unstable", chromium: "158.0.1" } as any);
-  assert.deepEqual(states([bp], h), { "browser-unstable": { state: "up-to-date" } }, "the channel's own entry doesn't make it 'found'");
-  const held = states([bp], h, [], [issue(7, "bump-waiting/browser-unstable/-", "a".repeat(40))])!["browser-unstable"];
+test("live: a nixpkgs channel pin has no watcher entry: current unless an issue holds it, testing while a run tests it", () => {
+  const h = health(key("2026-11-13T11:55:00Z", {}));
+  const sp = pin("nixpkgs-stable", "a".repeat(40), { channel: "nixos-26.05", rev: "a".repeat(40) } as any);
+  assert.deepEqual(states([sp], h), { "nixpkgs-stable": { state: "up-to-date" } });
+  const held = states([sp], h, [], [issue(7, "bump-waiting/nixpkgs-stable/-", "a".repeat(40))])!["nixpkgs-stable"];
   assert.deepEqual([held.state, held.link], ["held", "https://github.com/o/r/issues/7"]);
-  const failing = states([bp], h, [], [issue(8, "resolve-failed/browser-unstable/-", null)])!["browser-unstable"];
+  const failing = states([sp], h, [], [issue(8, "resolve-failed/nixpkgs-stable/-", null)])!["nixpkgs-stable"];
   assert.deepEqual([failing.state, failing.link], ["held", "https://github.com/o/r/issues/8"], "a revision that can't be resolved isn't green");
-  const waiting = states([bp], h, [], [issue(10, "browser-waiting/browser-unstable/-", "a".repeat(40))])!["browser-unstable"];
-  assert.deepEqual([waiting.state, waiting.reason, waiting.link], ["held", "waiting for Chromium or Chrome", "https://github.com/o/r/issues/10"],
-    "a move waiting for the optional browsers isn't green either");
-  const run: Run = { id: 9, created: "2026-11-13T11:58:00Z", inputs: [{ name: "browser-unstable", version: "b".repeat(40) }] } as any;
-  assert.equal(states([bp], h, [run])!["browser-unstable"].state, "testing");
+  const run: Run = { id: 9, created: "2026-11-13T11:58:00Z", inputs: [{ name: "nixpkgs-stable", version: "b".repeat(40) }] } as any;
+  assert.equal(states([sp], h, [run])!["nixpkgs-stable"].state, "testing");
   // An ordinary pin without an entry is still "not checked".
-  assert.deepEqual(states([pin("boat", "1.0.100")], h), { boat: { state: "not-checked" } });
+  assert.deepEqual(states([pin("codex", "1.0.0")], h), { codex: { state: "not-checked" } });
 });
 
 test("live: a partly failing source keeps the entries it read", () => {

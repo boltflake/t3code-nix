@@ -29,7 +29,7 @@
 //
 // Pure apart from the injected fetch, KV and clock, so tests run it in Node.
 import { appendPage, decisive, fillRules, isComplete, classify, select, type Repository } from "../../shared/channels.ts";
-import { BOAT, channelUrl, cursorVersion, GITHUB, highestTag, isReleased, latestRelease, NIXOS_UNSTABLE, plausibleVersion, previousRelease, RECENT, T3_MAX_PAGES,
+import { cursorVersion, GITHUB, highestTag, plausibleVersion, RECENT, T3_MAX_PAGES,
   T3_RELEASE, t3Releases, VENDOR_URLS, versionOfTag, fillAssets } from "../../shared/sources.ts";
 
 export interface KV {
@@ -240,37 +240,6 @@ export const github: Source = {
   },
 };
 
-/** NixOS channels, for agent-browser's browser pins: nixos-unstable's
- * revision, and the newest released stable channel's, found by asking
- * whether the newest release by date is out of beta. Three small requests.
- * The entries (nixos/<channel>) match no pin, so the backstop's lag check
- * and the status page pass them by; a change dispatches a run, and the
- * updater decides whether a pin moves. */
-export const nixos: Source = {
-  name: "nixos",
-  async read(f, _env, now) {
-    const rev = async (channel: string) => {
-      const text = (await body<string>(await request(f, `${channelUrl(channel)}/git-revision`, now), false)).trim();
-      if (!/^[0-9a-f]{40}$/.test(text)) throw new SourceError("parse", `${channel}: git-revision is ${JSON.stringify(text.slice(0, 60))}`);
-      return text;
-    };
-    const latest = latestRelease(new Date(now));
-    const [unstable, released] = await Promise.all([rev(NIXOS_UNSTABLE), (async () => {
-      let res: Response;
-      try {
-        res = await f(channelUrl(latest), { method: "HEAD", redirect: "manual", headers: { "User-Agent": UA }, signal: AbortSignal.timeout(TIMEOUT_MS) });
-      } catch (e: any) {
-        throw new SourceError(e?.name === "TimeoutError" ? "timeout" : "network", `${channelUrl(latest)}: ${e?.message ?? e}`);
-      }
-      await res.body?.cancel();
-      if (res.status !== 404 && (res.status < 300 || res.status >= 400)) throw new SourceError("http", `${channelUrl(latest)}: HTTP ${res.status}`);
-      return isReleased(res.status, res.headers.get("location"));
-    })()]);
-    const stable = released ? latest : previousRelease(latest);
-    return { [`nixos/${NIXOS_UNSTABLE}`]: unstable, [`nixos/${stable}`]: await rev(stable) };
-  },
-};
-
 // Moving a source to the other cron leaves its old entry in the old key
 // until it is cleared by hand; the backstop then sees both.
 export const CRONS: Record<string, { key: string; sources: Source[]; timed?: boolean }> = {
@@ -282,7 +251,6 @@ export const CRONS: Record<string, { key: string; sources: Source[]; timed?: boo
       github,
       vendorText("claude-code", `${VENDOR_URLS.claude}/latest`, (t) => plausibleVersion(t)),
       vendorText("grok", `${VENDOR_URLS.grok}/stable`, (t) => plausibleVersion(t)),
-      nixos,
     ],
   },
   "*/1 * * * *": {
@@ -291,8 +259,6 @@ export const CRONS: Record<string, { key: string; sources: Source[]; timed?: boo
       vendorJson("muse", VENDOR_URLS.museChannel),
       vendorJson("antigravity", `${VENDOR_URLS.antigravity}/linux_amd64.json`),
       vendorJson("kiro-cli", `${VENDOR_URLS.kiro}/latest/manifest.json`),
-      // x64's answer; the updater checks both platforms agree.
-      vendorJson("boat", BOAT.endpoint("linux-x64")),
       // A page on cursor.com, not an update endpoint: every 5th minute.
       { ...vendorText("cursor-agent", VENDOR_URLS.cursorInstall, cursorVersion), due: (now) => now.getUTCMinutes() % 5 === 0 },
     ],
@@ -320,10 +286,17 @@ export interface State {
 }
 const empty = (): State => ({ entries: {}, sources: {}, dispatch: { pending: false }, deployed: null, written: null, swept: null });
 
-function load(raw: string | null): State {
+function load(raw: string | null, sources?: readonly Source[]): State {
   try {
     const s = raw ? JSON.parse(raw) : null;
-    return s && typeof s === "object" && s.entries && s.sources && s.dispatch ? s : empty();
+    if (!(s && typeof s === "object" && s.entries && s.sources && s.dispatch)) return empty();
+    // Drop retired sources so a saved error from a removed source can't keep
+    // health degraded forever (active sources and entries stay intact).
+    if (sources) {
+      const active = new Set(sources.map((x) => x.name));
+      for (const name of Object.keys(s.sources)) if (!active.has(name)) delete s.sources[name];
+    }
+    return s;
   } catch {
     return empty();
   }
@@ -394,7 +367,7 @@ export async function run(cron: string, env: Env, now: Date, f: Fetch = fetch): 
   if (!job) throw new Error(`unknown cron ${cron}`);
   const t = now.getTime();
   const iso = now.toISOString();
-  const state = load(await env.STATE.get(job.key));
+  const state = load(await env.STATE.get(job.key), job.sources);
   let write = false;
 
   // Errors are saved with the heartbeat, never on their own, so errors that
@@ -503,7 +476,7 @@ export async function health(req: Request, env: Env): Promise<Response> {
   if (req.method !== "GET" || url.pathname !== "/health" || !env.HEALTH_TOKEN || !same(auth, `Bearer ${env.HEALTH_TOKEN}`)) {
     return new Response("not found", { status: 404 });
   }
-  const keys = Object.values(CRONS).map((c) => c.key);
-  const states = await Promise.all(keys.map(async (k) => [k, load(await env.STATE.get(k))] as const));
+  const jobs = Object.values(CRONS);
+  const states = await Promise.all(jobs.map(async (j) => [j.key, load(await env.STATE.get(j.key), j.sources)] as const));
   return Response.json({ deployed: env.CF_VERSION?.id ?? null, keys: Object.fromEntries(states) });
 }

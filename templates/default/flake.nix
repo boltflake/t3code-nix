@@ -55,8 +55,6 @@
               # server.home = "%h/.t3-server";                  # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
               # server.lan = true;                              # reachable on your local network and tailnet
               # server.openFirewall = true;                     # open `server.port` (default 3773) in the firewall
-              # agentTools.agent-browser.enable = true;         # lets agents open, click and screenshot web pages
-              # agentTools.boat.enable = true;                  # boat.dev's sandbox CLI for agents
             };
           }
         ];

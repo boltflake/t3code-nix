@@ -7,7 +7,7 @@
   <a href="https://boltflake.github.io/t3code-nix/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fboltflake.github.io%2Ft3code-nix%2Fbadges%2Ft3code-nightly.json&query=%24.message&label=nightly&color=6e5494&style=flat-square" alt="T3 Code on the nightly channel: the version this flake ships now"></a>
 </p>
 
-<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, with all ten supported agent providers plus extra agent tools. Community project, not affiliated with T3 Code or any provider vendor.
+<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, with all ten supported agent providers. Community project, not affiliated with T3 Code or any provider vendor.
 
 <img src="docs/how-updates-reach-you.svg" width="100%" alt="How an update reaches you: an upstream release, checked for every minute, then built and tested on x86_64 and aarch64, this flake updated on GitHub only if both pass, then free packages cached. On your system: update your flake input and rebuild">
 
@@ -76,9 +76,6 @@ Add `t3code-nix` and its NixOS module:
             # server.home = "%h/.t3-server";                  # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
             # server.lan = true;                              # reachable on your local network and tailnet
             # server.openFirewall = true;                     # open `server.port` (default 3773) in the firewall
-                                                              # Agent Tools:
-            # agentTools.agent-browser.enable = true;         # a headless browser CLI for agents (lets agents open, click and screenshot web pages)
-            # agentTools.boat.enable = true;                  # boat.dev's sandbox CLI for agents
           };
         }
       ];
@@ -99,8 +96,6 @@ For a **headless server** (no desktop app), replace the inline module above with
 
     # Optional:
     # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all ten)
-    # agentTools.agent-browser.enable = true;
-    # agentTools.boat.enable = true;
   };
 
   # Start the server at boot, without anyone logging in:
@@ -247,14 +242,12 @@ such a package, `excludeProviders = [ "grok" ]` does nothing and
 | `kiro-cli` | Kiro CLI: Kiro's coding agent for the terminal (unfree) |
 | `muse` | Muse Code: Meta's coding agent (unfree) |
 
-### Setup, troubleshooting and extra tools
+### Setup and troubleshooting
 
 | Package | What it is |
 | --- | --- |
 | `doctor` | `t3code-nix doctor` for troubleshooting (see [below](#troubleshooting-t3code-nix-doctor)) |
 | `init` | Converts a non-flake NixOS system to a flake with T3 Code (see [Setup](#setup)) |
-| `boat` | boat: boat.dev's cloud sandboxes from the command line (self-update off; see [Agent tools](docs/details.md#agent-tools)) |
-| `agent-browser` | agent-browser: Vercel's headless browser CLI for agents; defaults to `ungoogled-chromium` from `browser-unstable` (or `browser-stable` with `browserChannel = "stable"`; see [Agent tools](docs/details.md#agent-tools)) |
 
 See [docs/acceptance-matrix.md](docs/acceptance-matrix.md) for what each
 package is built from.
@@ -276,8 +269,6 @@ with Home Manager):
 | `acpRuntimes` | `null` (none) | runtimes for [ACP registry agents](docs/details.md#acp-registry-agents): `"nodejs"`, `"uv"` |
 | `telemetry.enable` | `true` | whether T3 Code sends usage data ([Usage data](docs/details.md#usage-data)) |
 | `updateCheck.enable` | `true` | whether the desktop app's update icon checks `t3code-nix` ([Update notices](docs/details.md#update-notices)) |
-| `agentTools.boat.enable` | `false` | installs `boat` ([Agent tools](docs/details.md#agent-tools)) |
-| `agentTools.agent-browser.*` | off | installs `agent-browser`; configure `browser` (`"ungoogled-chromium"`, `"chromium"`, `"google-chrome"`), `browserChannel`, or `package` ([Agent tools](docs/details.md#agent-tools)) |
 | `cli.enable` | `false` | installs the headless `t3` CLI (with shell completions) alongside `enable = true`, bundling what the app bundles (warns and installs nothing on its own; `server.enable` already includes `t3`) |
 | `cli.allowUpstreamService` | `false` | lets `t3` run [upstream's own service](docs/server.md#upstreams-own-service) commands |
 | `openFirewall` | `false` | pins the desktop app to `port` (`T3CODE_PORT`) and opens it in the firewall for Network access ([The app's Network access](docs/details.md#the-apps-network-access)) |
@@ -350,7 +341,7 @@ and <a id="upstreams-own-service"></a>[upstream's own service](docs/server.md#up
 
 A public [Cachix](https://www.cachix.org) cache holds the free latest-channel
 packages (`t3code-unwrapped`, `t3-unwrapped`, `codex`, `fx`, `opencode`,
-`pi`, `t3code-free`, `t3-free`, `boat`, and `agent-browser`).
+`pi`, `t3code-free`, and `t3-free`).
 
 | Package | From cache | Fetched from vendor & patched locally (seconds) |
 | --- | --- | --- |
@@ -380,8 +371,7 @@ cache and rebuilds locally.
 ## Unfree packages
 
 Seven bundled packages are unfree: `claude-code`, `cursor-agent`, `grok`,
-`antigravity`, `kiro-cli`, `muse`, and `chrome-headless-shell` (plus
-opt-in `google-chrome` if selected for `agent-browser`).
+`antigravity`, `kiro-cli`, `muse`, and `chrome-headless-shell`.
 
 The flake's own packages and modules allow only these unfree packages—you
 don't need to set `allowUnfree` globally. Through the overlay, your own
@@ -470,7 +460,6 @@ Deep-dive documentation lives in `docs/`:
   <a id="the-overlay"></a>[The overlay](docs/details.md#the-overlay) ·
   <a id="the-desktop-apps-electron"></a>[The desktop app's Electron](docs/details.md#the-desktop-apps-electron) ·
   <a id="the-preview-browser"></a>[The preview browser](docs/details.md#the-preview-browser) ·
-  <a id="agent-tools"></a>[Agent tools](docs/details.md#agent-tools) ·
   <a id="dictation"></a>[Dictation](docs/details.md#dictation) ·
   <a id="acp-registry-agents"></a>[ACP registry agents](docs/details.md#acp-registry-agents) ·
   <a id="t3-code-over-ssh-runtimecompat"></a>[T3 Code over SSH: `runtimeCompat`](docs/details.md#t3-code-over-ssh-runtimecompat)

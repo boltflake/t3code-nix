@@ -35,7 +35,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { detailsOnly, Failed, git, nixpkgsRev, readJson, run, shownVersion, tryRun, writeJson } from "../lib/util.ts";
+import { detailsOnly, Failed, git, nixpkgsRev, readJson, run, tryRun, writeJson } from "../lib/util.ts";
 import type { Observation } from "../update.ts";
 import { FALLBACK_FILE, generated, parseChannels, RUNTIME_FILE, runtimeRecord, validRows, type Channel, type Reader } from "../lib/electron-fallback.ts";
 
@@ -46,9 +46,6 @@ export interface Input {
   files: string[];
   from: string | null;
   to: string | null;
-  /** What `to` means to people, when the version doesn't say: a browser
-   * pin's Chromium version and channel (its version is a revision). */
-  note?: string;
 }
 export interface Candidate {
   base: string;
@@ -67,8 +64,7 @@ const showJson = (rev: string, path: string): any => {
 function heldVersions(): Set<string> {
   const file = process.env.HELD_JSON;
   if (!file || !existsSync(file)) return new Set();
-  // Browser pins' waits ({package, since}) aren't holds.
-  return new Set(readJson<{ package: string; version?: string }[]>(file).filter((h) => typeof h.version === "string").map((h) => `${h.package}\0${h.version}`));
+  return new Set(readJson<{ package: string; version: string }[]>(file).map((h) => `${h.package}\0${h.version}`));
 }
 
 /** Save the candidate. An input is held when an open issue holds its exact
@@ -96,8 +92,7 @@ export function make(out: string, obsFile?: string): string[] {
       isHeld = held.has(`nixpkgs\0${input.to}`);
     } else if (path.startsWith("versions/") && path.endsWith(".json")) {
       const old = showJson("HEAD", path), next = readJson<any>(path);
-      input = { name: basename(path, ".json"), files: [path], from: old?.version ?? null, to: next.version ?? null,
-        ...(typeof next.chromium === "string" ? { note: next.browsers ? shownVersion(next) : `Chromium ${shownVersion(next)}` } : {}) };
+      input = { name: basename(path, ".json"), files: [path], from: old?.version ?? null, to: next.version ?? null };
       isHeld = held.has(`${input.name}\0${input.to}`) && !detailsOnly(old, next);
     } else {
       throw new Failed(`unexpected changed file ${path}`);

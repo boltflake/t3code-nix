@@ -68,7 +68,6 @@ jobs:
       head: ${{ steps.gate.outputs.head }}
       inputs: ${{ steps.candidate.outputs.inputs }}
       desktop: ${{ steps.candidate.outputs.desktop }}
-      browser: ${{ steps.candidate.outputs.browser }}
       # The candidate and the observations are read back by ID, never by
       # name: a job running vendor code holds the run's artifact token, and
       # could replace an artifact of the same name (see the issues job).
@@ -79,9 +78,6 @@ jobs:
       obs-artifact: ${{ steps.obs-artifact.outputs.artifact-id }}
       # When this run read upstream: the issues job orders runs' news by it.
       seen-at: ${{ steps.resolve.outputs.seen-at }}
-      # The scopes with an open browser-failed issue (JSON), retested by the
-      # variants job at the next publish.
-      retest: ${{ steps.held.outputs.retest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,9 +108,7 @@ jobs:
         if: steps.gate.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/ci/held.ts "$RUNNER_TEMP/held.json" "$RUNNER_TEMP/retest.json"
-          echo "retest=$(jq -c . "$RUNNER_TEMP/retest.json")" >> "$GITHUB_OUTPUT"
+        run: node scripts/ci/held.ts "$RUNNER_TEMP/held.json"
       # For the nixpkgs bump, which update.ts decides after its first pass
       # (with each new T3 Code on the latest channel, and at least weekly): `nix flake
       # update` and the cache check's evaluation. Nothing is built here.
@@ -150,11 +144,6 @@ jobs:
           case ",$inputs," in
             *,t3code,*|*,t3code-nightly,*|*,nixpkgs,*) echo "desktop=--desktop" >> "$GITHUB_OUTPUT" ;;
             *) echo "desktop=" >> "$GITHUB_OUTPUT" ;;
-          esac
-          # agent-browser with its Chromium: its own pin, a browser pin or nixpkgs.
-          case ",$inputs," in
-            *,agent-browser,*|*,browser-unstable,*|*,browser-stable,*|*,nixpkgs,*) echo "browser=--agent-browser" >> "$GITHUB_OUTPUT" ;;
-            *) echo "browser=" >> "$GITHUB_OUTPUT" ;;
           esac
       # Which Electron the Desktop app's auto picks on each tree this run can
       # publish (ci/electron-runtime.json), from evaluating the package; only
@@ -260,7 +249,6 @@ jobs:
         if: matrix.kind == 'test'
         env:
           DESKTOP: ${{ needs.resolve.outputs.desktop }}
-          BROWSER: ${{ needs.resolve.outputs.browser }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
           # The tree first: it doesn't depend on the tests, and a step that
@@ -269,7 +257,7 @@ jobs:
           node scripts/ci/candidate.ts tree "$C" > "$R/tree-part-candidate-${{ matrix.system }}-${{ matrix.part }}.txt"
           # The desktop smoke's tools (setup's desktop-tools), in the desktop leg.
           PATH="${DESKTOP_TOOLS_PATH:+$DESKTOP_TOOLS_PATH:}$PATH" \
-            node scripts/ci/test.ts candidate ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} ${BROWSER:+"$BROWSER"} --part=${{ matrix.part }}
+            node scripts/ci/test.ts candidate ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part=${{ matrix.part }}
       # NixOS stable's legs (stable.ts): a part's stable or stable-next
       # group (part a's with the equivalence step, since the candidate can
       # publish). Running out of time leaves no result file: stable
@@ -387,11 +375,10 @@ jobs:
         env:
           SET: ${{ matrix.set }}
           DESKTOP: ${{ needs.resolve.outputs.desktop }}
-          BROWSER: ${{ needs.resolve.outputs.browser }}
         run: |
           # The desktop smoke's tools (setup's desktop-tools), only when it runs.
           PATH="${DESKTOP:+$DESKTOP_TOOLS_PATH:}$PATH" \
-            node scripts/ci/test.ts "$SET" ${{ matrix.system }} "$RUNNER_TEMP/results" ${DESKTOP:+"$DESKTOP"} ${BROWSER:+"$BROWSER"}
+            node scripts/ci/test.ts "$SET" ${{ matrix.system }} "$RUNNER_TEMP/results" ${DESKTOP:+"$DESKTOP"}
       # NixOS stable only for main alone and nixpkgs-stable alone; the other
       # inputs' stable results would decide nothing.
       - name: NixOS stable, ${{ matrix.set }} alone
@@ -528,7 +515,6 @@ jobs:
           FINAL: ${{ needs.decide.outputs.final }}
           ELECTRON: ${{ needs.decide.outputs.electron }}
           DESKTOP: ${{ needs.resolve.outputs.desktop }}
-          BROWSER: ${{ needs.resolve.outputs.browser }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
           # The tree first: it doesn't depend on the tests, and a step that
@@ -537,7 +523,7 @@ jobs:
           node scripts/ci/candidate.ts tree "$C" "$FINAL" --electron="$ELECTRON" > "$R/tree-part-final-${{ matrix.system }}-${{ matrix.part }}.txt"
           # The desktop smoke's tools (setup's desktop-tools), in the desktop leg.
           PATH="${DESKTOP_TOOLS_PATH:+$DESKTOP_TOOLS_PATH:}$PATH" \
-            node scripts/ci/test.ts final ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} ${BROWSER:+"$BROWSER"} --part=${{ matrix.part }}
+            node scripts/ci/test.ts final ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part=${{ matrix.part }}
       # NixOS stable's legs, as in the test job: the final can publish.
       - name: NixOS stable
         if: ${{ !cancelled() && matrix.kind == 'stable' }}
@@ -738,140 +724,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # agent-browser's optional browsers (chromium, google-chrome), report-only
-  # (scripts/ci/variants.ts): after publish, on the published tree (rebuilt
-  # like the cache job's), so only what users get gives evidence and Chrome's
-  # download never delays publishing. Runs vendor code: no write permission,
-  # no secrets; its results are read by name and filtered (variant-issues).
-  # The step's own timeout is the budget; running out of it, or any failure,
-  # leaves a missing or partial result: no evidence, never a failed run.
-  variants:
-    needs: [resolve, publish]
-    if: >-
-      always() && needs.publish.outputs.ok == 'true'
-      && (needs.publish.outputs.published != '' || inputs.dry_run)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { system: x86_64-linux, runner: ubuntu-26.04 }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve.outputs.head }}
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.resolve.outputs.candidate-artifact }}
-          path: ${{ runner.temp }}/candidate
-      - uses: ./.github/actions/setup
-        with:
-          userns: true
-      - name: The published tree, and what to run
-        id: plan
-        env:
-          NAMES: ${{ needs.publish.outputs.names }}
-          TREE: ${{ needs.publish.outputs.tree }}
-          PUBLISHED_TREE: ${{ needs.publish.outputs.published-tree }}
-          ELECTRON: ${{ needs.publish.outputs.electron }}
-          RETEST: ${{ needs.resolve.outputs.retest }}
-          HEAD: ${{ needs.resolve.outputs.head }}
-        run: |
-          C="$RUNNER_TEMP/candidate"
-          node scripts/ci/candidate.ts apply "$C" "$NAMES" --electron="$ELECTRON"
-          [ "$(node scripts/ci/candidate.ts tree "$C" "$NAMES" --electron="$ELECTRON")" = "$TREE" ]
-          # The published tree: plus the snapshot's move, checked against the
-          # tested tree, as in the cache job. Both trees' objects are written
-          # here, so variants.ts can unpack the published one.
-          node scripts/lib/snapshot.ts checkout "$TREE" "${PUBLISHED_TREE:-$TREE}"
-          printf '%s' "${RETEST:-[]}" > "$RUNNER_TEMP/retest.json"
-          # An empty result until the smokes write theirs, so a publish that
-          # asks for none still uploads one (variant-issues reads them).
-          mkdir -p "$RUNNER_TEMP/variants"
-          echo '{"results": []}' > "$RUNNER_TEMP/variants/variants-${{ matrix.system }}.json"
-          tree=${PUBLISHED_TREE:-$TREE}
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
-          echo "args=$(node scripts/ci/variants.ts args "$NAMES" "$RUNNER_TEMP/retest.json" "$HEAD" "$tree")" >> "$GITHUB_OUTPUT"
-      - name: Smoke the optional browsers
-        if: steps.plan.outputs.args != ''
-        continue-on-error: true
-        timeout-minutes: 60
-        env:
-          TREE: ${{ steps.plan.outputs.tree }}
-          ARGS: ${{ steps.plan.outputs.args }}
-        run: |
-          # shellcheck disable=SC2086 # ARGS is variants.ts's own word list.
-          node scripts/ci/variants.ts run ${{ matrix.system }} "$RUNNER_TEMP/variants/variants-${{ matrix.system }}.json" --tree="$TREE" $ARGS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: variants-${{ matrix.system }}
-          path: ${{ runner.temp }}/variants
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # The variants' results as issues: its own job, so the run's other issues
-  # never wait for the browsers. In the issues job's concurrency group.
-  variant-issues:
-    needs: [resolve, publish, variants]
-    if: >-
-      always() && needs.variants.result != 'skipped'
-      && (inputs.dry_run || github.ref == 'refs/heads/main')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    concurrency:
-      group: ${{ inputs.dry_run && format('issues-dry-{0}', github.ref) || 'issues' }}
-      cancel-in-progress: false
-    permissions:
-      issues: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve.outputs.head }}
-          persist-credentials: false
-      # By name (a matrix job's outputs can't carry one ID per system), and
-      # filtered by variants.ts observations: only its two kinds, its scopes,
-      # browsers and systems, and only for the published tree.
-      # None found (the variants job failed before uploading) is no evidence,
-      # not a failed run.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          pattern: variants-*
-          path: ${{ runner.temp }}/variants
-          merge-multiple: true
-      - uses: ./.github/actions/setup
-        with:
-          nix: false
-      - name: Make sure the label exists
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ "$DRY_RUN" = true ] || gh label create t3code-nix --color 5319e7 \
-            --description "Opened and closed by t3code-nix's update workflow" 2>/dev/null || true
-      - name: Apply the variants' results
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SEEN_AT: ${{ needs.resolve.outputs.seen-at }}
-          PUBLISHED_TREE: ${{ needs.publish.outputs.published-tree || needs.publish.outputs.tree }}
-        run: |
-          shopt -s nullglob
-          mkdir -p "$RUNNER_TEMP/obs" "$RUNNER_TEMP/dry-run"
-          node scripts/ci/variants.ts observations "$PUBLISHED_TREE" "$RUNNER_TEMP"/variants/*.json > "$RUNNER_TEMP/obs/observations-variants.json"
-          cat "$RUNNER_TEMP/obs/observations-variants.json"
-          node scripts/ci/issues.ts "$RUNNER_TEMP/obs/observations-variants.json" > "$RUNNER_TEMP/dry-run/variant-issues.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && inputs.dry_run
-        with:
-          name: dry-run-variant-issues
-          path: ${{ runner.temp }}/dry-run
-          if-no-files-found: ignore
-          retention-days: 7
-
   # Repairs every run (re-enabling a workflow needs actions: write, which
   # the test jobs never get). Runs the dispatched revision's script against
   # main's history, so a branch's dry run exercises its own reconcile.
@@ -921,7 +773,7 @@ jobs:
           retention-days: 7
 
   # The main writer of issues here; shares its concurrency group with
-  # variant-issues above, health.yml's issue job and tooling.yml's weekly
+  # health.yml's issue job and tooling.yml's weekly
   # check (dry runs use their own group). GitHub keeps one waiting job per
   # group, so when more than two are due at once a waiting one is dropped (a
   # dropped tooling check shows as cancelled and runs the next week). A

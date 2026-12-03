@@ -77,25 +77,7 @@ jobs:
       - run: |
           strict=()
           git diff --quiet HEAD~1 HEAD -- lib/guard.nix || strict=(--strict-guards)
-          PATH="$DESKTOP_TOOLS_PATH:$PATH" node scripts/ci/test.ts branch ${{ matrix.system }} results --desktop --agent-browser --part=${{ matrix.part }} "${strict[@]}"
-      # agent-browser's optional browsers (scripts/ci/variants.ts), only when
-      # this commit changes what they're built or run from (the globs
-      # below). A failure fails the branch only when the branch made it fail
-      # (HEAD~1's same variant passes, gives no result, or doesn't exist);
-      # otherwise it's reported here.
-      - name: agent-browser's optional browsers
-        timeout-minutes: 60
-        run: |
-          if [ "${{ matrix.part }}" != rest2 ]; then
-            echo "agent-browser's optional browsers run in part rest2"
-            exit 0
-          fi
-          if git diff --quiet HEAD~1 HEAD -- flake.nix flake.lock pkgs lib versions/agent-browser.json \
-            'versions/browser-*.json' scripts/agent-browser-smoke.ts scripts/ci/variants.ts; then
-            echo "nothing the variants are built or run from changed"
-            exit 0
-          fi
-          node scripts/ci/variants.ts branch ${{ matrix.system }} results/variants-${{ matrix.system }}.json --parent=HEAD~1
+          PATH="$DESKTOP_TOOLS_PATH:$PATH" node scripts/ci/test.ts branch ${{ matrix.system }} results --desktop --part=${{ matrix.part }} "${strict[@]}"
       # A job that succeeds has written its own result, so an earlier
       # attempt's artifact (the newest by this name otherwise) can't stand
       # in for it (the upload alone wouldn't notice: the sampler's file is

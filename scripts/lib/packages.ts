@@ -1,9 +1,7 @@
 // What each pinned package is, for people: the status page's names and
-// descriptions. Each provider's and agent tool's row in the README's
-// Packages table starts with the same "Title: description" (the browser
-// pins, not packages, are only named under it), and UNFREE
-// matches the providers in pkgs/unfree.nix (tests/status.test.ts checks
-// both).
+// descriptions. Each provider's row in the README's Packages table starts
+// with the same "Title: description", and UNFREE matches the providers in
+// pkgs/unfree.nix (tests/status.test.ts checks both).
 
 /** T3 Code's own packages: the app and the CLI, each on the latest and the nightly channel. */
 export const T3: { title: string; description: string; channels: [string, string][] }[] = [
@@ -27,21 +25,6 @@ export const PROVIDERS: Record<string, { title: string; description: string }> =
 
 /** The unfree providers (pkgs/unfree.nix, less the preview browser). */
 export const UNFREE = new Set(["antigravity", "claude-code", "cursor-agent", "grok", "kiro-cli", "muse"]);
-
-/** The agent tools (tools the agents use themselves; never part of T3
- * Code); the page lists them after the providers, alphabetically by title. */
-export const AGENT_TOOLS: Record<string, { title: string; description: string }> = {
-  boat: { title: "boat", description: "boat.dev's cloud sandboxes from the command line" },
-  "agent-browser": { title: "agent-browser", description: "Vercel's headless browser CLI for agents" },
-};
-
-/** agent-browser's browser pins, listed under it (not packages of their
- * own: a nixpkgs revision each, shown by its three browsers' versions and
- * its channel). */
-export const BROWSER_PINS: Record<string, { title: string; description: string }> = {
-  "browser-unstable": { title: "Browsers (unstable)", description: "agent-browser's browsers, from nixos-unstable" },
-  "browser-stable": { title: "Browsers (stable)", description: "the same, from the newest NixOS release" },
-};
 
 /** Pins that aren't packages: NixOS stable's nixpkgs (the stable toggle),
  * shown by channel and short revision. */

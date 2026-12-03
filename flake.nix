@@ -48,8 +48,7 @@
       # packages it bundles, and to those only (see README, "Unfree
       # packages").
       # The overlay leaves the decision to the user's own nixpkgs config.
-      # Plus agent-browser's Chrome, used only when chosen (pkgs/unfree-browsers.nix).
-      unfreePackages = import ./pkgs/unfree.nix ++ import ./pkgs/unfree-browsers.nix;
+      unfreePackages = import ./pkgs/unfree.nix;
 
       pkgsFor =
         system:
@@ -94,7 +93,6 @@
         import ./pkgs {
           pkgs = stablePkgsFor system;
           pinsDir = ./versions/stable;
-          browserChannel = "stable";
           nixpkgs = "stable";
         };
       # What a snapshot move would give (the stable-next checks): the current
@@ -104,16 +102,8 @@
         lib.filterAttrs (n: _: !lib.hasSuffix "-nightly" n) (
           import ./pkgs {
             pkgs = stablePkgsFor system;
-            browserChannel = "stable";
             nixpkgs = "stable";
           }
-        );
-      # A NixOS-stable set's agent-browser with chromium and google-chrome
-      # (its own browser-stable pin), by browser name.
-      optionalVariants =
-        set:
-        lib.genAttrs [ "chromium" "google-chrome" ] (
-          browser: set.agent-browser.override { inherit browser; }
         );
       # lib/checks.nix with a package set, its pins and the harness's pkgs: the
       # default checks, and the same recipe for the NixOS-stable suites.
@@ -175,7 +165,6 @@
             freeSet = import ./pkgs {
               pkgs = stableFreePkgsFor system;
               inherit pinsDir;
-              browserChannel = "stable";
               nixpkgs = "stable";
             };
           };
@@ -187,7 +176,7 @@
           # The module with nixpkgs = "stable", on this set (no default original).
           // {
             module-eval = (stablePkgsFor system).callPackage ./lib/stable-module-eval.nix {
-              inherit self cache pinsDir;
+              inherit self cache;
               set = packages;
             };
             # Every package of the set evaluates (init too, which isn't built).
@@ -205,11 +194,9 @@
       overlays.default =
         final: prev:
         let
-          # agent-browser on the user's own ungoogled-chromium.
           # The fallback file is about the flake's pinned nixpkgs, not yours.
           ours = removeAttrs (import ./pkgs {
             pkgs = final;
-            browserChannel = null;
             electronFallback = false;
           }) [ "default" ];
           names = import ./lib/overlay.nix;
@@ -342,38 +329,6 @@
         # the default checks.
         stableChecks = suiteFor system "stable-" (stableFor system) ./versions/stable;
         stableNextChecks = suiteFor system "stable-next-" (stableNextFor system) ./versions;
-        # agent-browser with its optional browsers (chromium, google-chrome),
-        # for the report-only smokes (scripts/ci/variants.ts): never in
-        # `checks` (Chrome would be downloaded on every run) or the cache.
-        # Per browser pin, "<pin>-<browser>"; the stable set's from its own
-        # (the snapshot's) browser-stable pin.
-        agentBrowserVariants =
-          let
-            ab = self.packages.${system}.agent-browser;
-          in
-          lib.listToAttrs (
-            lib.concatMap
-              (
-                channel:
-                map
-                  (browser: {
-                    name = "browser-${channel}-${browser}";
-                    value = ab.override {
-                      inherit browser;
-                      browserChannel = channel;
-                    };
-                  })
-                  [
-                    "chromium"
-                    "google-chrome"
-                  ]
-              )
-              [
-                "unstable"
-                "stable"
-              ]
-          );
-        stableAgentBrowserVariants = optionalVariants (stableFor system);
         # The stable runner smokes' tools (scripts/ci/stable.ts), from the
         # nixpkgs-stable pin like the rest of the stable harness.
         stableSmokeTools = {

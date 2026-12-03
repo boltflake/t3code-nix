@@ -16,10 +16,8 @@
 //
 // Before pushing it also checks the licenses: every allowlisted package must
 // be free (meta.license), and the closure being pushed must not contain any
-// unfree package (pkgs/unfree.nix) or its source download, or Google Chrome
-// (agent-browser's `browser = "google-chrome"`, from any nixpkgs, matched by
-// name: see chromeLike). Either failing pushes nothing and observes
-// `update-failed`.
+// unfree package (pkgs/unfree.nix) or its source download. Either failing
+// pushes nothing and observes `update-failed`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { narHashes, readJson, ROOT, run } from "../lib/util.ts";
@@ -34,13 +32,6 @@ export function unfreeNames(text: string): string[] {
 }
 
 export type Runner = (cmd: string, args: string[]) => string;
-
-/** Google Chrome in a store path, whichever nixpkgs built it: nixpkgs'
- * google-chrome output (`<hash>-google-chrome-<version>`) or its .deb
- * (`<hash>-google-chrome-stable_<version>_<arch>.deb`). It isn't one of
- * this flake's packages, so it's matched by name, not by evaluating every
- * nixpkgs that could have it. */
-export const chromeLike = (path: string) => /^\/nix\/store\/[0-9a-z]{32}-google-chrome-(\d[^/]*|stable_[^/]*\.deb)$/.test(path);
 
 interface Info { free: boolean; out: string; drv: string; srcs: string[] }
 
@@ -90,9 +81,9 @@ export function plan(manifest: Record<string, { path: string; narHash: string }>
   }
   if (observations.length) return { paths: [], observations };
 
-  const bad = sh("nix", ["path-info", "--recursive", ...paths]).split("\n").filter((p) => forbidden.has(p) || chromeLike(p));
+  const bad = sh("nix", ["path-info", "--recursive", ...paths]).split("\n").filter((p) => forbidden.has(p));
   if (bad.length) {
-    return no(obs("update-failed", null, null, `the cache closure contains unfree ${bad.map((p) => `${forbidden.get(p) ?? "google-chrome"} (${p})`).join(", ")}; nothing pushed`, system));
+    return no(obs("update-failed", null, null, `the cache closure contains unfree ${bad.map((p) => `${forbidden.get(p)} (${p})`).join(", ")}; nothing pushed`, system));
   }
   return { paths, observations };
 }

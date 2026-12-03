@@ -66,7 +66,6 @@ const WORDS: Record<string, string> = {
   integrity: "files changed without a new version",
   "resolve-failed": "couldn't read upstream",
   "env-broken": "build environment broken",
-  "browser-waiting": "waiting for Chromium or Chrome",
 };
 const words = (kind: string) => WORDS[kind] ?? kind.replace(/-/g, " ");
 
@@ -177,11 +176,11 @@ export function liveView(pins: Pin[], health: any, runs: Run[], issues: OpenIssu
       continue;
     }
     if (seen === undefined && typeof (pin as any).channel === "string") {
-      // A browser pin follows a NixOS channel on its own schedule, so the
+      // A nixpkgs channel pin follows its channel on its own schedule, so the
       // watcher has no version for it: current unless an issue holds it or
       // its next revision can't be resolved.
       const issue = issues.find((i) => i.key.split("/")[1] === pin.name
-        && ["test-failed", "combination-failed", "bump-waiting", "browser-waiting", "resolve-failed"].includes(i.key.split("/")[0]));
+        && ["test-failed", "combination-failed", "bump-waiting", "resolve-failed"].includes(i.key.split("/")[0]));
       states[pin.name] = issue
         ? { state: "held", version: issue.version ?? pin.version, reason: words(issue.key.split("/")[0]), link: `https://github.com/${repo}/issues/${issue.number}` }
         : { state: "up-to-date" };

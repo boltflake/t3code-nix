@@ -52,6 +52,7 @@ export function readEntry(s: any, entry: string): boolean {
 }
 
 export const CRON_KEYS = Object.values(CRONS).map((c) => c.key);
+const ACTIVE_SOURCES = new Set(Object.values(CRONS).flatMap((c) => c.sources.map((s) => s.name)));
 
 /** The pins each watcher entry stands for. */
 const PINS: Record<string, string[]> = {
@@ -78,7 +79,7 @@ export function assess(health: any, error: string | null, pins: Record<string, s
   }
   const states = CRON_KEYS.map((k) => keys[k]);
   const failing = states.flatMap((s) => [
-    ...Object.entries<any>(s.sources ?? {}).filter(([, v]) => v?.error).map(([name, v]) => ({ name, ...v.error })),
+    ...Object.entries<any>(s.sources ?? {}).filter(([name, v]) => ACTIVE_SOURCES.has(name) && v?.error).map(([name, v]) => ({ name, ...v.error })),
     ...(s.dispatch?.error ? [{ name: "dispatch", ...s.dispatch.error }] : []),
     ...Object.entries<any>(s.timed ?? {}).filter(([, v]) => v?.error).map(([name, v]) => ({ name, timed: true, ...v.error })),
   ]);

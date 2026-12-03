@@ -11,7 +11,6 @@ packaging details. See [README.md](../README.md) for setup and overview.
 - [The overlay](#the-overlay)
 - [The desktop app's Electron](#the-desktop-apps-electron)
 - [The preview browser](#the-preview-browser)
-- [Agent tools](#agent-tools)
 - [Dictation](#dictation)
 - [ACP registry agents](#acp-registry-agents)
 - [T3 Code over SSH: `runtimeCompat`](#t3-code-over-ssh-runtimecompat)
@@ -227,8 +226,8 @@ also adds the app and non-colliding providers at the top level of `pkgs`
 | Packages | At the top level of `pkgs`? |
 | --- | --- |
 | `t3code`, `t3code-nightly`, `t3code-free`, `t3code-unwrapped` (+ `-nightly`) | yes (`t3code` replaces nixpkgs' own and includes its CLI; see below) |
-| `codex`, `claude-code`, `kiro-cli`, `agent-browser` | yes, replacing nixpkgs' own (`agent-browser` uses your nixpkgs' browsers, `ungoogled-chromium` by default) |
-| `cursor-agent`, `grok`, `pi`, `boat` | yes |
+| `codex`, `claude-code`, `kiro-cli` | yes, replacing nixpkgs' own |
+| `cursor-agent`, `grok`, `pi` | yes |
 | `opencode` | no: keeps nixpkgs' `opencode` for `opencode-desktop` (the apps still bundle this flake's) |
 | `fx`, `muse`, `antigravity` | no: nixpkgs has different programs under those names |
 | `t3`, `t3-nightly`, `t3-free`, `t3-unwrapped` (+ `-nightly`) | no (nixpkgs' `t3` is a `tee`) |
@@ -309,64 +308,6 @@ patched for NixOS, and symlink it into
 - Opt out with `t3code.override { withPreviewBrowser = false; }` (remove any
   existing symlink manually) or use `t3code-free` / `t3-free`. It is unfree
   (Google Chrome terms).
-
-## Agent tools
-
-Standalone CLI tools that agents can use—not bundled into `t3code` or `t3`:
-
-```nix
-# With the module:
-programs.t3code.agentTools.boat.enable = true;
-programs.t3code.agentTools.agent-browser.enable = true;
-
-# Without the module:
-environment.systemPackages = [
-  t3code-nix.packages.${pkgs.stdenv.hostPlatform.system}.boat
-  t3code-nix.packages.${pkgs.stdenv.hostPlatform.system}.agent-browser
-];
-```
-
-**boat** runs [<img src="logos/boat.svg" height="14" alt=""> boat.dev](https://boat.dev)
-cloud sandboxes (`boat run`, `boat new`, `boat exec`). Self-update is
-disabled; sign in with `boat login` (stored in
-`~/.config/ascii/boat/config.json`). Remove any prior `~/.ascii/bin` install
-and its shell startup lines so the Nix copy is used.
-
-**agent-browser** drives a headless browser for agents (`open`, `snapshot`,
-`click`, `fill`, `screenshot`) with dashboard, MCP server, and skills built
-in. Defaults to `ungoogled-chromium`; switch with:
-
-```nix
-programs.t3code.agentTools.agent-browser.browser = "google-chrome"; # or "chromium"
-t3code-nix.packages.${system}.agent-browser.override { browser = "google-chrome"; }
-```
-
-| Browser | What it's for |
-| --- | --- |
-| `ungoogled-chromium` (default) | everyday agent work, without Google services |
-| `chromium` | plain Chromium |
-| `google-chrome` | sites needing Google Chrome (e.g. Widevine DRM); unfree, downloaded from Google |
-
-Browsers come from dedicated nixpkgs pins (`browser-unstable` by default, or
-`browser-stable` via `browserChannel = "stable"` and under
-[NixOS stable](../README.md#nixos-stable)), updated automatically when
-browser versions change and at least weekly.
-
-- **Custom browser:** pass a package
-  (`agent-browser.override { browser = pkgs.brave; }`) or set
-  `AGENT_BROWSER_EXECUTABLE_PATH` / `--executable-path` / `--cdp`.
-- `agent-browser upgrade`, `install`, and `doctor --fix` report that it is
-  installed by Nix (plain `doctor` works).
-- **Network traffic:** on startup, `agent-browser` checks Google's Chrome
-  release feed (`chromereleases.googleblog.com`) to warn about outdated
-  browsers (`AGENT_BROWSER_NO_VERSION_CHECK=1` disables this). Chromium and
-  Chrome also contact Google services on their own; `ungoogled-chromium`
-  does not.
-- **User namespaces (Ubuntu 23.10+):** Chromium's sandbox needs unprivileged
-  user namespaces. If restricted, run
-  `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` (persist via
-  `/etc/sysctl.d/`) or allow `userns` for the Chromium path in an AppArmor
-  profile. The wrapper never disables the sandbox.
 
 ## Dictation
 

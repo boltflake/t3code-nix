@@ -7,17 +7,15 @@
 // - The default suite (test.ts) in three: `desktop` (the T3 Code desktop
 //   apps, `t3code*`, their desktop smokes, `module-eval`, the costliest
 //   evaluation, and the Home Manager checks, `hm-*`, which evaluate
-//   configurations too and build profiles with the desktop app), `rest1` (the agent-browser
-//   checks, `agent-browser*`, and the agent-browser smoke, which needs them
-//   built) and `rest2` (also the evaluations without flakes, lazily and of
-//   NixOS stable, which build nothing, and agent-browser's optional
-//   browsers); every other check goes to rest1 or rest2 by a hash of its
-//   name, so adding a check moves no other.
-// - NixOS stable (stable.ts) in two: `a` (the checks the runner smokes need,
-//   the desktop app and agent-browser, and the smokes themselves; in branch
-//   CI also the check that moving the snapshot leaves the default checks
-//   alone) and `b` (every other check), for both the stable and the
-//   stable-next group (in the update runs, each group a job of its own).
+//   configurations too and build profiles with the desktop app), `rest1` and
+//   `rest2` (which also runs the evaluations without flakes, lazily and of
+//   NixOS stable, which build nothing); every other check goes to rest1 or
+//   rest2 by a hash of its name, so adding a check moves no other.
+// - NixOS stable (stable.ts) in two: `a` (the checks the runner smoke needs,
+//   the desktop app, and the smoke itself; in branch CI also the check that
+//   moving the snapshot leaves the default checks alone) and `b` (every other
+//   check), for both the stable and the stable-next group (in the update
+//   runs, each group a job of its own).
 import { createHash } from "node:crypto";
 
 export const TEST_PARTS = ["desktop", "rest1", "rest2"] as const;
@@ -30,7 +28,6 @@ const half = (name: string) => createHash("sha256").update(name).digest()[0] % 2
 
 export function testPart(name: string): TestPart {
   if (name.startsWith("t3code")) return "desktop";
-  if (name.startsWith("agent-browser")) return "rest1";
   // The costliest evaluation (NixOS configurations): each part evaluates
   // only its own checks, and desktop's are otherwise few (its time goes on
   // the smokes, which evaluate nothing).
@@ -39,7 +36,7 @@ export function testPart(name: string): TestPart {
 }
 
 export function stablePart(name: string): StablePart {
-  return /t3code|agent-browser/.test(name) ? "a" : "b";
+  return /t3code/.test(name) ? "a" : "b";
 }
 
 /** The part given on the command line (`--part=NAME`), checked against the

@@ -139,7 +139,7 @@ test("page: every title's text is also on the page", () => {
 });
 
 test("page: groups, headings, names and the header row", () => {
-  const list = ["t3code", "t3code-nightly", "t3", "t3-nightly", "codex", "claude-code", "newcomer", "boat", "agent-browser", "browser-unstable", "nixpkgs-stable"].map((n) => row(n));
+  const list = ["t3code", "t3code-nightly", "t3", "t3-nightly", "codex", "claude-code", "newcomer", "nixpkgs-stable"].map((n) => row(n));
   const page = html(list, "o/r", live({}), "x");
   assert.match(page, /<h2 id="t3code">T3 Code <span class="count">4<\/span><\/h2>/);
   // T3 Code by channel, each with its products under it.
@@ -151,8 +151,7 @@ test("page: groups, headings, names and the header row", () => {
   assert.match(rowOf(page, "codex"), /<h3 class="pkg-name">Codex<\/h3> <code class="attr">codex<\/code><p class="desc">OpenAI&#39;s coding agent<\/p>/);
   assert.ok(rowOf(page, "claude-code").includes('<code class="attr">claude-code</code> <span class="tag">unfree</span>'));
   assert.ok(page.indexOf('id="pkg-claude-code"') < page.indexOf('id="pkg-newcomer"'), "unknown packages after the known providers");
-  assert.ok(page.indexOf('id="pkg-agent-browser"') < page.indexOf('id="pkg-browser-unstable"'), "the browser pins after agent-browser");
-  assert.ok(page.indexOf('id="agent-tools"') < page.indexOf('id="pkg-boat"') && page.indexOf('id="pkg-boat"') < page.indexOf('id="nixos-stable"'));
+  assert.ok(page.indexOf('id="pkg-newcomer"') < page.indexOf('id="nixos-stable"'));
   assert.ok(page.indexOf('id="nixos-stable"') < page.indexOf('id="pkg-nixpkgs-stable"'));
   // "Recent deliveries" one level under the package's heading.
   assert.ok(rowOf(page, "codex").includes('<h4 class="hist-title">Recent deliveries</h4>'));
@@ -215,11 +214,10 @@ test("page: the latest update, in the headline card", () => {
     row("claude-code", { version: "3", published: at("2026-11-13T14:00:00.000Z", "b") })];
   assert.equal(latest(list), "Latest update: Claude Code 3 and Grok Build 2 · 13 Nov 2026, 14:00 UTC · commit bbbbbbb , the latest update");
   assert.ok(html(list, "o/r", live({}), "x").includes('href="https://github.com/o/r/commit/' + "b".repeat(40) + '"'));
-  // More than three: the first three and a count; a browser pin by name only.
+  // More than three: the first three and a count.
   const many = ["antigravity", "codex", "fx", "grok", "pi"].map((n) => row(n));
   assert.equal(latest(many), "Latest update: Antigravity 1.0, Codex 1.0, fx 1.0 and 2 more · 13 Nov 2026, 12:00 UTC · commit ccccccc , the latest update");
   assert.match(latest([row("t3-nightly", { version: "2" })]), /^Latest update: T3 Code CLI and server nightly 2 · /, "an initialism keeps its capitals");
-  assert.match(latest([row("browser-unstable", { browsers: [], channel: "nixos-unstable" })]), /^Latest update: Browsers \(unstable\) · /);
   // Nothing published: no line.
   assert.ok(!html([row("codex", { published: null })], "o/r", live({}), "x").includes('class="latest"'));
 });
@@ -251,18 +249,18 @@ test("page: needs attention and updates underway", () => {
 });
 
 test("page: each state's words, time and link in its row", () => {
-  const list = ["codex", "grok", "fx", "pi", "boat"].map((n) => row(n));
+  const list = ["codex", "grok", "fx", "pi", "muse"].map((n) => row(n));
   const page = html(list, "o/r", live({
     codex: { state: "testing", version: "1.1", since: "2026-11-13T11:56:00.000Z", link: "https://github.com/o/r/actions/runs/9" },
     grok: { state: "held", version: "1.0.78", reason: "tests failed", since: "2026-11-13T10:00:00.000Z" },
     fx: { state: "found", version: "3.1" },
-    boat: { state: "up-to-date" },
+    muse: { state: "up-to-date" },
   }), "x");
   assert.match(rowOf(page, "codex"), /<span class="state-words"><svg class="st testing" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span><a class="hit" href="https:\/\/github\.com\/o\/r\/actions\/runs\/9">Testing 1\.<wbr>1<span class="sr"> for Codex<\/span><\/a><\/span><\/span><span class="sub">since <time class="rel"/);
   assert.match(rowOf(page, "grok"), /<span class="state-words"><svg class="st held" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span>Held: tests failed <span class="v">1\.<wbr>0\.<wbr>78<\/span><\/span><\/span><span class="sub">found <time class="rel"/);
   assert.match(rowOf(page, "fx"), /<span class="state-words"><svg class="st found" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span>New version 3\.<wbr>1<\/span><\/span><\/span><\/div>/, "no link, no time");
   assert.match(rowOf(page, "pi"), /<div class="cell state none"><span class="lbl">State <\/span><span><span class="state-words"><svg class="st none" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span>Not checked<\/span><\/span><\/span><\/div>/);
-  assert.match(rowOf(page, "boat"), /<div class="cell state ok"><span class="lbl">State <\/span><span><span class="state-words"><svg class="st ok" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span>Up to date<\/span><\/span><\/span><\/div>/);
+  assert.match(rowOf(page, "muse"), /<div class="cell state ok"><span class="lbl">State <\/span><span><span class="state-words"><svg class="st ok" viewBox="0 0 16 16" aria-hidden="true">[^]*?<\/svg><span>Up to date<\/span><\/span><\/span><\/div>/);
   // The details carry the state's exact time.
   assert.ok(rowOf(page, "codex").includes("<dt>State</dt><dd>Testing 1.1, since <time datetime=\"2026-11-13T11:56:00.000Z\">13 Nov 2026, 11:56 UTC</time></dd>"));
 });
@@ -279,7 +277,7 @@ test("page: the delivery column, the strip and the details", () => {
     row("antigravity", { history: [d(60, "seen"), d(null, null)] }),
     row("opencode-x", { history: [d(60, "seen"), d(3600, "uploaded")] }),
     row("grok-x", { history: [d(null, null)] }),
-    row("boat", { counted: "returned", history: [] }),
+    row("cursor-agent", { counted: "returned", history: [] }),
   ];
   const page = html(list, "o/r");
   const cell = (n: string) => rowOf(page, n).match(/<div class="cell dlv">([\s\S]*?)<\/div>/)![1];
@@ -309,7 +307,7 @@ test("page: the delivery column, the strip and the details", () => {
   for (const n of ["opencode-x", "grok-x"]) assert.match(rowOf(page, n), /aria-label="Last \d deliver(y|ies); no exact delivery times"/, n);
   assert.ok(!rowOf(page, "opencode-x").includes("b-none") && !rowOf(page, "grok-x").includes("b-approx"));
   assert.ok(rowOf(page, "pi").includes('<span class="muted">No deliveries yet</span>'));
-  assert.ok(rowOf(page, "boat").includes('<span class="muted">No deliveries yet</span>') && rowOf(page, "boat").includes("is back on <code>main</code>"), "no deliveries after a return");
+  assert.ok(rowOf(page, "cursor-agent").includes('<span class="muted">No deliveries yet</span>') && rowOf(page, "cursor-agent").includes("is back on <code>main</code>"), "no deliveries after a return");
   assert.ok(rowOf(page, "pi").includes('<p class="muted">No deliveries yet.</p>'));
   // The details: release, publish (linked to the commit), why the version
   // shown isn't a delivery, and each delivery in words.
@@ -337,8 +335,8 @@ test("page: the Electron line in each Desktop app row, between On main and Detai
   assert.ok(!page.includes("product-note"), "no longer under the heading");
 });
 
-test("page: providers and agent tools in alphabetical order of their names", () => {
-  const names = ["codex", "pi", "claude-code", "zz-new", "antigravity", "fx", "aa-new", "boat", "agent-browser", "browser-stable", "browser-unstable"];
+test("page: providers in alphabetical order of their names", () => {
+  const names = ["codex", "pi", "claude-code", "zz-new", "antigravity", "fx", "aa-new"];
   const page = html(names.map((n) => row(n)), "o/r");
   const order = (ids: string[]) => ids.map((n) => page.indexOf(`id="pkg-${n}"`));
   const sorted = (xs: number[]) => xs.every((x, i) => i === 0 || xs[i - 1] < x);
@@ -356,8 +354,6 @@ test("page: providers and agent tools in alphabetical order of their names", () 
   const card = (id: string) => { const c = busy.slice(busy.indexOf(`id="${id}"`), busy.indexOf("</section>", busy.indexOf(`id="${id}"`))); return [...c.matchAll(/<strong>([^<]+)<\/strong>/g)].map((m) => m[1]); };
   assert.deepEqual(card("attention"), ["Codex", "pi"]);
   assert.deepEqual(card("underway"), ["fx", "OpenCode"]);
-  // agent-browser (with its browser pins after it), then boat.
-  assert.ok(sorted(order(["agent-browser", "browser-unstable", "browser-stable", "boat"])) || sorted(order(["agent-browser", "browser-stable", "browser-unstable", "boat"])));
 });
 
 test("page: NixOS stable, current or behind, and escaped links", () => {
@@ -910,11 +906,6 @@ test("script: no pause control", () => {
   assert.ok(!/paus|aria-pressed/i.test(SCRIPT));
 });
 
-test("page: agent-browser without its browser pins still draws", () => {
-  const page = html([row("agent-browser")], "o/r");
-  assert.ok(page.includes('<code class="attr">agent-browser</code>'));
-});
-
 test("script: the first check draws everything with the corrected clock", async () => {
   // Opened on a clock 3 hours fast: out of date at first sight, put right
   // by the first check's Date header.
@@ -1043,30 +1034,9 @@ test("page: a T3 Code channel's line sums up its products", () => {
   assert.deepEqual([...underway.matchAll(/<strong>([^<]+)<\/strong>/g)].map((m) => m[1]), ["Desktop app, Latest", "CLI and server, Latest", "Desktop app, Nightly", "CLI and server, Nightly"]);
 });
 
-test("page: a browser pin lists its browsers, the default first, with what's missing", () => {
-  const browsers = [{ name: "ungoogled-chromium", version: "157.0.1", unavailable: [] }, { name: "chromium", version: null, unavailable: [] },
-    { name: "google-chrome", version: "158.0.2", unavailable: ["aarch64-linux"] }];
-  const page = html([row("agent-browser"), row("browser-unstable", { browsers, channel: "nixos-unstable", version: "157.0.1 (nixos-unstable)" } as any)], "o/r", live({}), "x");
-  const r = rowOf(page, "browser-unstable");
-  assert.ok(r.includes('<ul class="kids browsers" role="list" aria-label="Browsers from nixos-unstable">'
-    + '<li><code class="kid-name">ungoogled-chromium</code> <span class="kid-info"><span class="kid-ver">157.<wbr>0.<wbr>1</span> <span class="kid-note">default</span></span></li>'
-    + '<li><code class="kid-name">chromium</code> <span class="kid-info"><span class="kid-ver"><span class="muted">version not recorded</span></span></span></li>'
-    + '<li><code class="kid-name">google-chrome</code> <span class="kid-info"><span class="kid-ver">158.<wbr>0.<wbr>2</span> <span class="kid-note">not available on aarch64</span></span></li></ul>'), r);
-  // Missing on both systems: both named.
-  const both = html([row("agent-browser"), row("browser-unstable", { browsers: [browsers[0], { name: "google-chrome", version: null, unavailable: ["aarch64-linux", "x86_64-linux"] }], channel: "nixos-unstable" } as any)], "o/r", live({}), "x");
-  assert.ok(rowOf(both, "browser-unstable").includes('<span class="kid-note">not available on aarch64 and x86_64</span>'));
-  // Inside the pin's row, after its values and before its details; other rows have none.
-  assert.ok(r.indexOf('class="cell recent"') < r.indexOf('class="kids browsers"') && r.indexOf('class="kids browsers"') < r.indexOf('<details class="more">'));
-  assert.ok(!rowOf(page, "agent-browser").includes("kids"));
-  // The pin's own version is its channel: the browsers' versions are under it.
-  assert.ok(r.includes('<div class="cell ver"><span class="lbl">On main </span>nixos-<wbr>unstable</div>'), r);
-});
-
-test("page: each row carries its version on main, a browser pin its browsers' versions", () => {
-  const browsers = [{ name: "ungoogled-chromium", version: "157.0", unavailable: [] }, { name: "chromium", version: "158.0", unavailable: ["aarch64-linux"] }];
-  const page = html([row("codex", { version: "2.0" }), row("agent-browser"), row("browser-unstable", { version: "ungoogled-chromium 157.0, Chromium 158.0 (unavailable on aarch64-linux) (nixos-unstable)", channel: "nixos-unstable", browsers })], "o/r");
+test("page: each row carries its version on main", () => {
+  const page = html([row("codex", { version: "2.0" })], "o/r");
   assert.ok(page.includes('<li class="pkg" id="pkg-codex" data-v="2.0">'));
-  assert.ok(page.includes('<li class="pkg" id="pkg-browser-unstable" data-v="ungoogled-chromium 157.0, chromium 158.0">'), "not where they're missing");
   assert.match(STYLE, /\.zap \{ display: none; \} \.zap-tag path \{ fill: CanvasText; stroke: Canvas; \}/, "forced colours: no lightning, the small bolt in text colour");
   assert.match(STYLE, /prefers-reduced-motion: reduce\) \{ \*, \*::before, \*::after \{ transition: none !important; \} \.zapped \.ver, \.zap-tag\.pop \{ animation: none; \} \}/, "reduced motion: nothing moves");
 });
