@@ -113,7 +113,7 @@ jobs:
       # (with each new T3 Code on the latest channel, and at least weekly): `nix flake
       # update` and the cache check's evaluation. Nothing is built here.
       - if: steps.gate.outputs.current == 'true'
-        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Resolve upstream versions
         id: resolve
         if: steps.gate.outputs.current == 'true'
