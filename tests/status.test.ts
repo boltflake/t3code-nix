@@ -7,9 +7,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { badge, browsersOf, build, dataId, decide, digest, FEED_MAX_BYTES, feedText, PROVIDER_NAMES, providerNamesAt, rows, updateFeeds, type Row, type StableView } from "../scripts/status.ts";
+import { badge, build, dataId, decide, digest, FEED_MAX_BYTES, feedText, PROVIDER_NAMES, providerNamesAt, rows, updateFeeds, type Row, type StableView } from "../scripts/status.ts";
 import { duration, roughly, utc } from "../scripts/status-page.ts";
-import { AGENT_TOOLS, BROWSER_PINS, NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "../scripts/lib/packages.ts";
+import { NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "../scripts/lib/packages.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -133,20 +133,15 @@ test("status: durations and dates read naturally", () => {
 
 test("status page: the README and pkgs/unfree.nix agree with its package list", () => {
   const readme = readFileSync(join(ROOT, "README.md"), "utf8");
-  for (const [name, p] of Object.entries({ ...PROVIDERS, ...AGENT_TOOLS })) {
+  for (const [name, p] of Object.entries(PROVIDERS)) {
     const row = readme.split("\n").find((l) => l.startsWith(`| \`${name}\` | `));
     assert.ok(row?.startsWith(`| \`${name}\` | ${p.title}: ${p.description}`), `README row for ${name}: ${row}`);
     assert.equal(row!.includes("(unfree)"), UNFREE.has(name), `${name} unfree`);
   }
-  // The browser pins aren't packages: named under the table, not rows in it.
-  for (const name of Object.keys(BROWSER_PINS)) {
-    assert.ok(!readme.split("\n").some((l) => l.startsWith(`| \`${name}\` | `)), `${name} has no package row`);
-    assert.ok(readme.includes(`\`${name}\``), `the README names ${name}`);
-  }
   const unfree = [...readFileSync(join(ROOT, "pkgs/unfree.nix"), "utf8").matchAll(/^\s*"([^"]+)"$/gm)].map((m) => m[1]);
   assert.deepEqual(unfree.filter((n) => n !== "chrome-headless-shell").sort(), [...UNFREE].sort());
   const pins = readdirSync(join(ROOT, "versions")).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
-  assert.deepEqual([...T3.flatMap((p) => p.channels.map(([, n]) => n)), ...Object.keys(PROVIDERS), ...Object.keys(AGENT_TOOLS), ...Object.keys(BROWSER_PINS), ...Object.keys(NIXPKGS_PINS)].sort(), pins,
+  assert.deepEqual([...T3.flatMap((p) => p.channels.map(([, n]) => n)), ...Object.keys(PROVIDERS), ...Object.keys(NIXPKGS_PINS)].sort(), pins,
     "every pin has a name on the page");
 });
 
@@ -176,10 +171,6 @@ test("status: the deploy rule", () => {
   assert.deepEqual(decide({ digest: "d", packages }, { digest: "e", packages }, false), { deploy: true, fail: false }, "data from moved");
   // The live reads failed: keep the live site, unless the pins changed.
   assert.deepEqual(decide({ digest: "d", packages }, { digest: "e", packages }, true), { deploy: false, fail: true });
-  // A site from before browser pins carried their browsers and channel: the
-  // same pins, so an outage still keeps the live view.
-  const withBrowsers = packages.map((r) => ({ ...r, browsers: [{ name: "ungoogled-chromium", version: "1", unavailable: [] }], channel: "nixos-unstable" }));
-  assert.deepEqual(decide({ digest: "d", packages: withBrowsers }, { digest: "e", packages }, true), { deploy: false, fail: true });
   assert.deepEqual(decide({ digest: "d", packages }, { digest: "e", packages: [{ name: "b" }] }, true), { deploy: true, fail: false });
   // Even when the site already shows the same plain view, a failed read fails.
   assert.deepEqual(decide({ digest: "d", packages }, { digest: "d", packages }, true), { deploy: false, fail: true });
@@ -220,18 +211,8 @@ test("status: the command line reports a failed live read with a fixed reason", 
   assert.deepEqual([stalled.live, stalled.error, stalled.deploy, stalled.fail], [false, "the watcher has no usable key", false, true]);
 });
 
-test("status: a browser pin shows its Chromium version and channel, not the revision", async () => {
+test("status: a channel pin shows its channel and short revision, not the full hash", async () => {
   const { shownVersion } = await import("../scripts/lib/util.ts");
-  assert.equal(shownVersion({ name: "browser-unstable", version: "a".repeat(40), assets: {}, chromium: "158.0.1", channel: "nixos-unstable" } as any),
-    "158.0.1 (nixos-unstable)");
-  // With the optional browsers: each named, and where one isn't available.
-  const withBrowsers = (chromium: object, chrome: object) => shownVersion({ name: "browser-stable", version: "a".repeat(40), assets: {},
-    chromium: "157.0.50", channel: "nixos-26.05", browsers: { chromium, "google-chrome": chrome } } as any);
-  assert.equal(withBrowsers({ version: "157.0.50" }, { version: "157.0.50" }), "ungoogled-chromium 157.0.50, Chromium 157.0.50, Chrome 157.0.50 (nixos-26.05)");
-  assert.equal(withBrowsers({ version: "157.0.78" }, { version: "157.0.78", unavailable: { "aarch64-linux": "404" } }),
-    "ungoogled-chromium 157.0.50, Chromium 157.0.78, Chrome 157.0.78 (unavailable on aarch64-linux) (nixos-26.05)");
-  assert.equal(withBrowsers({ version: "157.0.50" }, { version: null, unavailable: { "aarch64-linux": "x", "x86_64-linux": "x" } }),
-    "ungoogled-chromium 157.0.50, Chromium 157.0.50, Chrome unknown (unavailable on aarch64-linux, x86_64-linux) (nixos-26.05)");
   assert.equal(shownVersion({ name: "codex", version: "1.0", assets: {} }), "1.0");
   assert.equal(shownVersion({ name: "nixpkgs-stable", version: "f".repeat(40), assets: {}, channel: "nixos-26.05", rev: "f".repeat(40) } as any),
     `nixos-26.05 ${"f".repeat(12)}`, "nixpkgs-stable: channel and short revision");
@@ -272,27 +253,6 @@ test("status: live.json carries the page's id and check time, and is in the dige
   assert.notEqual(digest({ "live.json": "a" }, {}), digest({ "live.json": "b" }, {}));
 });
 
-test("status: a browser pin's browsers, the default first, with what isn't recorded or available", () => {
-  assert.deepEqual(browsersOf({ chromium: "157.0.50" }), [
-    { name: "ungoogled-chromium", version: "157.0.50", unavailable: [] },
-    { name: "chromium", version: null, unavailable: [] },
-    { name: "google-chrome", version: null, unavailable: [] },
-  ], "a pin from before the browsers were recorded");
-  assert.deepEqual(browsersOf({ chromium: "157.0.50", browsers: { chromium: { version: "157.0.78" }, "google-chrome": { version: null, unavailable: { "x86_64-linux": "x", "aarch64-linux": "y" } } } }), [
-    { name: "ungoogled-chromium", version: "157.0.50", unavailable: [] },
-    { name: "chromium", version: "157.0.78", unavailable: [] },
-    { name: "google-chrome", version: null, unavailable: ["aarch64-linux", "x86_64-linux"] },
-  ]);
-  // A row carries them, with its channel; another pin's row has neither.
-  commit("2026-11-13T12:00:00Z", { "browser-stable": { version: "a".repeat(40), channel: "nixos-26.05", chromium: "157.0.50", browsers: { chromium: { version: "157.0.78" } } }, codex: { version: "1.0" } });
-  const got = rows("HEAD");
-  const b = got.find((r) => r.name === "browser-stable")!;
-  assert.equal(b.channel, "nixos-26.05");
-  assert.deepEqual(b.browsers?.map((x) => x.version), ["157.0.50", "157.0.78", null]);
-  const c = got.find((r) => r.name === "codex")!;
-  assert.ok(!("browsers" in c) && !("channel" in c));
-});
-
 test("status: the update notice's version files, one per package flavour, with their set's provider pins, in status.json and the digest", () => {
   mkdirSync(join(tmp, "versions", "stable"));
   writeFileSync(join(tmp, "versions", "stable", "t3code.json"), JSON.stringify({ name: "t3code", version: "0.1.12", assets: {} }));
@@ -304,7 +264,7 @@ test("status: the update notice's version files, one per package flavour, with t
     codex: { version: "1.0.0" },
     grok: { version: "1.0.92" },
     // Not a bundled provider: not in the files.
-    boat: { version: "1.0.110" },
+    "nixpkgs-stable": { version: "a".repeat(40) },
   });
   const out = join(tmp, "out");
   const one = build(out, "HEAD", "o/r").digest;

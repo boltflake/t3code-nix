@@ -1,7 +1,7 @@
 // Run the full test suite for one system and record the result as data (the
 // test, narrow and final jobs, and branch CI).
 //
-//   node test.ts SET SYSTEM OUT_DIR [--desktop] [--agent-browser] [--strict-guards] [--part=PART]
+//   node test.ts SET SYSTEM OUT_DIR [--desktop] [--strict-guards] [--part=PART]
 //
 // With --part (branch CI, and the update runs' test and final jobs), only
 // that part of the suite (scripts/lib/parts.ts: desktop, rest1 or rest2),
@@ -18,9 +18,7 @@
 // xvfb-run, dbus-run-session, xdotool, unshare); the workflow passes it only when a t3code
 // package or nixpkgs changed. The apps are the checks t3code and
 // t3code-nightly, already built: one whose output isn't there fails its
-// smoke. With --agent-browser, scripts/agent-browser-smoke.ts drives
-// agent-browser with each browser pin's Chromium (also a real runner); the
-// workflow passes it when agent-browser, a browser pin or nixpkgs changed.
+// smoke.
 //
 // Writes OUT_DIR/SET-SYSTEM.json ({set, system, passed, failed, checked,
 // notes}: the guard checks' notes, which hold no release; see lib/checks.nix
@@ -34,7 +32,6 @@ import { join } from "node:path";
 import { narHashes, nixCalls, readJson, rewriteJson, ROOT, run, tryRun } from "../lib/util.ts";
 import { desktopSmoke } from "../desktop-smoke.ts";
 import { partArg, TEST_PARTS, testPart } from "../lib/parts.ts";
-import { agentBrowserSmoke } from "../agent-browser-smoke.ts";
 import { nix as stableNix, smokesOf, unpack, workingTree } from "./stable.ts";
 import { activeChannels, bundledList, CHANNELS, generate, pairOf, ROLES, runtimeList, type Channel, type Pair } from "../lib/electron-fallback.ts";
 
@@ -242,29 +239,11 @@ export async function branchElectronReported(e: ElectronEvidence, failed: string
   return reported.sort();
 }
 
-/** agent-browser's smoke with each browser pin's Chromium (the checks
- * agent-browser and agent-browser-stable-chromium, the latter its
- * browserChannel = "stable" override, built already), tried
- * twice: the names that failed. */
-export async function agentBrowserFailures(checks: Record<string, Check>, smoke = agentBrowserSmoke, isValid = valid): Promise<string[]> {
-  const failed: string[] = [];
-  for (const [attr, name] of [["agent-browser", "agent-browser-smoke"], ["agent-browser-stable-chromium", "agent-browser-smoke-stable"]]) {
-    const once = async () => {
-      const out = checks[attr]?.out;
-      if (!out || !isValid(out)) return false;
-      return smoke(out);
-    };
-    if (!(await once()) && !(await once())) failed.push(name);
-  }
-  return failed;
-}
-
 /** default.nix with the flakes feature off (`nix-instantiate`, which can't
- * run in the sandbox): agent-browser, whose browser pin is fetched with
- * fetchTarball, and t3code, whose Electron choice reads flake.lock and the
- * fallback file, must instantiate and be the flake's own derivations. The
+ * run in the sandbox): t3code, whose Electron choice reads flake.lock and the
+ * fallback file, must instantiate and be the flake's own derivation. The
  * names that failed: ["default-nix-no-flakes"] or none. */
-export const NO_FLAKES_ATTRS = ["agent-browser", "t3code"];
+export const NO_FLAKES_ATTRS = ["t3code"];
 export function noFlakesFailures(system: string, checks: Record<string, Check>,
   instantiate = (sys: string, attr: string) => tryRun("nix-instantiate", ["--option", "experimental-features", "", join(ROOT, "default.nix"), "--argstr", "system", sys, "-A", attr])): string[] {
   const bad: string[] = [];
@@ -493,7 +472,7 @@ export function evaluateChecks(system: string, part: (typeof TEST_PARTS)[number]
 export async function main(argv: string[]): Promise<void> {
   const positional = argv.filter((a) => !a.startsWith("--"));
   if (positional.length !== 3) {
-    console.error("usage: test.ts SET SYSTEM OUT_DIR [--desktop] [--agent-browser] [--strict-guards] [--part=PART]");
+    console.error("usage: test.ts SET SYSTEM OUT_DIR [--desktop] [--strict-guards] [--part=PART]");
     process.exit(2);
   }
   const [set, system, outDir] = positional;
@@ -509,7 +488,6 @@ export async function main(argv: string[]): Promise<void> {
   const smokes: Record<string, SmokeState> = {};
   if (argv.includes("--desktop") && has("desktop")) failed.push(...await desktopFailures(checks, desktopSmoke, valid, smokes));
   else for (const ch of CHANNELS) for (const name of Object.values(ROLES[ch].smokes)) smokes[name] = "not-run";
-  if (argv.includes("--agent-browser") && has("rest1")) failed.push(...await agentBrowserFailures(checks));
   if (has("rest2")) {
     failed.push(...noFlakesFailures(system, checks));
     failed.push(...lazyFailures(system));

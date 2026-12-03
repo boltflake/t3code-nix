@@ -9,9 +9,8 @@
   pkgs,
   self,
   cache,
-  # The NixOS-stable set to check, and the pins it was built from.
+  # The NixOS-stable set to check.
   set,
-  pinsDir,
 }:
 let
   inherit (pkgs.stdenv.hostPlatform) system;
@@ -39,8 +38,6 @@ let
   drvs = map (p: p.drvPath);
   failedAssertion =
     c: builtins.any (a: !a.assertion && lib.hasPrefix "programs.t3code:" a.message) c.assertions;
-  pinned = channel: (lib.importJSON (pinsDir + "/browser-${channel}.json")).outPaths.${system};
-  browserOf = c: map (p: p.browser.outPath) (installed c "agent-browser");
   unstable = self.packages.${system};
 
   onStable = eval {
@@ -57,37 +54,6 @@ let
     nixpkgs = "stable";
     package = unstable.t3code.override { providers = [ "codex" ]; };
     cli.enable = true;
-  };
-  browser = eval {
-    nixpkgs = "stable";
-    agentTools.agent-browser.enable = true;
-  };
-  browserUnstable = eval {
-    nixpkgs = "stable";
-    agentTools.agent-browser = {
-      enable = true;
-      browserChannel = "unstable";
-    };
-  };
-  tools = eval {
-    enable = true;
-    nixpkgs = "stable";
-    agentTools.boat.enable = true;
-  };
-  ownBrowser = eval {
-    nixpkgs = "stable";
-    agentTools.agent-browser = {
-      enable = true;
-      package = set.agent-browser.override { browser = pkgs.hello; };
-    };
-  };
-  ownBrowserChannel = eval {
-    nixpkgs = "stable";
-    agentTools.agent-browser = {
-      enable = true;
-      package = set.agent-browser.override { browser = pkgs.hello; };
-      browserChannel = "stable";
-    };
   };
   compat = eval {
     nixpkgs = "stable";
@@ -137,15 +103,10 @@ let
       drvs (installed explicit "t3code") == [ explicit.programs.t3code.package.drvPath ]
       && map (p: p.passthru.unwrapped.drvPath) (installed explicit "t3") == [ set.t3-unwrapped.drvPath ]
       && map (p: map lib.getName p.providers) (installed explicit "t3") == [ [ "codex" ] ];
-    "agent-browser follows the toggle, with the pins' Chromium" =
-      browserOf browser == [ (pinned "stable") ] && browserOf browserUnstable == [ (pinned "unstable") ];
-    "the doctor and boat come from the stable set" =
-      drvs (installed tools "boat") == [ set.boat.drvPath ]
-      &&
-        map (p: p.passthru.t3code.drvPath) (installed tools "t3code-nix-doctor") == [ set.t3code.drvPath ];
-    "an explicit agent-browser keeps its browser, unless browserChannel is set" =
-      browserOf ownBrowser == [ pkgs.hello.outPath ]
-      && browserOf ownBrowserChannel == [ pkgs.hello.outPath ];
+    "the doctor comes from the stable set" =
+      map (p: p.passthru.t3code.drvPath) (installed onStable "t3code-nix-doctor") == [
+        set.t3code.drvPath
+      ];
     "runtimeCompat alone turns on nix-ld with every library the stable t3 links against, installing nothing else" =
       compat.programs.nix-ld.enable
       &&

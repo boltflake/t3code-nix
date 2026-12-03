@@ -35,7 +35,6 @@
 // failure (update-failed), which is about that run, not about upstream: it
 // always counts, so it can't vanish behind a later-reading run's success.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { SYSTEMS } from "../lib/util.ts";
 import { ALL, compareVersions, type Observation } from "../update.ts";
 import { client, type Client, type Issue } from "./gh.ts";
 import * as guard from "./guard-issue.ts";
@@ -45,8 +44,6 @@ export const PROBLEMS = new Set(["test-failed", "combination-failed", "integrity
   "nondeterministic", "update-failed", "latest-mismatch", "resolve-failed", "tag-mismatch",
   "watcher-stalled", "watcher-auth", "update-lag", "guard-review", "bump-waiting",
   "stable-behind", "stable-broken", "stable-unfetchable", "electron-fallback", "downgrade",
-  // agent-browser's optional browsers (lib/browserpins.ts, ci/variants.ts).
-  "browser-waiting", "browser-failed",
   // The project's own CI tooling (tooling.ts, weekly).
   "tooling-outdated",
   // The desktop app's update notice: its version file on the site is wrong
@@ -71,24 +68,16 @@ export const PROBLEMS = new Set(["test-failed", "combination-failed", "integrity
 // the last move's destination (`to`): a pin's `pass` closes it at or above
 // the tracked version, or at one compareVersions can't order against it but
 // orders above the destination (a newer nightly of the pulled one's base).
-// A browser-failed issue (a pin's or the stable set's chromium or
-// google-chrome on the published tree) closes only once every system's
-// variant passed in the same run (`browser-ok`, the system as its detail): a
-// pass on one system while the other's result is missing proves nothing.
-interface Rule { kinds: Set<string>; match: ("package" | "channel")[]; sameVersion?: boolean; otherVersion?: boolean; caughtUp?: boolean;
-  allSystems?: boolean }
+interface Rule { kinds: Set<string>; match: ("package" | "channel")[]; sameVersion?: boolean; otherVersion?: boolean; caughtUp?: boolean }
 export const CLOSES: Record<string, Rule | Rule[]> = {
   pass: [{ kinds: new Set(["integrity", "no-match", "resolve-failed"]), match: ["package", "channel"] },
     { kinds: new Set(["downgrade"]), match: ["package", "channel"], caughtUp: true }],
   "on-main": [{ kinds: new Set(["test-failed", "combination-failed"]), match: ["package"], sameVersion: true },
-    { kinds: new Set(["bump-waiting"]), match: ["package"], otherVersion: true },
-    // A browser pin's wait is about the main revision it started from: main
-    // moving on ends it.
-    { kinds: new Set(["browser-waiting"]), match: ["package"], otherVersion: true }],
+    { kinds: new Set(["bump-waiting"]), match: ["package"], otherVersion: true }],
   // The release stream (package "t3code-releases"), not the t3code pins.
   "releases-ok": { kinds: new Set(["no-match", "resolve-failed"]), match: ["package"] },
   "npm-ok": { kinds: new Set(["resolve-failed"]), match: ["package", "channel"] },
-  // A browser pin (or the nixpkgs bump) declining a move read its source:
+  // The nixpkgs bump declining a move read its source:
   // only that is proven, never a test failure at another revision.
   waiting: { kinds: new Set(["resolve-failed"]), match: ["package", "channel"] },
   "test-passed": { kinds: new Set(["test-failed", "combination-failed"]), match: ["package"] },
@@ -114,10 +103,6 @@ export const CLOSES: Record<string, Rule | Rule[]> = {
   // The desktop app's Electron: no active fallback for that channel (resolve,
   // from main's file), or a published set whose nixpkgs runtime passed.
   "electron-ok": { kinds: new Set(["electron-fallback"]), match: ["package"] },
-  // A browser pin with nothing holding its move on the optional browsers
-  // (lib/browserpins.ts): ends its three-day wait.
-  "browsers-ready": { kinds: new Set(["browser-waiting"]), match: ["package"] },
-  "browser-ok": { kinds: new Set(["browser-failed"]), match: ["package", "channel"], allSystems: true },
   // The item (runner-image, nodejs, actionlint-labels) is current again.
   "tooling-ok": { kinds: new Set(["tooling-outdated"]), match: ["package"] },
   // The version file answered as the app reads it, with main's version.
@@ -129,7 +114,9 @@ export const CLOSES: Record<string, Rule | Rule[]> = {
 const CLOSED_BY_PASS = new Set(["test-failed", "combination-failed"]);
 // Issue kinds about one package; only these close when the package is gone.
 const PACKAGE_SCOPED = new Set(["test-failed", "combination-failed", "integrity", "latest-mismatch", "resolve-failed", "update-lag",
-  "guard-review", "no-match", "bump-waiting", "downgrade", "browser-waiting", "update-feed", "update-notice-off"]);
+  "guard-review", "no-match", "bump-waiting", "downgrade", "update-feed", "update-notice-off"]);
+// Retired issue kinds: never opened again, closed if any linger open.
+const RETIRED_KINDS = new Set(["browser-waiting", "browser-failed"]);
 // Valid inputs that aren't packages in versions/.
 const NON_PACKAGE_INPUTS = new Set(["nixpkgs", "t3code-releases"]);
 const WATCHER = new Set(["watcher-stalled", "watcher-auth"]);
@@ -150,10 +137,6 @@ interface Meta {
   /** A downgrade's last move (`version` is the tracked, pulled version). */
   from?: string;
   to?: string;
-  /** A browser-waiting issue's start: written when it opens, kept while it
-   * stays open (whatever browser or revision it's about), the clock for
-   * the pin's three-day wait. */
-  since?: string;
 }
 
 /** Problem kinds that hold the exact version they name: the updater skips
@@ -162,33 +145,6 @@ interface Meta {
  * Only test failures: the others never name a version the updater would
  * propose again (an unverified integrity change keeps the old pin anyway). */
 export const HOLD_KINDS = new Set(["test-failed", "combination-failed"]);
-
-/** The start of each browser pin's open wait (browser-waiting) and the main
- * revision it started from, as the updater reads them (HELD_JSON, entries
- * with `since`). */
-export function waitingStarts(issues: Issue[]): { package: string; since: string; from: string | null }[] {
-  const starts: { package: string; since: string; from: string | null }[] = [];
-  for (const issue of issues) {
-    if (issue.state !== "open") continue;
-    const meta = metaOf(issue);
-    const [kind, pkg] = meta?.key.split("/") ?? [];
-    if (kind === "browser-waiting" && pkg !== "-" && meta?.since) starts.push({ package: pkg, since: meta.since, from: meta.version });
-  }
-  return starts;
-}
-
-/** The scopes (browser pins, or the stable set's) with an open
- * browser-failed issue: their variants run again at the next publish
- * (ci/variants.ts args). */
-export function retestScopes(issues: Issue[]): string[] {
-  const scopes = new Set<string>();
-  for (const issue of issues) {
-    if (issue.state !== "open") continue;
-    const [kind, pkg] = metaOf(issue)?.key.split("/") ?? [];
-    if (kind === "browser-failed" && pkg && pkg !== "-") scopes.add(pkg);
-  }
-  return [...scopes].sort();
-}
 
 /** The versions held by open issues, as the updater reads them (HELD_JSON). */
 export function heldVersions(issues: Issue[]): { package: string; version: string }[] {
@@ -219,13 +175,11 @@ export const metaOf = (i: Issue): Meta | null => {
       && (raw.reminded == null || (str(raw.reminded) && !Number.isNaN(Date.parse(raw.reminded))))
       && (raw.clean == null || (Number.isInteger(raw.clean) && raw.clean >= 0 && raw.clean <= WATCHER_CLEAN_CHECKS))
       && (raw.seen == null || (str(raw.seen) && !Number.isNaN(Date.parse(raw.seen))))
-      && (raw.from == null || str(raw.from)) && (raw.to == null || str(raw.to))
-      && (raw.since == null || (str(raw.since) && !Number.isNaN(Date.parse(raw.since))));
+      && (raw.from == null || str(raw.from)) && (raw.to == null || str(raw.to));
     // Only known, checked fields are kept (a downgrade's move only when set).
     if (ok) {
       return { key: raw.key, version: raw.version, detail: raw.detail ?? "", clean: raw.clean ?? 0, reminded: raw.reminded ?? null, seen: raw.seen ?? null,
-        ...(raw.from != null ? { from: raw.from } : {}), ...(raw.to != null ? { to: raw.to } : {}),
-        ...(raw.since != null ? { since: raw.since } : {}) };
+        ...(raw.from != null ? { from: raw.from } : {}), ...(raw.to != null ? { to: raw.to } : {}) };
     }
   } catch { /* fall through */ }
   console.warn(`issues: #${i.number} has malformed t3code-nix metadata; skipped`);
@@ -350,8 +304,10 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       const [kind, pkg] = key.split("/");
       // `packages` is this run's checkout: an issue from a later reading may
       // be about a package added since.
-      if (issue.state === "open" && PACKAGE_SCOPED.has(kind) && pkg !== "-" && !NON_PACKAGE_INPUTS.has(pkg) && !packages.has(pkg)
-        && counts(meta)) {
+      if (issue.state !== "open" || !counts(meta)) continue;
+      if (RETIRED_KINDS.has(kind)) {
+        await close(key, "this check has been removed");
+      } else if (PACKAGE_SCOPED.has(kind) && pkg !== "-" && !NON_PACKAGE_INPUTS.has(pkg) && !packages.has(pkg)) {
         await close(key, `${pkg} is no longer packaged`);
       }
     }
@@ -383,11 +339,6 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       ? { key, version: o.from ?? o.version, detail: o.detail, clean: 0, reminded: stamp, seen, ...(o.from ? { from: o.from } : {}), ...(to ? { to } : {}) }
       : { key, version: o.version, detail: o.detail, clean: 0, reminded: stamp, seen };
     const found = byKey.get(key);
-    // A browser wait's clock starts when its issue opens (or reopens), or
-    // when main's revision it's about changes, and otherwise stays.
-    if (o.kind === "browser-waiting") {
-      fresh.since = found?.issue.state === "open" && found.meta.since && found.meta.version === o.version ? found.meta.since : (seen ?? stamp);
-    }
     if (!found) {
       const body = review ? render(o, fresh, runUrl) : render(o, fresh) + (runUrl ? `\n\nFirst seen in ${runUrl}` : "");
       const created = await gh.createIssue(title(o, fresh), body);
@@ -476,16 +427,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     }
   }
 
-  // Which systems passed each browser variant in this run (browser-ok).
-  const passedOn = new Map<string, Set<string>>();
-  for (const o of observations) {
-    if (o.kind !== "browser-ok") continue;
-    const k = `${o.package ?? "-"}/${o.channel ?? "-"}`;
-    if (!passedOn.has(k)) passedOn.set(k, new Set());
-    passedOn.get(k)!.add(o.detail ?? "");
-  }
   for (const o of observations) for (const rule of [CLOSES[o.kind] ?? []].flat()) {
-    if (rule.allSystems && !SYSTEMS.every((sys) => passedOn.get(`${o.package ?? "-"}/${o.channel ?? "-"}`)?.has(sys))) continue;
     const kinds = new Set(rule.kinds);
     if (o.kind === "pass" && !rule.caughtUp) for (const k of CLOSED_BY_PASS) kinds.add(k);
     for (const [key, { issue, meta }] of [...byKey]) {

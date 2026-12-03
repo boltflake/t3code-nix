@@ -74,13 +74,11 @@ export function moved(tree: string): string {
   }
 }
 
-/** Every download a pin names: its assets, license files, a t3code pin's
- * preview-browser archives and speech model, and a browser pin's Google
- * Chrome .debs (from Google, never cache.nixos.org). */
+/** Every download a pin names: its assets, license files, and a t3code pin's
+ * preview-browser archives and speech model. */
 export function urlsOf(pin: any): string[] {
   const urls = [
     ...Object.values(pin?.assets ?? {}), ...Object.values(pin?.licenses ?? {}), ...Object.values(pin?.browser?.assets ?? {}),
-    ...Object.values(pin?.browsers?.["google-chrome"]?.assets ?? {}),
   ].map((a: any) => a?.url);
   if (pin?.speech?.url) urls.push(pin.speech.url);
   return urls.filter((u): u is string => typeof u === "string" && /^https:\/\//.test(u));

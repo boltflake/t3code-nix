@@ -46,10 +46,6 @@ let
     inherit lib fetchurl pinsDir;
     inherit (pkgs) versionCheckHook;
   };
-  # A stand-in browser for agent-browser's gating checks, which never evaluate
-  # a real optional browser (chromium, google-chrome): their problems report.
-  standIn =
-    name: runCommand name { meta.mainProgram = name; } "mkdir -p $out/bin && touch $out/bin/${name}";
   # t3-telemetry-sends and its nightly twin (below). The analytics host is
   # T3CODE_TELEMETRY_HOST from T3 Code 0.1.13 on, T3CODE_POSTHOG_HOST before
   # (the stable set's may be older): both are set.
@@ -177,15 +173,6 @@ let
     inherit commands;
     version = guard.providerHelp.${n}.version or [ ];
   }) guard.providerRefused;
-  # agent-browser on the browser-stable pin's ungoogled-chromium: what the
-  # module's `browserChannel = "stable"` installs. Not a package of its own
-  # (that override is the way to get it); built here as a check, and smoked
-  # by scripts/ci/test.ts. Null where agent-browser or the pin is missing.
-  agent-browser-stable-chromium =
-    if packages ? agent-browser && builtins.pathExists (pinsDir + "/browser-stable.json") then
-      packages.agent-browser.override { browserChannel = "stable"; }
-    else
-      null;
   guard = import ./guard.nix { inherit lib; };
   # t3code driver id -> the bundled package that provides it.
   drivers = import ../pkgs/t3code/providers.nix packages;
@@ -478,108 +465,6 @@ let
       || { echo "wrapped: fx uses auto_upgrade from: $got"; exit 1; }
     touch $out
   '';
-
-  # boat's update check stays off: both runs send boat's requests to a
-  # recorder on loopback (BOAT_API_URL; a proxy can't see them, boat uses
-  # rustls with its own roots), signed out, with a fresh config whose last
-  # check is 0, then run `boat status`. The control run, the package's
-  # executable without the wrapper, must ask for a version and write the
-  # time of its check; the wrapped one must do neither. Nothing leaves
-  # loopback.
-  boat-self-update-off = runCommand "boat-self-update-off" { nativeBuildInputs = [ nodejs_26 ]; } ''
-    cat > recorder.mjs <<'EOF'
-    import { createServer } from "node:http";
-    import { appendFileSync, writeFileSync } from "node:fs";
-    const srv = createServer((req, res) => { appendFileSync("requests", req.url + "\n"); res.writeHead(404).end(); });
-    srv.listen(0, "127.0.0.1", () => writeFileSync("port", String(srv.address().port)));
-    EOF
-    touch requests
-    node recorder.mjs & rec=$!
-    for i in $(seq 50); do [ -s port ] && break; sleep 0.1; done
-    run() {
-      home=$(mktemp -d) && mkdir -p $home/.config/ascii/boat
-      echo '{"last_update_check":0}' > $home/.config/ascii/boat/config.json
-      : > requests
-      HOME=$home XDG_CONFIG_HOME=$home/.config BOAT_API_URL=http://127.0.0.1:$(cat port) timeout 30 "$1" status >/dev/null 2>&1 || true
-      checked=$(grep -o '"last_update_check": *[0-9]*' $home/.config/ascii/boat/config.json | grep -o '[0-9]*$')
-    }
-    run ${packages.boat}/libexec/boat/boat
-    grep -q '^/api/boat/cli/version?' requests || { echo "control: no update check reached the recorder"; cat requests; exit 1; }
-    [ "$checked" != 0 ] || { echo "control: last_update_check stayed 0"; exit 1; }
-    run ${packages.boat}/bin/boat
-    # It ran as far as boat's own first request, so the rest means something.
-    grep -q '^/api/boat/dashboard/bootstrap' requests || { echo "wrapped: boat never reached the recorder"; cat requests; exit 1; }
-    ! grep -q '^/api/boat/cli/version' requests || { echo "wrapped: boat checked for an update"; cat requests; exit 1; }
-    [ "$checked" = 0 ] || { echo "wrapped: last_update_check moved to $checked"; exit 1; }
-    kill $rec
-    touch $out
-  '';
-
-  # Agent tools are never part of T3 Code: in no closure of the app or the
-  # CLI, any channel or variant.
-  agent-tools-separate =
-    let
-      apps = present [
-        packages.t3code
-        (packages.t3code-nightly or null)
-        packages.t3code-free
-        packages.t3
-        (packages.t3-nightly or null)
-        packages.t3-free
-      ];
-      tools = present [
-        packages.boat
-        packages.agent-browser
-        agent-browser-stable-chromium
-      ];
-    in
-    runCommand "agent-tools-separate" { } ''
-      ${lib.concatMapStrings (t: ''
-        if grep -qxF ${t} ${writeClosure apps}; then echo "${t.name} is in T3 Code's closure"; exit 1; fi
-      '') tools}
-      touch $out
-    '';
-
-  # agent-browser's browser choice, gating: only what can't depend on the two
-  # optional browsers (chromium, google-chrome), whose own checks are in
-  # their report-only variants (legacyPackages.<system>.agentBrowserVariants).
-  # Evaluation only, except a wrapper around a fake browser.
-  agent-browser-browsers =
-    let
-      ab = packages.agent-browser;
-      pinned = (pinOf "browser-${ab.browserChannel}").outPaths.${stdenv.hostPlatform.system};
-      # A stand-in browser: never a real one, so nothing large is built.
-      fake = runCommand "fake-chrome" { meta.mainProgram = "fake-chrome"; } ''
-        mkdir -p $out/bin && printf '#!/bin/sh\n' > $out/bin/fake-chrome && chmod +x $out/bin/fake-chrome
-      '';
-      withFake = ab.override { browser = fake; };
-      # The wrapper with its final exec swapped for `env`, to read what it sets.
-      envOf = pkg: ''
-        sed 's|^exec ".*/libexec/agent-browser/agent-browser"|exec env|' ${pkg}/bin/agent-browser > ./w
-        chmod +x ./w
-      '';
-    in
-    conditions "agent-browser-browsers"
-      {
-        "the default is ungoogled-chromium at the pin's store path" =
-          ab.browserChoice == "ungoogled-chromium"
-          && builtins.unsafeDiscardStringContext ab.executable == "${pinned}/bin/chromium";
-        "a package's meta.mainProgram is what runs (lib.getExe)" =
-          withFake.browserChoice == "package"
-          &&
-            builtins.unsafeDiscardStringContext withFake.executable
-            == builtins.unsafeDiscardStringContext "${fake}/bin/fake-chrome";
-        "an unknown name fails evaluation" = fails (ab.override { browser = "firefox"; }).executable;
-      }
-      ''
-        ${envOf withFake}
-        ./w | grep -qxF "AGENT_BROWSER_EXECUTABLE_PATH=${fake}/bin/fake-chrome" \
-          || { echo "the wrapper doesn't default to the package's browser"; exit 1; }
-        AGENT_BROWSER_EXECUTABLE_PATH=/elsewhere ./w | grep -qxF AGENT_BROWSER_EXECUTABLE_PATH=/elsewhere \
-          || { echo "a user's AGENT_BROWSER_EXECUTABLE_PATH doesn't win"; exit 1; }
-        if HOME=$TMPDIR ${withFake}/bin/agent-browser install > out 2>&1; then echo "install wasn't refused"; exit 1; fi
-        grep -qF 'browser = "google-chrome"' out || { echo "install's message doesn't name google-chrome"; cat out; exit 1; }
-      '';
 
   # The wrapper's link script, against t3code's base-dir rules and an
   # earlier download (preview-browser.sh).
@@ -1043,25 +928,6 @@ let
         && (builtins.tryEval o.${n}.name).success
         && o.${n}.name == (ourTop n).name
         && o.${n}.drvPath == (ourTop n).drvPath;
-      # Built on the user's own Chromium through the overlay (see
-      # pkgs/default.nix's browserChannel); everything else as the flake has it.
-      ownBrowser = [ "agent-browser" ];
-      standIns = o.appendOverlays [
-        (_: _: {
-          chromium = standIn "chromium";
-          google-chrome = standIn "google-chrome-stable";
-        })
-      ];
-      # The overlay without allowUnfree, with an unfree stand-in for Chrome.
-      unfreeStandIn = overlayPkgs.appendOverlays [
-        (_: _: {
-          google-chrome = (standIn "google-chrome-stable").overrideAttrs (old: {
-            meta = old.meta // {
-              license = lib.licenses.unfree;
-            };
-          });
-        })
-      ];
       # A user's nixpkgs whose Electron of the bundled major is older than
       # the bundled one (evaluation only): the overlay's auto picks bundled.
       bundledElectron = (pinOf "t3code").electron or null;
@@ -1080,45 +946,7 @@ let
     conditions "overlay" {
       "every package is under pkgs.t3code-nix, as the flake builds it" =
         builtins.attrNames o.t3code-nix == ours
-        && builtins.all (n: o.t3code-nix.${n}.drvPath == noFallback.${n}.drvPath) (
-          lib.subtractLists ownBrowser ours
-        );
-      "the overlay's agent-browser uses the user's own ungoogled-chromium; with browserChannel = \"stable\", the pin's" =
-        o.t3code-nix.agent-browser.browser.outPath == o.ungoogled-chromium.outPath
-        &&
-          (o.t3code-nix.agent-browser.override { browserChannel = "stable"; }).drvPath
-          == agent-browser-stable-chromium.drvPath;
-      # Stand-ins for the user's chromium and google-chrome: the gating checks
-      # never evaluate a real optional browser (their problems only report).
-      "the overlay's browser names pick the user's own chromium and google-chrome" =
-        (standIns.t3code-nix.agent-browser.override { browser = "chromium"; }).browser == standIns.chromium
-        &&
-          (standIns.t3code-nix.agent-browser.override { browser = "google-chrome"; }).browser
-          == standIns.google-chrome;
-      # overlayPkgs has no allowUnfree. Neither condition evaluates a real
-      # Chrome (a broken one must never block ungoogled): the user's own is a
-      # stand-in, and for a pin, the unfree settings its nixpkgs import gets.
-      "without the user's allowUnfree, Chrome fails through the overlay" =
-        fails
-          (unfreeStandIn.t3code-nix.agent-browser.override { browser = "google-chrome"; }).browser.outPath
-        && !fails
-          (overlayPkgs.t3code-nix.agent-browser.override { browser = "ungoogled-chromium"; }).executable;
-      "the browser pins' nixpkgs takes the caller's unfree settings: the user's through the overlay, the flake's for its own" =
-        let
-          chrome = {
-            pname = "google-chrome";
-            name = "google-chrome-1";
-            meta.license = lib.licenses.unfree;
-          };
-          allows = u: u.allowUnfree || u.allowUnfreePredicate chrome;
-        in
-        !(allows overlayPkgs.t3code-nix.agent-browser.browserUnfree)
-        && !(allows
-          (overlayPkgs.t3code-nix.agent-browser.override { browserChannel = "stable"; }).browserUnfree
-        )
-        && allows o.t3code-nix.agent-browser.browserUnfree
-        && allows packages.agent-browser.browserUnfree
-        && allows agent-browser-stable-chromium.browserUnfree;
+        && builtins.all (n: o.t3code-nix.${n}.drvPath == noFallback.${n}.drvPath) ours;
       # (A bundled N.0.0 has no older patch of its major to stand in.)
       "with an older nixpkgs Electron, the overlay's auto picks bundled" =
         bundledElectron == null
@@ -1290,105 +1118,6 @@ let
       acpServer = system self.nixosModules.default {
         server.enable = true;
         acpRuntimes = [ "nodejs" ];
-      };
-      # Agent tools, with and without the app.
-      boatAlone = system withCache { agentTools.boat.enable = true; };
-      boatWithApp = system self.nixosModules.default {
-        enable = true;
-        agentTools.boat.enable = true;
-      };
-      abAlone = system withCache { agentTools.agent-browser.enable = true; };
-      abStable = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          browserChannel = "stable";
-        };
-      };
-      abOwnBrowser = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = packages.agent-browser.override { browser = pkgs.chromium; };
-          browserChannel = "stable";
-        };
-      };
-      abKept = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = agent-browser-stable-chromium;
-        };
-      };
-      abOverlay = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = overlayAllowed.agent-browser;
-          browserChannel = "unstable";
-        };
-      };
-      abChrome = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          browser = "google-chrome";
-        };
-      };
-      abChromiumStable = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          browser = "chromium";
-          browserChannel = "stable";
-        };
-      };
-      abOwnBrowserNamed = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = packages.agent-browser.override { browser = standIn "own-browser"; };
-          browser = "google-chrome";
-        };
-      };
-      abKeptChannel = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = agent-browser-stable-chromium;
-          browser = "chromium";
-        };
-      };
-      abOverlayNamed = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = overlayAllowed.agent-browser;
-          browser = "chromium";
-        };
-      };
-      abNixpkgs = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = pkgs.agent-browser;
-          browser = "chromium";
-        };
-      };
-      abNixpkgsUnset = system self.nixosModules.default {
-        agentTools.agent-browser = {
-          enable = true;
-          package = pkgs.agent-browser;
-        };
-      };
-      browserOf = c: map (p: p.browser.outPath) (installed c "agent-browser");
-      # What the installed package was asked for (its passthru), so these
-      # conditions never evaluate a real optional browser.
-      choiceOf =
-        c:
-        map (p: [
-          p.browserChoice
-          p.browserChannel
-        ]) (installed c "agent-browser");
-      pinned =
-        channel:
-        let
-          p = lib.importJSON (../versions + "/browser-${channel}.json");
-        in
-        p.outPaths.${stdenv.hostPlatform.system};
-      boatOffCache = system withCache {
-        agentTools.boat.enable = true;
-        binaryCache = false;
       };
       acpOther = system self.nixosModules.default {
         enable = true;
@@ -2110,58 +1839,6 @@ let
         && (builtins.tryEval (builtins.deepSeq (map (p: p.name) acpOlder.environment.systemPackages) true))
           .success;
       "the default package has none" = acpOf real "t3code" == [ [ ] ];
-      "agentTools.boat.enable installs the flake's boat, alone or with the app" =
-        builtins.elem packages.boat boatAlone.environment.systemPackages
-        && builtins.elem packages.boat boatWithApp.environment.systemPackages
-        && installed boatAlone "t3code" == [ ];
-      "no boat unless asked" =
-        !builtins.elem packages.boat real.environment.systemPackages
-        && !builtins.elem packages.boat off.environment.systemPackages;
-      "agentTools.agent-browser.enable installs it with the unstable pin's Chromium, and the cache" =
-        browserOf abAlone == [ (pinned "unstable") ] && cached abAlone && installed abAlone "t3code" == [ ];
-      "browserChannel picks the stable pin's Chromium" = browserOf abStable == [ (pinned "stable") ];
-      "unset, the package's own choice stays" = browserOf abKept == [ (pinned "stable") ];
-      "an overridden browser wins over browserChannel" =
-        browserOf abOwnBrowser == [ pkgs.chromium.outPath ];
-      "the module's browserChannel works on the overlay's agent-browser" =
-        browserOf abOverlay == [ (pinned "unstable") ];
-      "browser picks a named browser from the package's pin, or from the chosen one" =
-        choiceOf abChrome == [
-          [
-            "google-chrome"
-            "unstable"
-          ]
-        ]
-        &&
-          choiceOf abChromiumStable == [
-            [
-              "chromium"
-              "stable"
-            ]
-          ];
-      "a package whose browser is a package keeps it, whatever browser says" =
-        browserOf abOwnBrowserNamed == [ (standIn "own-browser").outPath ];
-      "browser alone keeps the package's channel" =
-        choiceOf abKeptChannel == [
-          [
-            "chromium"
-            "stable"
-          ]
-        ];
-      "the module's browser works on the overlay's agent-browser (its user's own)" =
-        choiceOf abOverlayNamed == [
-          [
-            "chromium"
-            null
-          ]
-        ];
-      "another agent-browser with browser set fails an assertion; unset, it's installed as it is" =
-        failedAssertion abNixpkgs
-        && !failedAssertion abNixpkgsUnset
-        && builtins.elem pkgs.agent-browser abNixpkgsUnset.environment.systemPackages;
-      "no agent-browser unless asked" = installed real "agent-browser" == [ ];
-      "boat alone adds the binary cache, unless binaryCache is off" =
-        cached boatAlone && !cached boatOffCache && !cached off;
       "server.host is written as it is: systemd doesn't expand its `%`" =
         (envOf (server {
           host = "fe80::1%wlan0";
@@ -4811,18 +4488,12 @@ let
       "default.nix's stable set has the flake's stable names, and none elsewhere" =
         builtins.attrNames plain.stable == builtins.attrNames self.legacyPackages.${system}.stable
         && (import ../default.nix { system = "x86_64-darwin"; }).stable == { };
-      # The browser pins' fetchTarball needs no flakes feature.
-      "agent-browser and its pinned Chromium evaluate without flakes" =
-        plain.agent-browser.drvPath == packages.agent-browser.drvPath
-        &&
-          plain.agent-browser.browser.outPath == (lib.importJSON ../versions/browser-unstable.json)
-          .outPaths.${system};
     } "";
 
   # Shell completions, where NixOS links them from: the CLI's
   # (pkgs/t3code/wrap.nix) in every CLI package, for the command `t3` (the
   # module's cli.enable installs one of these packages, module-eval), and
-  # those of the providers and agent tools that generate their own.
+  # those of the providers that generate their own.
   completions = runCommand "completions" { } (
     lib.concatMapStrings
       (n: ''
@@ -4841,7 +4512,6 @@ let
       (
         builtins.filter (n: packages ? ${n}) [
           "codex"
-          "boat"
           "grok"
           "opencode"
         ]
@@ -4946,36 +4616,6 @@ let
     ++ refusedRows
   );
   refusedRows = presentRows [
-    [
-      packages.agent-browser
-      "agent-browser"
-      "upgrade"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "install"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "install --with-deps"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "doctor --fix"
-    ]
-    [
-      packages.boat
-      "boat"
-      "self-update"
-    ]
-    [
-      packages.boat
-      "boat"
-      "--json self-update"
-    ]
     [
       packages.claude-code
       "claude"
@@ -5354,21 +4994,6 @@ let
       "run --no-wizard"
     ]
     [
-      packages.agent-browser
-      "agent-browser"
-      "--session x doctor --fix"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "--headed doctor --fix"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "doctor --quick --fix"
-    ]
-    [
       packages.claude-code
       "claude"
       "--add-dir --model --settings x update"
@@ -5729,21 +5354,6 @@ let
       "--agent x update"
     ]
     [
-      packages.boat
-      "boat"
-      "--profile x self-update"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "--session x upgrade"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "--session x install"
-    ]
-    [
       packages.kiro-cli
       "kiro-cli"
       "update"
@@ -5962,31 +5572,6 @@ let
   );
   allowedRows = presentRows [
     [
-      packages.agent-browser
-      "agent-browser"
-      "--version"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "skills list"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "doctor --offline --quick"
-    ]
-    [
-      packages.boat
-      "boat"
-      "--version"
-    ]
-    [
-      packages.boat
-      "boat"
-      "help"
-    ]
-    [
       packages.claude-code
       "claude"
       "-p 'update this function'"
@@ -6076,11 +5661,6 @@ let
       packages.kiro-cli
       "kiro-cli"
       "chat update"
-    ]
-    [
-      packages.agent-browser
-      "agent-browser"
-      "open https://example.invalid/update"
     ]
     [
       packages.claude-code
@@ -6840,7 +6420,6 @@ let
   guard-environment =
     let
       names = [
-        "afteropt"
         "arg"
         "at"
         "c"
@@ -6850,7 +6429,6 @@ let
         "end"
         "fix"
         "help"
-        "hit"
         "i"
         "last"
         "maybe"
@@ -6873,13 +6451,6 @@ let
         t3 = guard.refuseT3;
         codex = guard.refuseCodex;
         pi = guard.refusePiSelfUpdate;
-        agent-browser-doctor = guard.refuseAgentBrowserDoctorFix;
-        # The simple form, without help forms.
-        boat = guard.refuse {
-          name = "boat";
-          simple = true;
-          commands = [ "update" ];
-        };
       }
       // lib.mapAttrs (
         name: _:
@@ -7485,13 +7056,12 @@ let
         (flag packages.cursor-agent "agent" "--disable-auto-update")
         (sets packages.opencode "opencode" "OPENCODE_DISABLE_AUTOUPDATE" "true")
         (sets packages.fx "fx" "FX_AUTO_UPGRADE" "0")
-        (sets packages.boat "boat" "BOAT_NO_UPDATE" "1")
         (sets packages.antigravity "agy" "AGY_CLI_DISABLE_AUTO_UPDATE" "true")
       ]
     + "touch $out"
   );
 
-  # What the static providers and agent tools and the whole-tree ones
+  # What the static providers and the whole-tree ones
   # install from their vendor's release is the vendor's, as shipped: a lone
   # static executable byte for byte; a whole tree (cursor, pi) with every
   # path present, the same execute bits, and every file byte for byte but
@@ -7511,8 +7081,6 @@ let
         "tree ${n} ${from} ${out}\n";
       unpack = n: "mkdir ${n} && tar -xzf ${packages.${n}.src} -C ${n}\n";
       each = {
-        agent-browser = p: file "agent-browser" p.src (target p "agent-browser");
-        boat = p: file "boat" p.src (target p "boat");
         cursor-agent =
           p:
           unpack "cursor-agent"
@@ -7586,7 +7154,7 @@ let
       a = packages.antigravity or null;
       o = packages.opencode or null;
       u = packages.cursor-agent or null;
-      # Every provider and agent tool, with exactly what its bin/ holds: the
+      # Every provider, with exactly what its bin/ holds: the
       # checks below run on each (its bin/, meta, install check, and every
       # ELF file resolving). A new provider fails until it is added here.
       bins = {
@@ -7606,9 +7174,6 @@ let
         muse = [ "muse" ];
         opencode = [ "opencode" ];
         pi = [ "pi" ];
-        # Agent tools
-        agent-browser = [ "agent-browser" ];
-        boat = [ "boat" ];
       };
       present' = lib.filterAttrs (n: _: packages ? ${n}) bins;
       providerNames = map lib.getName (
@@ -7897,7 +7462,7 @@ let
         + "touch $out"
       );
 
-  # Every provider and agent tool installs its pin's licence files
+  # Every provider installs its pin's licence files
   # (versions.installLicenses), byte for byte, in share/licenses/<pin name>
   # (a package may add more from its archive, as fx does).
   # A package whose pin lists none today is also built with a sample entry
@@ -7905,9 +7470,7 @@ let
   licences =
     let
       names = builtins.filter (n: packages ? ${n}) [
-        "agent-browser"
         "antigravity"
-        "boat"
         "claude-code"
         "codex"
         "cursor-agent"
@@ -8800,11 +8363,7 @@ in
     speech-libs
     speech-model-pin
     acp-runtimes
-    boat-self-update-off
     fx-upgrade-off
-    agent-tools-separate
-    agent-browser-browsers
-    agent-browser-stable-chromium
     ;
   t3-speech-worker = speechWorker packages.t3-unwrapped;
   t3-nightly-speech-worker = speechWorker (packages.t3-unwrapped-nightly or null);

@@ -8,8 +8,6 @@
   fetchurl,
   versionCheckHook,
   pinsDir ? ../versions,
-  # The calling pkgs' unfree settings, for the browser pins' nixpkgs.
-  unfreeConfig ? { },
 }:
 let
   load = name: lib.importJSON (pinsDir + "/${name}.json");
@@ -35,9 +33,6 @@ let
 in
 {
   inherit load installCheckScript;
-  # The unfree settings the browser pins' nixpkgs gets (checked, without
-  # evaluating a browser, by the overlay check).
-  inherit unfreeConfig;
   # Whether this pins folder has the pin (a package without its pins isn't
   # in the set built from it).
   has = name: builtins.pathExists (pinsDir + "/${name}.json");
@@ -53,31 +48,6 @@ in
     in
     {
       inherit (a) url hash;
-    };
-
-  # agent-browser's browsers from a browser pin (versions/browser-<channel>.json,
-  # scripts/lib/browserpins.ts): that nixpkgs revision's ungoogled-chromium,
-  # chromium and google-chrome. fetchTarball with the revision and its hash
-  # works without the flakes feature, in pure evaluation, and nothing is
-  # fetched unless it's used. The import takes the unfree settings of the pkgs
-  # that asked (`unfreeConfig`), so the flake's own sets allow google-chrome
-  # and the overlay leaves it to the user's allowUnfree.
-  browsers =
-    channel: system:
-    let
-      pin = load "browser-${channel}";
-      src = builtins.fetchTarball {
-        url = "https://github.com/NixOS/nixpkgs/archive/${pin.rev}.tar.gz";
-        sha256 = pin.narHash;
-      };
-      p = import src {
-        inherit system;
-        config = unfreeConfig;
-        overlays = [ ];
-      };
-    in
-    {
-      inherit (p) ungoogled-chromium chromium google-chrome;
     };
 
   # T3 Code's release channel, checked: `name` ("latest" or "nightly") and

@@ -6,7 +6,7 @@ the same names, defaults, and meaning: `enable`, `channel`, `nixpkgs`,
 `providers`, `excludeProviders`, `providersOnPath`, `electron`,
 `acpRuntimes`, `telemetry.enable` ([Usage data](details.md#usage-data)),
 `updateCheck.enable` ([Update notices](details.md#update-notices)),
-`agentTools.*`, `cli.*`, `package`, and `server.*` without `users` and
+`cli.*`, `package`, and `server.*` without `users` and
 `openFirewall`.
 
 It installs into your profile (`home.packages`), and `server.enable` writes
@@ -36,8 +36,8 @@ imported (no `programs.t3code.enable` needed), the NixOS module handles both
 automatically for Home Manager users with `programs.t3code-nix`: it writes
 the Claude Code policy (`claudeCodePolicy`, on by default) when at least
 one such user bundles `claude-code`, and adds the binary cache
-(`binaryCache`, on by default) when at least one uses the app, the server,
-or an agent tool. (A user whose `enable` or `providers` depends on what
+(`binaryCache`, on by default) when at least one uses the app or the
+server. (A user whose `enable` or `providers` depends on what
 those settings write—such as `osConfig.environment.etc`—causes infinite
 recursion and isn't supported.)
 
@@ -81,8 +81,9 @@ to `/etc/claude-code/managed-settings.d/10-t3code-nix.json`.
 - **User namespaces.** Electron's sandbox needs unprivileged user
   namespaces. On distros that restrict them (Ubuntu 23.10+ by default), the
   app quits on startup with a `chrome-sandbox` SUID error. Turn the
-  restriction off or allow `userns` in an AppArmor profile (see the note
-  under [Agent tools](details.md#agent-tools)).
+  restriction off (`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`,
+  persisted via `/etc/sysctl.d/`) or allow `userns` for the app in an
+  AppArmor profile.
 - **Starting the server at boot** needs lingering, which Home Manager can't
   set: `loginctl enable-linger $USER` (on NixOS,
   `users.users.<name>.linger = true`).

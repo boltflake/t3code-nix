@@ -719,46 +719,19 @@ test("bumper: flake.lock is put back unless the bump is offered", async () => {
   assert.match(spent.r.unknown[0], /ran out of time/);
 });
 
-test("agent-browser: its musl assets, by exact name; a missing asset, a missing digest or a prerelease fails", async () => {
-  const tag = "v0.43.0";
-  const asset = (name: string, digest: string | null = `sha256:${"a".repeat(64)}`) =>
-    ({ id: 1, name, digest, browser_download_url: `https://github.com/vercel-labs/agent-browser/releases/download/${tag}/${name}` });
-  const musl = ["agent-browser-linux-musl-x64", "agent-browser-linux-musl-arm64"];
-  const glibc = ["agent-browser-linux-x64", "agent-browser-linux-arm64"];
-  let release: any;
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: string) => {
-    if (String(url).endsWith("/releases/latest")) return new Response(JSON.stringify(release));
-    if (String(url).includes("/git/ref/tags/")) return new Response(JSON.stringify({ object: { type: "commit", sha: "c".repeat(40) } }));
-    if (String(url).endsWith("/LICENSE")) return new Response("Apache License");
-    return new Response("no", { status: 404 });
-  }) as typeof fetch;
-  try {
-    const go = async () => {
-      clearFetched();
-      const r = new u.Report(dir);
-      await u.resolveGithub(r, "agent-browser", new Set(), false);
-      return r;
-    };
-    release = { tag_name: tag, draft: false, prerelease: false, assets: [...musl, ...glibc].map((n) => asset(n)) };
-    const p = (await go()).pins.get("agent-browser")!;
-    assert.deepEqual([p.version, p.assets["x86_64-linux"].url.split("/").pop(), p.assets["aarch64-linux"].url.split("/").pop()],
-      ["0.43.0", "agent-browser-linux-musl-x64", "agent-browser-linux-musl-arm64"], "the static musl builds, not the glibc ones");
-    release = { ...release, assets: [asset(musl[0]), ...glibc.map((n) => asset(n))] };
-    await assert.rejects(go(), /no asset agent-browser-linux-musl-arm64/);
-    release = { ...release, assets: [asset(musl[0]), asset(musl[1], null)] };
-    await assert.rejects(go(), /has no sha256 digest/);
-    release = { tag_name: tag, draft: false, prerelease: true, assets: musl.map((n) => asset(n)) };
-    await assert.rejects(go(), /is a prerelease/);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
 // ---- the nixpkgs-stable pin ---------------------------------------------------
 
+test("NixOS releases: next release and released means no beta", async () => {
+  const { isReleased, nextRelease } = await import("../shared/sources.ts");
+  assert.deepEqual([nextRelease("nixos-26.05"), nextRelease("nixos-26.11")], ["nixos-26.11", "nixos-27.05"]);
+  assert.throws(() => nextRelease("nixos-unstable"), /not a NixOS release channel/);
+  assert.equal(isReleased(302, "https://releases.nixos.org/nixos/26.05/nixos-26.05.14234.f1e5c356f35d"), true);
+  assert.equal(isReleased(302, "https://releases.nixos.org/nixos/26.11-beta/nixos-26.11beta123.abcdef"), false);
+  assert.equal(isReleased(404, null), false);
+});
+
 test("nixpkgs-stable: on-main always; moves when due and cached; waits otherwise; a new release is due at once", async () => {
-  const { io: ch } = await import("../scripts/lib/browserpins.ts");
+  const { io: ch } = await import("../scripts/lib/nixos-channel.ts");
   const real = { rev: ch.rev, released: ch.released, prefetch: ch.prefetch, check: u.stableBumper.check };
   const pinFile = (rev: string, channel = "nixos-26.05") =>
     writeFileSync(join(dir, "versions", "nixpkgs-stable.json"), JSON.stringify({ name: "nixpkgs-stable", version: rev, assets: {}, channel, rev, narHash: "sha256-x" }));
@@ -1054,70 +1027,4 @@ test("end to end: a vendor pointer moving back opens the issue in that run; a la
   write(pin("claude-code", "2.1.322"));
   await issues.apply(candidate(pin("claude-code", "2.1.322")).observations, gh, new Date(at.getTime() + 7200_000));
   assert.equal(gh.issueList[0].state, "closed");
-});
-
-// agent-browser's optional browsers: the pin's wait and the variants' issues.
-const bo = (kind: string, pkg: string, channel: string | null, detail = "", version: string | null = null) => ({ kind, package: pkg, channel, version, detail });
-const openOf = (gh: Fake, prefix: string) => gh.issueList.filter((i) => i.state === "open" && (issues.metaOf(i)?.key ?? "").startsWith(prefix));
-
-test("issues: a browser wait's start is written once, kept while it's open about the same main revision, and read back", async () => {
-  const gh = new Fake();
-  const t0 = new Date("2026-11-15T00:00:00Z");
-  const hour = 3600_000;
-  const main = "a".repeat(40);
-  await issues.apply([bo("browser-waiting", "browser-unstable", null, "google-chrome on x86_64-linux: 404", main)], gh, t0, "", null, t0.toISOString());
-  const since = issues.metaOf(openOf(gh, "browser-waiting/")[0])!.since;
-  assert.equal(since, t0.toISOString());
-  // Chrome comes back, chromium goes missing (another channel revision), a day later: main is the same.
-  const t1 = new Date(t0.getTime() + 24 * hour);
-  await issues.apply([bo("browser-waiting", "browser-unstable", null, "chromium on aarch64-linux: not cached", main)], gh, t1, "", null, t1.toISOString());
-  assert.equal(issues.metaOf(openOf(gh, "browser-waiting/")[0])!.since, since, "alternating browsers don't restart the clock");
-  // A retry passing on the published pin closes its browser-failed issue, never the wait.
-  await issues.apply([bo("browser-failed", "browser-unstable", "google-chrome", "x86_64-linux: smoke failed")], gh, t1, "", null, t1.toISOString());
-  const t2 = new Date(t1.getTime() + hour);
-  await issues.apply([bo("browser-ok", "browser-unstable", "google-chrome", "x86_64-linux"), bo("browser-ok", "browser-unstable", "google-chrome", "aarch64-linux"),
-    bo("on-main", "browser-unstable", null, "", main), bo("browser-waiting", "browser-unstable", null, "chromium on aarch64-linux: not cached", main)],
-    gh, t2, "", null, t2.toISOString());
-  assert.equal(openOf(gh, "browser-failed/").length, 0);
-  assert.equal(issues.metaOf(openOf(gh, "browser-waiting/")[0])!.since, since, "main's own revision on main doesn't end it");
-  assert.deepEqual(issues.waitingStarts(await gh.issues()), [{ package: "browser-unstable", since, from: main }]);
-  // main moves on: on-main at another revision ends the wait.
-  const t3 = new Date(t2.getTime() + hour);
-  await issues.apply([bo("on-main", "browser-unstable", null, "", "m".repeat(40))], gh, t3, "", null, t3.toISOString());
-  assert.deepEqual(issues.waitingStarts(await gh.issues()), []);
-  // A wait about the new main revision starts its own clock; so does one
-  // reported about yet another revision while it's open.
-  const t4 = new Date(t3.getTime() + hour);
-  await issues.apply([bo("browser-waiting", "browser-unstable", null, "x", "m".repeat(40))], gh, t4, "", null, t4.toISOString());
-  assert.deepEqual(issues.waitingStarts(await gh.issues()), [{ package: "browser-unstable", since: t4.toISOString(), from: "m".repeat(40) }]);
-  const t5 = new Date(t4.getTime() + hour);
-  await issues.apply([bo("browser-waiting", "browser-unstable", null, "x", "n".repeat(40))], gh, t5, "", null, t5.toISOString());
-  assert.deepEqual(issues.waitingStarts(await gh.issues()), [{ package: "browser-unstable", since: t5.toISOString(), from: "n".repeat(40) }]);
-  // browsers-ready ends it too.
-  const t6 = new Date(t5.getTime() + hour);
-  await issues.apply([bo("browsers-ready", "browser-unstable", null)], gh, t6, "", null, t6.toISOString());
-  assert.deepEqual(issues.waitingStarts(await gh.issues()), []);
-});
-
-test("issues: browser-failed closes only when both systems pass in the same run; a missing result is no evidence", async () => {
-  const gh = new Fake();
-  const at = new Date("2026-11-15T00:00:00Z");
-  await issues.apply([bo("browser-failed", "browser-stable", "chromium", "aarch64-linux: not available")], gh, at);
-  await issues.apply([bo("browser-ok", "browser-stable", "chromium", "x86_64-linux")], gh, new Date(at.getTime() + 1000));
-  assert.equal(openOf(gh, "browser-failed/").length, 1, "one system's pass");
-  await issues.apply([bo("browser-ok", "browser-stable", "chromium", "x86_64-linux"), bo("browser-failed", "browser-stable", "chromium", "aarch64-linux: smoke failed")],
-    gh, new Date(at.getTime() + 2000));
-  assert.equal(openOf(gh, "browser-failed/").length, 1, "one passes, the other fails");
-  // Another scope's pass (the stable set's) closes nothing here.
-  await issues.apply([bo("browser-ok", "stable-browser-stable", "chromium", "x86_64-linux"), bo("browser-ok", "stable-browser-stable", "chromium", "aarch64-linux")],
-    gh, new Date(at.getTime() + 3000));
-  assert.equal(openOf(gh, "browser-failed/").length, 1, "the stable set's scope is its own");
-  await issues.apply([bo("browser-ok", "browser-stable", "chromium", "x86_64-linux"), bo("browser-ok", "browser-stable", "chromium", "aarch64-linux")],
-    gh, new Date(at.getTime() + 4000));
-  assert.equal(openOf(gh, "browser-failed/").length, 0);
-});
-
-test("issues: a browser wait with a malformed start is skipped", () => {
-  const body = (meta: object) => `<!-- t3code-nix: ${JSON.stringify(meta)} -->`;
-  assert.equal(issues.metaOf({ number: 1, title: "", state: "open", body: body({ key: "browser-waiting/browser-unstable/-", version: null, since: "soon" }) } as any), null);
 });

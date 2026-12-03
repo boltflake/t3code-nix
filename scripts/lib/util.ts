@@ -68,11 +68,9 @@ export const sameBytes = (old: Pin, next: Pin) =>
   sameFiles(old.assets, next.assets) && (!old.browser || (!!next.browser && sameFiles(old.browser.assets, next.browser.assets)))
   && (!old.speech || (!!next.speech && old.speech.url === next.speech.url && old.speech.sha256 === next.speech.sha256));
 
-/** A pin's version as people should see it: a browser pin's is a nixpkgs
- * revision, so its browsers' versions and channel instead: ungoogled-chromium
- * (the default), chromium and google-chrome, each named, with any system one
- * isn't available on (a pin from before they were recorded: ungoogled's
- * version and the channel, as before). */
+/** A pin's version as people should see it: a nixpkgs channel pin's is a
+ * revision, so its channel and short revision instead (or, for historical
+ * browser pins in git history, their browsers' versions and channel). */
 export const shownVersion = (pin: Pin & { chromium?: string; channel?: string; rev?: string; browsers?: Record<string, any> }) => {
   if (typeof pin.channel !== "string") return pin.version;
   if (typeof pin.chromium !== "string") return `${pin.channel} ${(pin.rev ?? pin.version).slice(0, 12)}`;

@@ -6,8 +6,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromeLike, plan, unfreeNames } from "../scripts/ci/cache.ts";
-import { agentBrowserFailures, desktopFailures, noFlakesFailures, smokeRuns } from "../scripts/ci/test.ts";
+import { plan, unfreeNames } from "../scripts/ci/cache.ts";
+import { desktopFailures, noFlakesFailures, smokeRuns } from "../scripts/ci/test.ts";
 import { GitHub } from "../scripts/ci/gh.ts";
 import { assess, CRON_KEYS } from "../scripts/ci/health.ts";
 import { groupAlive, stopGroup } from "../scripts/lib/proc.ts";
@@ -75,25 +75,6 @@ test("cache: an unfree package or its download in the closure pushes nothing", (
   }
 });
 
-test("cache: Google Chrome in the closure pushes nothing, from any nixpkgs (matched by name)", () => {
-  const chrome = ["/nix/store/s6hgx5x0k3yc28k0i94ylw7srbz7l0f7-google-chrome-157.0.8103.50",
-    "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-google-chrome-stable_157.0.8103.50-1_amd64.deb"];
-  for (const leak of chrome) {
-    const r = plan(manifest, ["codex", "fx"], ["grok"], SYS, fakeNix({ closure: [leak] }).sh);
-    assert.deepEqual(r.paths, [], leak);
-    assert.match(r.observations[0].detail, /unfree google-chrome/);
-  }
-  // The pins' own Chrome, once they record it.
-  for (const f of ["browser-unstable", "browser-stable"]) {
-    const pin = JSON.parse(readFileSync(join(import.meta.dirname, "..", "versions", `${f}.json`), "utf8"));
-    for (const p of Object.values<string>(pin.browsers?.["google-chrome"]?.outPaths ?? {})) assert.ok(chromeLike(p), p);
-  }
-  // Not Chrome: names that only start alike, and Chromium.
-  for (const p of ["/nix/store/s6hgx5x0k3yc28k0i94ylw7srbz7l0f7-google-chrome-extension-x", "/nix/store/5iyrnmahv0zkpr5b9gy7ynan71p74isk-chromium-157.0.8103.50"]) {
-    assert.equal(chromeLike(p), false, p);
-  }
-});
-
 // ---- test.ts --------------------------------------------------------------------
 
 /** Run test.ts with fake nix and nix-store: check `a` passes, `b` passes only
@@ -105,7 +86,7 @@ function runTest(desktop = false, part?: string, extra: string[] = []): { result
   const state = join(tmp, "state");
   mkdirSync(bin);
   mkdirSync(state);
-  const names = ["a", "agent-browser", "b", "c", "codex", "fx", "pi", "t3code", "t3code-electron-bundled", "t3code-nightly", "t3code-unwrapped"];
+  const names = ["a", "b", "c", "codex", "fx", "pi", "t3code", "t3code-electron-bundled", "t3code-nightly", "t3code-unwrapped"];
   const evaled = JSON.stringify(Object.fromEntries(names.map((n) => [n, { out: `/nix/store/${n}`, drv: `/nix/store/${n}.drv` }])));
   writeFileSync(join(bin, "nix"), `#!/bin/sh
 state=${state}
@@ -131,7 +112,7 @@ case "$1" in
         -*) ;;
         /nix/store/*.drv^\*) name=\$(basename "\${arg%.drv^\*}")
           case "$name" in
-            a|agent-browser|codex|fx|t3code|t3code-electron-bundled|t3code-unwrapped) touch "$state/$name" ;;
+            a|codex|fx|t3code|t3code-electron-bundled|t3code-unwrapped) touch "$state/$name" ;;
             b) if [ -e "$state/b-tried" ]; then touch "$state/b"; else touch "$state/b-tried"; fi ;;
           esac ;;
         *) echo "unexpected build argument $arg" >&2; exit 2 ;;
@@ -175,7 +156,7 @@ esac
 test("test.ts: failures are built once more, and only they are", () => {
   const { result, manifest, builds, evals } = runTest();
   // One path-info for the built allowlisted packages (pi failed to build).
-  assert.deepEqual(readFileSync(join(tmp, "state", "path-info"), "utf8").trim(), "path-info --json /nix/store/t3code-unwrapped /nix/store/codex /nix/store/fx /nix/store/agent-browser");
+  assert.deepEqual(readFileSync(join(tmp, "state", "path-info"), "utf8").trim(), "path-info --json /nix/store/t3code-unwrapped /nix/store/codex /nix/store/fx");
   assert.deepEqual(manifest, { codex: { path: "/nix/store/codex", narHash: "sha256-c" }, fx: { path: "/nix/store/fx", narHash: "sha256-f" } });
   const { electron, nixCalls, ...rest } = result;
   assert.deepEqual(rest, { set: "candidate", system: SYS, passed: false, failed: ["c", "pi", "t3code-nightly"], checked: [], notes: [] });
@@ -197,7 +178,7 @@ test("test.ts: failures are built once more, and only they are", () => {
   // One evaluation; both builds from the .drv paths it gave.
   assert.equal(evals, 1);
   assert.equal(builds.length, 2);
-  assert.match(builds[0], /^--no-link --keep-going -L \/nix\/store\/a\.drv\^\* \/nix\/store\/agent-browser\.drv\^\* \/nix\/store\/b\.drv\^\* \/nix\/store\/c\.drv\^\* /);
+  assert.match(builds[0], /^--no-link --keep-going -L \/nix\/store\/a\.drv\^\* \/nix\/store\/b\.drv\^\* \/nix\/store\/c\.drv\^\* /);
   assert.doesNotMatch(builds[1], /\/a\.drv/);
   assert.equal(builds[1], "--no-link --keep-going -L /nix/store/b.drv^* /nix/store/c.drv^* /nix/store/pi.drv^* /nix/store/t3code-nightly.drv^*");
   // The stable comparison ran once the default's result was saved.
@@ -224,27 +205,25 @@ test("test.ts: a part builds only its own checks and runs only its own smokes an
   assert.ok(!existsSync(join(tmp, "state", "hm-lazy")), "so is Home Manager's");
   assert.ok(!existsSync(join(tmp, "state", "raw-after-result")), "the stable evaluation is rest2's");
   rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
-  // rest2: its share of the others, no desktop or agent-browser smoke, the
+  // rest2: its share of the others, no desktop smoke, the
   // evaluations. (The shares, by the name's hash, written out here.)
-  ({ result, builds, manifest } = runTest(true, "rest2", ["--agent-browser"]));
+  ({ result, builds, manifest } = runTest(true, "rest2"));
   assert.deepEqual(built(builds), ["codex", "fx", "pi"]);
   // default.nix is compared with the flake on t3code (another part's check,
   // evaluated here too); nothing silently skipped.
   const compared = readFileSync(join(tmp, "state", "instantiated"), "utf8").split("\n");
-  assert.ok(compared.includes("t3code") && compared.includes("agent-browser"), compared.join(" "));
+  assert.ok(compared.includes("t3code"), compared.join(" "));
   assert.deepEqual(Object.keys(manifest), ["codex", "fx"], "the cache manifest holds the part's own built packages");
   assert.ok(!result.failed.some((f: string) => /smoke/.test(f)), "no smoke in rest2");
   assert.ok(existsSync(join(tmp, "state", "nix-env")) && existsSync(join(tmp, "state", "raw-after-result")));
   rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
-  // rest1: the other share and the agent-browser smoke (agent-browser's
-  // fake output isn't a real one, and agent-browser-stable-chromium isn't
-  // in this fake set, so both smokes fail without starting).
-  ({ result, builds, manifest } = runTest(true, "rest1", ["--agent-browser"]));
-  assert.deepEqual(built(builds), ["a", "agent-browser", "b", "c"]);
+  // rest1: the other share, no desktop smoke.
+  ({ result, builds, manifest } = runTest(true, "rest1"));
+  assert.deepEqual(built(builds), ["a", "b", "c"]);
   assert.deepEqual(manifest, {}, "none of rest2's packages");
   // The desktop apps aren't rest1's: it vouches for none of them.
   assert.deepEqual(Object.values(result.electron.channels).flatMap((c: any) => c.passed), []);
-  assert.deepEqual(result.failed.filter((f: string) => /smoke/.test(f)), ["agent-browser-smoke", "agent-browser-smoke-stable"]);
+  assert.ok(!result.failed.some((f: string) => /smoke/.test(f)), "no smoke in rest1");
   assert.ok(!existsSync(join(tmp, "state", "nix-env")), "the lazy evaluation is rest2's");
   // An unknown part is refused, for that reason.
   rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
@@ -255,8 +234,6 @@ test("parts: every check has exactly one part, by the rules in scripts/lib/parts
   const { testPart, stablePart, partArg, TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
   assert.equal(testPart("t3code"), "desktop");
   assert.equal(testPart("t3code-nightly-electron-bundled"), "desktop");
-  assert.equal(testPart("agent-browser"), "rest1");
-  assert.equal(testPart("agent-browser-stable-chromium"), "rest1");
   assert.equal(testPart("module-eval"), "desktop");
   for (const n of ["hm-module-eval", "hm-nixos-eval", "hm-unit-parity", "hm-template"]) assert.equal(testPart(n), "desktop");
   for (const n of ["codex", "fx", "unit", "provider-wrappers"]) {
@@ -264,14 +241,12 @@ test("parts: every check has exactly one part, by the rules in scripts/lib/parts
     assert.equal(testPart(n), testPart(n), "the same every time");
   }
   assert.equal(stablePart("stable-t3code"), "a");
-  assert.equal(stablePart("stable-next-agent-browser"), "a");
   assert.equal(stablePart("stable-unit"), "b");
   // Each smoke runs in the part that builds its package.
   const { ROLES } = await import("../scripts/lib/electron-fallback.ts");
   const { smokesOfGroup } = await import("../scripts/ci/stable.ts");
   const apps = Object.values(ROLES).flatMap((r) => Object.keys(r.smokes));
   assert.ok(apps.length > 0 && apps.every((app) => testPart(app) === "desktop"), apps.join(" "));
-  assert.deepEqual(["agent-browser", "agent-browser-stable-chromium"].map(testPart), ["rest1", "rest1"]);
   for (const prefix of ["stable-", "stable-next-"] as const) {
     const pkgs = Object.values(smokesOfGroup(prefix)).map((s) => s.pkg);
     assert.ok(pkgs.length > 0 && pkgs.every((pkg) => stablePart(pkg) === "a"), pkgs.join(" "));
@@ -308,18 +283,6 @@ test("test.ts: each channel's smoke gets its own app's output, and one retry", a
   const started = async (pkg: string, bin: string) => (calls.push(`${bin} ${pkg}`), true);
   assert.deepEqual(await desktopFailures(checks, started, (p) => p !== "/nix/store/nightly"), ["desktop-smoke-nightly"]);
   assert.deepEqual(calls, ["t3code /nix/store/latest"]);
-});
-
-test("test.ts: agent-browser's smoke runs with each browser pin's package, with one retry", async () => {
-  const checks = { "agent-browser": { out: "/nix/store/ab", drv: "" }, "agent-browser-stable-chromium": { out: "/nix/store/ab-stable", drv: "" } };
-  const calls: string[] = [];
-  let tries = 0;
-  const smoke = async (pkg: string) => (calls.push(pkg), pkg === "/nix/store/ab" && ++tries === 2);
-  assert.deepEqual(await agentBrowserFailures(checks, smoke, () => true), ["agent-browser-smoke-stable"]);
-  assert.deepEqual(calls, ["/nix/store/ab", "/nix/store/ab", "/nix/store/ab-stable", "/nix/store/ab-stable"]);
-  calls.length = 0;
-  assert.deepEqual(await agentBrowserFailures(checks, async (pkg) => (calls.push(pkg), true), (p) => p !== "/nix/store/ab"), ["agent-browser-smoke"]);
-  assert.deepEqual(calls, ["/nix/store/ab-stable"], "an output that isn't there fails without starting");
 });
 
 // ---- gh.ts: the real REST client ---------------------------------------------------
@@ -520,7 +483,7 @@ function runCache(leak = ""): { out: any; pushes: string[] } {
   writeFileSync(join(bin, "nix"), `#!/bin/sh
 echo "$1" >> ${join(tmp, "nix.log")}
 case "$1" in
-  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","t3code-free","t3-free","boat","agent-browser","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 10, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
+  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","t3code-free","t3-free","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 8, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
   build) shift; for a in "$@"; do case "$a" in --no-link|/nix/store/*.drv^\*) ;; *) echo "unexpected build argument $a" >&2; exit 2 ;; esac; done ;;
   path-info)
     if [ "$2" = --json ]; then shift 2; node -e 'console.log(JSON.stringify(process.argv.slice(1).map((p) => ({ path: p, narHash: "h" }))))' "$@"
@@ -561,7 +524,7 @@ test("cache.ts: pushes every allowlisted path once checks pass, in four nix call
 test("the cache allowlist is the latest channel's free set, with the free variants", () => {
   const root = join(import.meta.dirname, "..");
   const allow: string[] = JSON.parse(readFileSync(join(root, "ci", "cache-allowlist.json"), "utf8"));
-  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "t3code-free", "t3-free", "boat", "agent-browser"]);
+  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "t3code-free", "t3-free"]);
   // The latest channel only, and never an unfree package or the full (unfree) wrappers.
   const unfree = unfreeNames(readFileSync(join(root, "pkgs", "unfree.nix"), "utf8"));
   for (const p of allow) {
@@ -589,21 +552,16 @@ test("proc: stopping a group waits for a child that ignores SIGTERM", async () =
   assert.equal(groupAlive(child.pid!), false);
 });
 
-test("test.ts: default.nix without flakes must give the flake's own agent-browser", () => {
-  const checks = { "agent-browser": { out: "/nix/store/ab", drv: "/nix/store/ab.drv" } };
+test("test.ts: default.nix without flakes must give the flake's own t3code", () => {
+  const checks = { t3code: { out: "/nix/store/t", drv: "/nix/store/t.drv" } };
   const asked: string[] = [];
   const inst = (stdout: string, status = 0) => (sys: string) => (asked.push(sys), { status, stdout, stderr: status ? "error: flakes builtin" : "" });
-  assert.deepEqual(noFlakesFailures("aarch64-linux", checks, inst("/nix/store/ab.drv\n")), []);
+  assert.deepEqual(noFlakesFailures("aarch64-linux", checks, inst("/nix/store/t.drv\n")), []);
   assert.deepEqual(asked, ["aarch64-linux"]);
-  assert.deepEqual(noFlakesFailures("x86_64-linux", checks, inst("/nix/store/other.drv")), ["default-nix-no-flakes"]);
+  assert.deepEqual(noFlakesFailures("x86_64-linux", checks, inst("/nix/store/bundled.drv")), ["default-nix-no-flakes"]);
   assert.deepEqual(noFlakesFailures("x86_64-linux", checks, inst("", 1)), ["default-nix-no-flakes"]);
   asked.length = 0;
-  assert.deepEqual([noFlakesFailures("x86_64-linux", {}, inst("x")), asked], [[], []], "no agent-browser check: nothing to compare, nothing run");
-  // t3code too: its Electron choice reads flake.lock and the fallback file the same way in both.
-  const both = { ...checks, t3code: { out: "/nix/store/t", drv: "/nix/store/t.drv" } };
-  const per = (drvs: Record<string, string>) => (_sys: string, attr: string) => ({ status: 0, stdout: drvs[attr], stderr: "" });
-  assert.deepEqual(noFlakesFailures("x86_64-linux", both, per({ "agent-browser": "/nix/store/ab.drv", t3code: "/nix/store/t.drv" })), []);
-  assert.deepEqual(noFlakesFailures("x86_64-linux", both, per({ "agent-browser": "/nix/store/ab.drv", t3code: "/nix/store/bundled.drv" })), ["default-nix-no-flakes"]);
+  assert.deepEqual([noFlakesFailures("x86_64-linux", {}, inst("x")), asked], [[], []], "no t3code check: nothing to compare, nothing run");
 });
 
 test("cache: an allowlisted name that isn't in packages.<system> (a NixOS-stable-only one) is refused as such, not as unfree", () => {
@@ -1138,7 +1096,7 @@ test("smokeRuns: the desktop smoke's verdict, in the part that runs it; the run'
 test("evaluateChecks: a part evaluates its own checks, the desktop apps' and (rest2) those default.nix is compared with", async () => {
   const { evaluateChecks, NO_FLAKES_ATTRS } = await import("../scripts/ci/test.ts");
   const { testPart } = await import("../scripts/lib/parts.ts");
-  const all = ["a", "b", "c", "codex", "fx", "agent-browser", "module-eval", "unit", "t3code", "t3code-unwrapped", "t3code-electron-bundled", "t3code-nightly", "t3code-free"];
+  const all = ["a", "b", "c", "codex", "fx", "module-eval", "unit", "t3code", "t3code-unwrapped", "t3code-electron-bundled", "t3code-nightly", "t3code-free"];
   const asked: string[][] = [];
   let names = all;
   const nix = (_cmd: string, args: string[]) => {

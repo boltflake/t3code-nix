@@ -29,7 +29,6 @@
 // order.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_TOOLS, BROWSER_PINS } from "../lib/packages.ts";
 import { differing, pinsOf } from "../lib/snapshot.ts";
 import { electronInfo } from "../lib/electron-fallback.ts";
 import { early, git, releaseNotes, shownVersion, tryRun } from "../lib/util.ts";
@@ -101,8 +100,7 @@ export function stableNote(commit: string): string[] {
   };
   const each = differ.map((n) => {
     const stable = version(`versions/stable/${n}.json`), here = version(`versions/${n}.json`);
-    // The same shown version: here has a newer build of it (a browser pin's
-    // channel revision, or new details).
+    // The same shown version: here has a newer build of it (new details).
     return stable !== null && stable === here ? `${n} ${stable} (here a newer build of it)` : `${n} ${stable ?? "(not yet)"} (here ${here ?? "none"})`;
   });
   return [`NixOS stable (\`programs.t3code.nixpkgs = "stable"\`) is on an earlier set: ${each.join(", ")}.`, ""];
@@ -124,11 +122,7 @@ export function electronLine(commit: string): string[] {
 /** The body of t3code-v<version>'s release: every package at its commit,
  * how to pin it, and what changed since the previous release. */
 export function releaseBody(version: string, commit: string, previous: { version: string; commit: string } | null, repo = REPO): string {
-  // T3 Code and the providers by name, then the agent tools in their own
-  // group (they aren't part of T3 Code).
-  const tool = (p: any) => Object.hasOwn(AGENT_TOOLS, p.name) || Object.hasOwn(BROWSER_PINS, p.name);
-  const sorted = [...pinsAt(commit).values()].sort((a, b) => Number(tool(a)) - Number(tool(b)) || a.name.localeCompare(b.name));
-  const firstTool = sorted.findIndex(tool);
+  const sorted = [...pinsAt(commit).values()].sort((a, b) => a.name.localeCompare(b.name));
   let nixpkgs = "";
   try {
     nixpkgs = JSON.parse(git("show", `${commit}:flake.lock`)).nodes?.nixpkgs?.locked?.rev ?? "";
@@ -142,7 +136,7 @@ export function releaseBody(version: string, commit: string, previous: { version
     "",
     "| Package | Version |",
     "| --- | --- |",
-    ...sorted.flatMap((p, i) => [...(i === firstTool ? ["| *Agent tools* | |"] : []), `| ${p.name} | ${shownVersion(p)} |`]),
+    ...sorted.map((p) => `| ${p.name} | ${shownVersion(p)} |`),
     ...(nixpkgs ? [`| nixpkgs | ${nixpkgs} |`] : []),
     "",
     ...stableNote(commit),

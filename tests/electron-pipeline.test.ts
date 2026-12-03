@@ -471,10 +471,10 @@ test("the confirmation build: the working tree with the fallback generated for t
 test("candidate.ts apply stages what it applies, so the flake sees a new pin", () => {
   commit(base);
   const dir = join(tmp, "..", `${tmp.split("/").pop()}-new`);
-  makeCandidate(dir, [{ name: "boat", files: { "versions/boat.json": pin("boat", "1.0.0") } }]);
+  makeCandidate(dir, [{ name: "pi", files: { "versions/pi.json": pin("pi", "1.0.0") } }]);
   try {
-    candidate.apply(dir, "boat");
-    assert.match(git("diff", "--cached", "--name-only"), /^versions\/boat\.json$/m);
+    candidate.apply(dir, "pi");
+    assert.match(git("diff", "--cached", "--name-only"), /^versions\/pi\.json$/m);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

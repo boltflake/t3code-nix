@@ -29,9 +29,6 @@
     "muse"
     "opencode"
     "pi"
-    # Agent tools.
-    "boat"
-    "agent-browser"
   ];
   # Checked by hand against nixpkgs (description, homepage, source): the
   # same program, at the same or a newer version, so ours may replace it.
@@ -40,9 +37,6 @@
     "claude-code"
     "codex"
     "kiro-cli"
-    # vercel-labs/agent-browser, built from source there; nothing in
-    # nixpkgs builds on it (checked 2026-11-14).
-    "agent-browser"
   ];
   # Not opencode: nixpkgs' opencode-desktop builds from nixpkgs' opencode
   # (its source and node_modules), which ours, a release binary, hasn't.

@@ -22,7 +22,7 @@ agreed with you, with credit to you unless you'd rather stay anonymous.
 Anything this repository makes, for example:
 
 - the packaging: wrappers, packaging changes to upstream builds, pins and
-  the hashes they check, the agent tools, the NixOS module, the doctor
+  the hashes they check, the NixOS module, the doctor
 - the update workflows, the release watcher and its deployment: anything
   that could get unchecked code onto `main`, into a release or into the
   binary cache

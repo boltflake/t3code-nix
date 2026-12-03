@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { backoffUntil, CRONS, disabledWorkflow, health, HEARTBEAT_MS, run, TIMED, type Env, type KV } from "../watcher/src/watcher.ts";
-import { BOAT, VENDOR_URLS } from "../shared/sources.ts";
+import { VENDOR_URLS } from "../shared/sources.ts";
 
 const A = "* * * * *", B = "*/1 * * * *";
 const t0 = new Date(Date.UTC(2026, 10, 13, 12, 1)); // minute 1: not a cursor minute
@@ -35,11 +35,7 @@ const oc = { releases: { nodes: [node("process-daemon-v9.0.0"), node("v1.99.0"),
 /** The world: versions upstream, and how each URL answers. */
 function world() {
   const w = {
-    codex: "rust-v0.167.2", claude: "2.1.322", grok: "1.0.77", muse: "1.4.15", agy: "1.2.0", kiro: "3.2.1", cursor: "2026.11.01-abc", boat: "1.0.100",
-    browser: "v0.43.0",
-    // NixOS: each channel's revision, and how the newest release's channel redirects (null: 404).
-    channels: { "nixos-unstable": "a".repeat(40), "nixos-26.05": "b".repeat(40), "nixos-26.11": "c".repeat(40) } as Record<string, string>,
-    release: null as string | null,
+    codex: "rust-v0.167.2", claude: "2.1.322", grok: "1.0.77", muse: "1.4.15", agy: "1.2.0", kiro: "3.2.1", cursor: "2026.11.01-abc",
     t3: { latest: rel("v0.1.9", false), nodes: [rel("v0.1.10-nightly.20261112.4580", true), rel("v0.1.9", false)], hasNextPage: false },
     override: new Map<string, () => Response>(),
     assetPages: {} as Record<string, { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: { name: string }[] }>,
@@ -63,7 +59,7 @@ function world() {
       const tagAsked = /release\(tagName: "([^"]+)"\)/.exec(q)?.[1];
       if (tagAsked) return Response.json({ data: { repository: { release: { releaseAssets: w.assetPages[tagAsked] } } } });
       if (q.includes("after:")) return Response.json({ data: { t3: { releases: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [rel("v0.1.10-nightly.20261111.4500", true)] } } } });
-      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.browser) } });
+      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0") } });
     }
     if (url.endsWith("/actions/workflows/update.yml/dispatches")) { w.dispatches++; return new Response(null, { status: 204 }); }
     const timedSend = /\/actions\/workflows\/(pages\.yml|health\.yml)\/dispatches$/.exec(url);
@@ -73,11 +69,6 @@ function world() {
       w.timedCrons.add(w.cron);
       return new Response(null, { status: 204 });
     }
-    const channel = /^https:\/\/channels\.nixos\.org\/([^/]+)(\/git-revision)?$/.exec(url);
-    if (channel && channel[2]) return w.channels[channel[1]] ? new Response(`${w.channels[channel[1]]}\n`) : new Response("no", { status: 404 });
-    if (channel && init?.method === "HEAD") {
-      return w.release ? new Response(null, { status: 302, headers: { location: w.release } }) : new Response("no", { status: 404 });
-    }
     const text: Record<string, () => string> = {
       [`${VENDOR_URLS.claude}/latest`]: () => `${w.claude}\n`,
       [`${VENDOR_URLS.grok}/stable`]: () => w.grok,
@@ -85,7 +76,6 @@ function world() {
       [`${VENDOR_URLS.antigravity}/linux_amd64.json`]: () => JSON.stringify({ version: w.agy }),
       [`${VENDOR_URLS.kiro}/latest/manifest.json`]: () => JSON.stringify({ version: w.kiro }),
       [VENDOR_URLS.cursorInstall]: () => `curl https://downloads.cursor.com/lab/${w.cursor}/linux/x64/agent-cli-package.tar.gz`,
-      [BOAT.endpoint("linux-x64")]: () => JSON.stringify({ channel: "prod", version: w.boat, tag: `boat-cli-v${w.boat}` }),
     };
     return text[url] ? new Response(text[url]()) : new Response("no", { status: 404 });
   };
@@ -100,8 +90,7 @@ test("watcher: first sight records every version and dispatches once", async () 
   assert.ok(written);
   assert.deepEqual(Object.fromEntries(Object.entries(state.entries).map(([k, e]) => [k, e.version])), {
     "t3code/latest": "0.1.9", "t3code/nightly": "0.1.10-nightly.20261112.4580",
-    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", "claude-code": "2.1.322", grok: "1.0.77", "agent-browser": "0.43.0",
-    "nixos/nixos-unstable": "a".repeat(40), "nixos/nixos-26.05": "b".repeat(40),
+    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", "claude-code": "2.1.322", grok: "1.0.77",
   });
   assert.deepEqual([w.dispatches, state.dispatch.pending, state.deployed], [1, false, "v1"]);
   assert.equal(kv.reads, 1);
@@ -308,13 +297,12 @@ test("watcher: cron B polls its vendors, cursor only every 5th minute", async ()
   const kv = new FakeKV();
   const { w, f } = world();
   const r1 = await run(B, env(kv), t0, f);
-  assert.deepEqual(Object.keys(r1.state.entries).sort(), ["antigravity", "boat", "kiro-cli", "muse"]);
-  assert.equal(r1.state.entries.boat.version, "1.0.100", "the endpoint's plain version, not the tag");
+  assert.deepEqual(Object.keys(r1.state.entries).sort(), ["antigravity", "kiro-cli", "muse"]);
   assert.ok(!w.calls.some((c) => c.url === VENDOR_URLS.cursorInstall));
   const r2 = await run(B, env(kv), at(4), f); // minute 5
   assert.equal(r2.state.entries["cursor-agent"].version, "2026.11.01-abc");
   assert.ok(!w.calls.some((c) => c.url.endsWith("/graphql")), "cron B never asks GitHub for releases");
-  assert.deepEqual(CRONS[B].sources.map((s) => s.name), ["muse", "antigravity", "kiro-cli", "boat", "cursor-agent"]);
+  assert.deepEqual(CRONS[B].sources.map((s) => s.name), ["muse", "antigravity", "kiro-cli", "cursor-agent"]);
   assert.ok(CRONS[B].sources.length <= 6, "a Worker has at most 6 connections open at once");
 });
 
@@ -466,21 +454,6 @@ test("watcher: releases off cursor's minutes can't put off its heartbeat", async
     await run(B, env(kv), at(m), f);
   }
   assert.equal(saved(), undefined, "the recovery reached KV");
-});
-
-test("watcher: NixOS channels follow the newest release once it's out of beta", async () => {
-  const kv = new FakeKV();
-  const { w, f } = world();
-  const entries = async (t: Date) => Object.keys((await run(A, env(kv), t, f)).state.entries).filter((k) => k.startsWith("nixos/")).sort();
-  assert.deepEqual(await entries(t0), ["nixos/nixos-26.05", "nixos/nixos-unstable"], "26.11 isn't out (404)");
-  w.release = "https://releases.nixos.org/nixos/26.11-beta/nixos-26.11beta100.cccccccccccc";
-  assert.deepEqual(await entries(at(1)), ["nixos/nixos-26.05", "nixos/nixos-unstable"], "in beta: not followed");
-  w.release = "https://releases.nixos.org/nixos/26.11/nixos-26.11.100.cccccccccccc";
-  const kv2 = new FakeKV();
-  const { state } = await run(A, env(kv2), at(2), f);
-  assert.equal(state.entries["nixos/nixos-26.11"]?.version, "c".repeat(40));
-  // At most 6 requests in flight in cron A: the three channel requests come two, then one.
-  assert.ok(w.calls.filter((c) => c.url.startsWith("https://channels.nixos.org/")).length >= 3);
 });
 
 test("watcher: a release whose required files are past the first 100 assets is still complete", async () => {
@@ -651,19 +624,6 @@ test("watcher: a stored state of the wrong shape starts over", async () => {
   const { f } = world();
   const r = await run(A, env(kv), t0, f);
   assert.equal(r.state.entries.codex?.version, "0.167.2");
-});
-
-test("watcher: a NixOS channel's revision must be a commit, and a failing release check never picks the older channel", async () => {
-  const { w, f } = world();
-  w.channels["nixos-unstable"] = "<html>maintenance</html>";
-  const bad = await run(A, env(new FakeKV()), t0, f);
-  assert.equal(bad.state.sources.nixos.error?.kind, "parse");
-  assert.deepEqual(Object.keys(bad.state.entries).filter((k) => k.startsWith("nixos/")), []);
-  const w2 = world();
-  w2.w.override.set("https://channels.nixos.org/nixos-26.11", () => new Response("oops", { status: 503 }));
-  const down = await run(A, env(new FakeKV()), t0, w2.f);
-  assert.equal(down.state.sources.nixos.error?.kind, "http");
-  assert.deepEqual(Object.keys(down.state.entries).filter((k) => k.startsWith("nixos/")), []);
 });
 
 test("watcher: a source's short back-off waits for the heartbeat", async () => {
@@ -1020,4 +980,28 @@ test("timed: a rate limit on either holds back the other even when it isn't due"
     await day(kv, w, f, 91, 151);
     assert.deepEqual([w.timed[limitedOne], w.timed[other]], [[30, 150], [15, 75, 150]]);
   }
+});
+
+test("watcher: retired sources in legacy KV state are pruned on load and omitted from /health", async () => {
+  const kv = new FakeKV();
+  const { f } = world();
+  const staleErr = { error: { kind: "http", message: "HTTP 502", since: "2026-11-01T00:00:00.000Z" } };
+  const activeErr = { error: { kind: "http", message: "HTTP 500", since: t0.toISOString() } };
+  kv.data.set("state:b", JSON.stringify({
+    entries: { "kiro-cli": { version: "3.2.1", firstSeen: t0.toISOString() } },
+    sources: { "kiro-cli": activeErr, boat: staleErr, nixos: staleErr },
+    dispatch: { pending: false }, deployed: "v1", written: t0.toISOString(), swept: t0.toISOString(),
+  }));
+  const res = await health(new Request("https://w/health", { headers: { authorization: "Bearer h" } }), env(kv));
+  const body = await res.json() as any;
+  assert.deepEqual(Object.keys(body.keys["state:b"].sources), ["kiro-cli"]);
+  // On the next writing run, retired sources are dropped from KV while active state stays.
+  const { state, written } = await run(B, env(kv), at(20), f);
+  assert.equal(written, true);
+  assert.equal("boat" in state.sources, false);
+  assert.equal("nixos" in state.sources, false);
+  const saved = JSON.parse(kv.data.get("state:b")!);
+  assert.equal("boat" in saved.sources, false);
+  assert.equal("nixos" in saved.sources, false);
+  assert.equal(saved.entries["kiro-cli"].version, "3.2.1");
 });

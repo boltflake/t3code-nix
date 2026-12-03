@@ -55,7 +55,6 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentBrowserSmoke } from "../agent-browser-smoke.ts";
 import { desktopSmoke } from "../desktop-smoke.ts";
 import { compare } from "../lib/nixcache.ts";
 import { current, moved, pinHashes } from "../lib/snapshot.ts";
@@ -71,16 +70,15 @@ type Drvs = Record<string, Drv>;
 export type Outcome = "pass" | "fail" | "incomplete";
 export type Prefix = "stable-" | "stable-next-";
 
-/** The runner smokes' names: [desktop, agent-browser]. */
-export const smokeNames = (prefix: Prefix) => [`${prefix}desktop-smoke`, `${prefix}set-agent-browser-smoke`] as const;
-/** Every runner smoke: name -> the package it runs and how. Beside
- * those two, the desktop smoke on the forced Electron twins (bundled and
- * nixpkgs; a "not applicable" twin isn't started). */
-export const smokesOfGroup = (prefix: Prefix): Record<string, { pkg: string; kind: "desktop" | "browser" }> => ({
+/** The runner smoke's name: [desktop]. */
+export const smokeNames = (prefix: Prefix) => [`${prefix}desktop-smoke`] as const;
+/** Every runner smoke: name -> the package it runs. Beside the default app,
+ * the desktop smoke on the forced Electron twins (bundled and nixpkgs; a
+ * "not applicable" twin isn't started). */
+export const smokesOfGroup = (prefix: Prefix): Record<string, { pkg: string; kind: "desktop" }> => ({
   [`${prefix}desktop-smoke`]: { pkg: `${prefix}t3code`, kind: "desktop" },
   [`${prefix}desktop-smoke-electron-bundled`]: { pkg: `${prefix}t3code-electron-bundled`, kind: "desktop" },
   [`${prefix}desktop-smoke-electron-nixpkgs`]: { pkg: `${prefix}t3code-electron-nixpkgs`, kind: "desktop" },
-  [`${prefix}set-agent-browser-smoke`]: { pkg: `${prefix}agent-browser`, kind: "browser" },
 });
 
 /** The tested tree: HEAD plus the working tree's changes (the candidate
@@ -170,11 +168,11 @@ export const nix = {
 };
 
 /** The smoke scripts: this checkout's, or (branch CI) the parent tree's. */
-export interface Smokes { desktop(pkg: string, bin: string): Promise<boolean>; agentBrowser(pkg: string): Promise<boolean> }
-export const smokes: Smokes = { desktop: desktopSmoke, agentBrowser: agentBrowserSmoke };
+export interface Smokes { desktop(pkg: string, bin: string): Promise<boolean> }
+export const smokes: Smokes = { desktop: desktopSmoke };
 export async function smokesOf(src: string): Promise<Smokes> {
-  const [d, a] = await Promise.all([import(join(src, "scripts", "desktop-smoke.ts")), import(join(src, "scripts", "agent-browser-smoke.ts"))]);
-  return { desktop: d.desktopSmoke, agentBrowser: a.agentBrowserSmoke };
+  const d = await import(join(src, "scripts", "desktop-smoke.ts"));
+  return { desktop: d.desktopSmoke };
 }
 
 /** Run one smoke (tried twice) with the tree's stable tools on PATH. */
@@ -232,15 +230,15 @@ export async function runGroup(src: string, system: string, prefix: Prefix, with
   return { group: { complete: true, failed: [...new Set(failed)].sort(), ...(notApplicable.length ? { notApplicable } : {}) }, drvs: e.drvs, evalClean };
 }
 
-/** The runner smokes that fail: the desktop smoke on <prefix>t3code and the
- * agent-browser smoke on <prefix>agent-browser (built already), with the
- * tree's stable tools. A package whose output isn't there fails without
- * starting, and so does everything when the tools fail to build; null when
- * the tools have no result (no smoke result either). */
+/** The runner smokes that fail: the desktop smoke on <prefix>t3code (and
+ * any applicable forced Electron twins, built already), with the tree's
+ * stable tools. A package whose output isn't there fails without starting,
+ * and so does everything when the tools fail to build; null when the tools
+ * have no result (no smoke result either). */
 export async function smokeFailures(src: string, system: string, prefix: Prefix, drvs: Drvs, s: Smokes): Promise<string[] | null> {
   const all = smokesOfGroup(prefix);
   // The forced twins only where the group has them ("not applicable" ones
-  // aren't started); the two runner smokes always.
+  // aren't started); the default desktop smoke always.
   const names = Object.keys(all).filter((n) => smokeNames(prefix).includes(n as any) || (drvs[all[n].pkg] && !drvs[all[n].pkg].na));
   const tools = nix.tools(src, system);
   if ("outcome" in tools) return tools.outcome === "fail" ? names : null;
@@ -248,10 +246,10 @@ export async function smokeFailures(src: string, system: string, prefix: Prefix,
   const byOut = new Map<string, Promise<boolean>>(); // once per distinct output
   const failed: string[] = [];
   for (const n of names) {
-    const { pkg, kind } = all[n];
+    const { pkg } = all[n];
     const d = drvs[pkg];
     if (!ok(d)) { failed.push(n); continue; }
-    if (!byOut.has(d.out)) byOut.set(d.out, smokeRun(() => (kind === "desktop" ? s.desktop(d.out, "t3code") : s.agentBrowser(d.out)), tools.path));
+    if (!byOut.has(d.out)) byOut.set(d.out, smokeRun(() => s.desktop(d.out, "t3code"), tools.path));
     if (!(await byOut.get(d.out)!)) failed.push(n);
   }
   return failed;
@@ -349,7 +347,7 @@ export function parentOutcomes(parentSrc: string, system: string, prefix: Prefix
       const tools = nix.tools(parentSrc, system);
       if ("outcome" in tools) return tools.outcome; // the parent's harness fails too, or has no result
       const s = await loadSmokes(parentSrc);
-      const ok = await smokeRun(() => (all[n].kind === "desktop" ? s.desktop(pkg.out, "t3code") : s.agentBrowser(pkg.out)), tools.path);
+      const ok = await smokeRun(() => s.desktop(pkg.out, "t3code"), tools.path);
       return ok ? "pass" : "fail";
     }
     if (parentFailed.includes(n)) return "fail";

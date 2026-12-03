@@ -455,10 +455,8 @@ test("held: the resolve job's file lists the open holds", async () => {
   const gh = new Fake();
   await issues.apply([obs("test-failed", "grok", "2", "d")], gh, now);
   const out = join(tmp, "held.json");
-  const retest = join(tmp, "retest.json");
-  assert.deepEqual(await writeHeld(out, gh, retest), { held: [{ package: "grok", version: "2" }], waits: [] });
+  assert.deepEqual(await writeHeld(out, gh), { held: [{ package: "grok", version: "2" }] });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [{ package: "grok", version: "2" }]);
-  assert.deepEqual(JSON.parse(readFileSync(retest, "utf8")), []);
 });
 
 test("narrow: a lone update whose aarch64 job died is retried, not held", () => {
@@ -534,7 +532,7 @@ test("workflow: resolve has Nix for update.ts's bump, which runs after the first
   assert.match(resolve.slice(step), /NIX_CONFIG: access-tokens = github\.com=\$\{\{ github\.token \}\}/);
   assert.match(resolve.slice(step), /node scripts\/update\.ts --write/);
   const src = readFileSync(join(import.meta.dirname, "..", "scripts", "update.ts"), "utf8");
-  const first = src.indexOf("await resolveAll(report, wanted, held, false, waits);"), bump = src.indexOf("await maybeBump(report, held, new Date(), undefined, startedAt);"),
+  const first = src.indexOf("await resolveAll(report, wanted, held, false);"), bump = src.indexOf("await maybeBump(report, held, new Date(), undefined, startedAt);"),
     retry = src.indexOf("const retry = retryNames(report, nixpkgsBump(lock.head, lock.work, held));");
   assert.ok(first >= 0 && first < bump && bump < retry, "bump decided after the first pass, before the retry check");
   assert.match(src, /if \(args\.write && !args\.only\) \{/);
@@ -1128,7 +1126,7 @@ test("reconcile: a failed run check stops it after the deletes before it", async
 /** A main with latest-channel versions published in order, each commit also holding
  * a codex pin (bumped on the third) and a nightly. */
 function releaseRepo(versions: string[]) {
-  const repo = new Repo({ t3code: versions[0], codex: "1.0", "t3code-nightly": "n1", boat: "1.0.100" });
+  const repo = new Repo({ t3code: versions[0], codex: "1.0", "t3code-nightly": "n1" });
   const commits = [repo.head()];
   for (const [i, v] of versions.slice(1).entries()) {
     repo.bump("t3code", v);
@@ -1160,8 +1158,6 @@ test("releases: each verified tag gets one, in history order, with its packages 
   assert.match(last, /- codex 1\.0 → 1\.1\n/);
   assert.match(last, /\| t3code-nightly \| n3 \|/, "every package is listed");
   assert.doesNotMatch(last.slice(last.indexOf("## Changed")), /nightly/, "but nightlies aren't changes");
-  // Agent tools come after T3 Code and the providers, under their own label.
-  assert.match(last, /\| codex \| 1\.1 \|[\s\S]*\| \*Agent tools\* \| \|\n\| boat \| 1\.0\.100 \|/);
   assert.equal(gh.latest, "t3code-v0.1.9");
 });
 
@@ -2241,49 +2237,23 @@ test("issues: bump-waiting closes only when flake.lock moves on main, never on t
   assert.deepEqual(await states(gh2), ["open"]);
 });
 
-test("narrow: a browser pin's failure names its Chromium version, from the candidate", () => {
-  const one = [{ name: "browser-unstable", files: [], from: "a".repeat(40), to: "b".repeat(40), note: "Chromium 158.0.1 (nixos-unstable)" }];
-  result(tmp, "candidate", "x86_64-linux", false);
-  result(tmp, "candidate", "aarch64-linux", false);
-  both(tmp, "main", true);
-  const o = narrow.decide(one, narrow.load(tmp)).observations[0];
-  assert.deepEqual([o.kind, o.version], ["test-failed", "b".repeat(40)]);
-  assert.match(o.detail, /^Chromium 158\.0\.1 \(nixos-unstable\): fails on its own/);
-});
-
-test("candidate: a browser pin's input carries its Chromium as a note", () => {
-  const repo = new Repo({ grok: "1" });
-  writeFileSync(join(repo.work, "versions", "browser-unstable.json"), JSON.stringify({ name: "browser-unstable", version: "b".repeat(40), assets: {},
-    channel: "nixos-unstable", rev: "b".repeat(40), chromium: "158.0.1" }));
-  const dir = join(tmp, "c");
-  candidate.make(dir);
-  assert.deepEqual(candidate.load(dir).inputs.map((i) => [i.name, i.note]), [["browser-unstable", "Chromium 158.0.1 (nixos-unstable)"]]);
-  // A Chrome-only move names Chrome's version.
-  writeFileSync(join(repo.work, "versions", "browser-unstable.json"), JSON.stringify({ name: "browser-unstable", version: "c".repeat(40), assets: {},
-    channel: "nixos-unstable", rev: "c".repeat(40), chromium: "158.0.1",
-    browsers: { chromium: { version: "158.0.1", outPaths: {} }, "google-chrome": { version: "158.0.4", outPaths: {} } } }));
-  const dir2 = join(tmp, "c2");
-  candidate.make(dir2);
-  assert.deepEqual(candidate.load(dir2).inputs.map((i) => i.note), ["ungoogled-chromium 158.0.1, Chromium 158.0.1, Chrome 158.0.4 (nixos-unstable)"]);
-});
-
-test("issues: browser pins at one revision are separate inputs; waiting keeps a hold; publishing closes bump-waiting", async () => {
+test("issues: channel pins at one revision are separate inputs; waiting keeps a hold; publishing closes bump-waiting", async () => {
   const X = "x".repeat(40), Y = "y".repeat(40);
   const gh = new Fake();
-  await issues.apply([obs("test-failed", "browser-stable", X, "d")], gh, now);
-  await issues.apply([obs("pass", "browser-unstable", X)], gh, now);
-  assert.deepEqual(await states(gh), ["open"], "the other pin's success at the same revision closes nothing");
-  await issues.apply([obs("waiting", "browser-stable", Y, "not cached yet")], gh, now);
+  await issues.apply([obs("test-failed", "nixpkgs-stable", X, "d")], gh, now);
+  await issues.apply([obs("pass", "nixpkgs", X)], gh, now);
+  assert.deepEqual(await states(gh), ["open"], "another input's success at the same revision closes nothing");
+  await issues.apply([obs("waiting", "nixpkgs-stable", Y, "not cached yet")], gh, now);
   assert.deepEqual(await states(gh), ["open"], "a held revision followed by an uncached one: still held");
   const gh2 = new Fake();
-  await issues.apply([obs("bump-waiting", "browser-unstable", X, "not on cache.nixos.org yet"), obs("on-main", "browser-unstable", X)], gh2, now);
-  await issues.apply([obs("on-main", "browser-unstable", X)], gh2, now);
+  await issues.apply([obs("bump-waiting", "nixpkgs-stable", X, "not on cache.nixos.org yet"), obs("on-main", "nixpkgs-stable", X)], gh2, now);
+  await issues.apply([obs("on-main", "nixpkgs-stable", X)], gh2, now);
   assert.deepEqual(await states(gh2), ["open"]);
-  await issues.apply([obs("on-main", "browser-unstable", Y)], gh2, now);
+  await issues.apply([obs("on-main", "nixpkgs-stable", Y)], gh2, now);
   assert.deepEqual(await states(gh2), ["closed"], "the pin's file moved on main");
   const gh3 = new Fake();
-  await issues.apply([obs("resolve-failed", "browser-unstable", null, "nix eval failed")], gh3, now);
-  await issues.apply([obs("waiting", "browser-unstable", Y, "not cached yet")], gh3, now);
+  await issues.apply([obs("resolve-failed", "nixpkgs-stable", null, "nix eval failed")], gh3, now);
+  await issues.apply([obs("waiting", "nixpkgs-stable", Y, "not cached yet")], gh3, now);
   assert.deepEqual(await states(gh3), ["closed"], "waiting proves the source resolves");
 });
 
@@ -2590,15 +2560,15 @@ test("issues: another watcher problem restarts a recovery from its reading, and 
 
 test("issues: a bump-waiting issue closes when its pin is gone", async () => {
   const gh = new Fake();
-  await issues.apply([obs("bump-waiting", "browser-stable", "abc", "waiting 14 days"), obs("bump-waiting", "nixpkgs", "def", "waiting")], gh, now);
+  await issues.apply([obs("bump-waiting", "nixpkgs-stable", "abc", "waiting 14 days"), obs("bump-waiting", "nixpkgs", "def", "waiting")], gh, now);
   await issues.apply([], gh, hours(1), "", new Set(["codex"]), hours(1).toISOString());
   assert.deepEqual(await states(gh), ["closed", "open"], "nixpkgs isn't a package that can disappear");
 });
 
 test("issues: a bump-waiting opened before the pin existed (no version) closes once a revision is on main", async () => {
   const gh = new Fake();
-  await issues.apply([obs("bump-waiting", "browser-stable", null, "versions/browser-stable.json isn't on main yet")], gh, now);
-  await issues.apply([obs("on-main", "browser-stable", "R1"), obs("pass", "browser-stable", "R1")], gh, hours(1));
+  await issues.apply([obs("bump-waiting", "nixpkgs-stable", null, "versions/nixpkgs-stable.json isn't on main yet")], gh, now);
+  await issues.apply([obs("on-main", "nixpkgs-stable", "R1"), obs("pass", "nixpkgs-stable", "R1")], gh, hours(1));
   assert.deepEqual(await states(gh), ["closed"]);
 });
 
@@ -2636,30 +2606,6 @@ test("issues: a late problem of another watcher key from an earlier reading does
   await issues.apply([obs("watcher-auth")], gh, hours(3.5), "", null, at(1)); // read before both healthy checks
   await issues.apply([obs("watcher-healthy")], gh, hours(4), "", null, at(4));
   assert.equal(gh.issueList[0].state, "closed", "the stalled issue's three newer healthy checks still close it");
-});
-
-test("workflow: agent-browser's variants run after publish on the published tree, report-only, and their issues apart", () => {
-  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
-  const job = (name: string) => wf.slice(wf.indexOf(`\n  ${name}:\n`) + 1).split(/\n  [a-z-]+:\n/)[0];
-  const variants = job("variants"), issuesJob = job("variant-issues");
-  assert.match(variants, /needs: \[resolve, publish\]/);
-  assert.doesNotMatch(variants, /permissions:|secrets\./, "runs vendor code: no write permission, no secrets");
-  assert.match(variants, /snapshot\.ts checkout "\$TREE" "\$\{PUBLISHED_TREE:-\$TREE\}"/, "the published tree, as the cache job rebuilds it");
-  const smoke = variants.slice(variants.indexOf("- name: Smoke the optional browsers"));
-  assert.match(smoke, /continue-on-error: true/);
-  assert.match(smoke, /timeout-minutes: \d+/);
-  assert.match(issuesJob, /needs: \[resolve, publish, variants\]/);
-  assert.match(issuesJob, /issues: write/);
-  assert.match(issuesJob, /nix: false/, "never runs vendor code");
-  assert.match(issuesJob, /variants\.ts observations "\$PUBLISHED_TREE"/, "only the published tree's results, filtered");
-  assert.ok(!job("issues").includes("variants"), "the run's other issues never wait for the browsers");
-  // A publish that asks for no variants still uploads a (empty) result, and
-  // none found is no evidence, never a failed run.
-  assert.match(variants, /echo '\{"results": \[\]\}' > "\$RUNNER_TEMP\/variants\/variants-\$\{\{ matrix\.system \}\}\.json"/);
-  const download = issuesJob.slice(issuesJob.indexOf("download-artifact@")).split("\n      - ")[0];
-  assert.match(download, /continue-on-error: true/);
-  const resolve = job("resolve");
-  assert.match(resolve, /held\.ts "\$RUNNER_TEMP\/held\.json" "\$RUNNER_TEMP\/retest\.json"/);
 });
 
 test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested` needs every part", async () => {
@@ -2798,23 +2744,6 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
     assert.deepEqual(posted({}, files), { code: 1, state: "failure" }, Object.keys(files).join(" "));
 });
 
-test("workflow: branch CI runs the variants only when what they're built or run from changed", () => {
-  const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
-  const step = ci.slice(ci.indexOf("- name: agent-browser's optional browsers")).split(/\n      - /)[0];
-  assert.match(step, /git diff --quiet HEAD~1 HEAD -- flake\.nix flake\.lock pkgs lib versions\/agent-browser\.json \\\n\s+'versions\/browser-\*\.json' scripts\/agent-browser-smoke\.ts scripts\/ci\/variants\.ts;/);
-  // Only in the suite's part rest2 (scripts/lib/parts.ts), before the check.
-  assert.match(step, /run: \|\n\s+if \[ "\$\{\{ matrix\.part \}\}" != rest2 \]; then\n\s+echo .*\n\s+exit 0\n\s+fi\n\s+if git diff --quiet/);
-  assert.match(step, /variants\.ts branch \$\{\{ matrix\.system \}\} .* --parent=HEAD~1/);
-  // variants.ts's helpers from elsewhere in scripts/ aren't on the list (they
-  // change often, and their own tests cover them); a new import is a
-  // deliberate choice to add it to the list or not.
-  const src = readFileSync(join(import.meta.dirname, "..", "scripts", "ci", "variants.ts"), "utf8");
-  // Each save carries the record of Nix calls so far (util.ts).
-  assert.match(src, /const save = \(\) => writeJson\(outFile, \{ results, nixCalls \}\);/);
-  const imports = [...src.matchAll(/from "\.\.?\/([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(imports.sort(), ["agent-browser-smoke.ts", "lib/util.ts", "stable.ts", "update.ts"].sort());
-});
-
 test("workflow: update runs test and final in parts, merged for every job that reads the results; no store cache", async () => {
   const { TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
   const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
@@ -2908,4 +2837,19 @@ test("pages: a forced run deploys an unchanged site, only where deploys are on",
   assert.ok(pages.includes('          if [ "$ENABLED" = true ] && [ "$FORCE" = true ]; then deploy=true; fi\n'));
   // Still after the deploy decision and before the live-read failure check.
   assert.ok(pages.indexOf('[ "$FORCE" = true ]') < pages.indexOf("the live reads failed and nothing else changed"));
+});
+
+test("issues: retired browser-waiting and browser-failed issues close on reconcile", async () => {
+  const gh = new Fake();
+  const seed = (key: string, seen: string | null) => {
+    const meta = { key, version: "158.0.8127.88", detail: "old", clean: 0, reminded: null, seen };
+    gh.issueList.push({ number: gh.issueList.length + 1, title: key, state: "open", body: `old\n\n<!-- t3code-nix: ${JSON.stringify(meta)} -->`, comments: [] });
+  };
+  seed("browser-waiting/browser-unstable/-", hours(-2).toISOString());
+  seed("browser-failed/browser-unstable/chromium", hours(-2).toISOString());
+  seed("browser-failed/stable-browser-stable/google-chrome", hours(-2).toISOString());
+  // A newer reading's issue is still protected by `counts(meta)`.
+  seed("browser-waiting/browser-stable/-", hours(2).toISOString());
+  await issues.apply([], gh, now, "", new Set(["t3code"]), now.toISOString());
+  assert.deepEqual(gh.issueList.map((i) => i.state), ["closed", "closed", "closed", "open"]);
 });

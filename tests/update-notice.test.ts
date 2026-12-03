@@ -504,8 +504,8 @@ const feed = (version: string, providers?: Record<string, string>) => ({ body: J
 
 test("bundled providers: a newer pin on main is a notice, told with T3 Code's", async () => {
   const s = withList({ "claude-code": "2.1.332", codex: "0.172.0", grok: "1.0.92" }, [
-    // codex newer; claude-code the same; grok not in the file; boat not bundled.
-    feed("0.1.13", { "claude-code": "2.1.332", codex: "0.173.0", boat: "9.9.9" }),
+    // codex newer; claude-code the same; grok not in the file; pi not bundled.
+    feed("0.1.13", { "claude-code": "2.1.332", codex: "0.173.0", pi: "9.9.9" }),
     feed("0.1.14", { "claude-code": "2.1.340", codex: "0.173.0" }),
     feed("0.1.13", { "claude-code": "2.1.332", codex: "0.172.0", grok: "1.0.92" }),
   ]);

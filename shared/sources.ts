@@ -26,12 +26,6 @@ export const GITHUB: Record<string, { repo: string; wanted: Record<string, strin
     tags: /^v([2-9]|[1-9]\d+)\.(\d+)\.(\d+)$/,
   },
   pi: { repo: "earendil-works/pi", wanted: { "x86_64-linux": "pi-linux-x64.tar.gz", "aarch64-linux": "pi-linux-arm64.tar.gz" } },
-  // An agent tool. The musl builds are static; the glibc ones would need
-  // patching. The names hold no version, so the watcher checks them exactly.
-  "agent-browser": {
-    repo: "vercel-labs/agent-browser",
-    wanted: { "x86_64-linux": "agent-browser-linux-musl-x64", "aarch64-linux": "agent-browser-linux-musl-arm64" },
-  },
 };
 
 /** How many of a repo's newest releases `tags` looks at. */
@@ -106,18 +100,7 @@ export const VENDOR_URLS = {
   kiro: "https://desktop-release.q.us-east-1.amazonaws.com",
   museChannel: "https://api.meta.ai/muse-code/channels/muse-stable",
   cursorInstall: "https://cursor.com/install",
-  boat: "https://boat.dev/api/boat/cli/version",
 } as const;
-
-/** boat (boat.dev's sandbox CLI, an agent tool): its own update endpoint
- * names the prod version per platform, and the files are GitHub release
- * assets. Its tags mix prod, staging and region builds, so the tag list is
- * never used. */
-export const BOAT = {
-  repo: "ariana-dot-dev/agent-server",
-  platforms: { "x86_64-linux": "linux-x64", "aarch64-linux": "linux-arm64" } as Record<string, string>,
-  endpoint: (platform: string) => `${VENDOR_URLS.boat}?platform=${platform}&channel=prod`,
-};
 
 /** The version in cursor's install script (its download path). */
 export const cursorVersion = (script: string) => /downloads\.cursor\.com\/lab\/([0-9][^/"'\s]*)\//.exec(script)?.[1] ?? null;
@@ -126,9 +109,8 @@ export const cursorVersion = (script: string) => /downloads\.cursor\.com\/lab\/(
 export const plausibleVersion = (v: unknown): string | null =>
   typeof v === "string" && /^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(v.trim()) ? v.trim() : null;
 
-/** NixOS channels, for agent-browser's browser pins (the updater's
- * lib/browserpins.ts and the watcher). Releases are YY.05 and YY.11. */
-export const NIXOS_UNSTABLE = "nixos-unstable";
+/** NixOS release channels, for the nixpkgs-stable pin (scripts/lib/nixos-channel.ts).
+ * Releases are YY.05 and YY.11. */
 export const channelUrl = (channel: string) => `https://channels.nixos.org/${channel}`;
 
 /** The release after nixos-YY.05 is nixos-YY.11, after YY.11 (YY+1).05. */
@@ -136,20 +118,6 @@ export function nextRelease(channel: string): string {
   const m = /^nixos-(\d\d)\.(05|11)$/.exec(channel);
   if (!m) throw new Error(`not a NixOS release channel: ${channel}`);
   return m[2] === "05" ? `nixos-${m[1]}.11` : `nixos-${String(Number(m[1]) + 1).padStart(2, "0")}.05`;
-}
-
-/** The release before it. */
-export function previousRelease(channel: string): string {
-  const m = /^nixos-(\d\d)\.(05|11)$/.exec(channel);
-  if (!m) throw new Error(`not a NixOS release channel: ${channel}`);
-  return m[2] === "11" ? `nixos-${m[1]}.05` : `nixos-${String(Number(m[1]) - 1).padStart(2, "0")}.11`;
-}
-
-/** The newest release whose month has come (it may still be in beta). */
-export function latestRelease(now: Date): string {
-  const yy = now.getUTCFullYear() % 100, month = now.getUTCMonth() + 1;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return month >= 11 ? `nixos-${pad(yy)}.11` : month >= 5 ? `nixos-${pad(yy)}.05` : `nixos-${pad(yy - 1)}.11`;
 }
 
 /** Released: the channel redirects to a target without "beta" (during the

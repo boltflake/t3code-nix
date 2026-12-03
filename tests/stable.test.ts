@@ -59,7 +59,7 @@ const base = {
 
 test("the snapshot holds every pin but the nightly ones and nixpkgs-stable", () => {
   assert.equal(inSnapshot("t3code"), true);
-  assert.equal(inSnapshot("browser-stable"), true);
+  assert.equal(inSnapshot("codex"), true);
   assert.equal(inSnapshot("t3code-nightly"), false);
   assert.equal(inSnapshot("nixpkgs-stable"), false);
 });
@@ -121,7 +121,7 @@ const read = (src: string, dir: string, keep: (f: string) => boolean) =>
   existsSync(join(src, dir)) ? readdirSync(join(src, dir)).filter((f) => f.endsWith(".json") && keep(f.slice(0, -5))).sort()
     .map((f) => `${f}:${readFileSync(join(src, dir, f), "utf8")}`).join("|") : "";
 const h = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 12);
-const CHECKS = ["t3code", "agent-browser", "unit"];
+const CHECKS = ["t3code", "codex", "unit"];
 let leaky = false; // a default check that starts reading the snapshot
 function fakeNix(broken: Set<string> = new Set(), badEval: Set<string> = new Set()) {
   const drvsOf = (src: string, attr: string): Record<string, { out: string; drv: string }> | null => {
@@ -166,10 +166,10 @@ function fakeNix(broken: Set<string> = new Set(), badEval: Set<string> = new Set
 
 test("a group that doesn't evaluate as a whole is evaluated one check at a time", () => {
   commit(base);
-  fakeNix(new Set(), new Set(["stable-agent-browser"]));
+  fakeNix(new Set(), new Set(["stable-codex"]));
   const e = stable.evaluate(tmp, "legacyPackages.x86_64-linux.stableChecks");
   assert.equal(e.complete, true);
-  assert.deepEqual(e.failed, ["stable-agent-browser"]);
+  assert.deepEqual(e.failed, ["stable-codex"]);
   assert.deepEqual(Object.keys(e.drvs).sort(), ["stable-noread", "stable-t3code", "stable-unit"]);
   // Nothing evaluates at all (not even the names): incomplete.
   stable.nix.names = () => null;
@@ -187,22 +187,21 @@ test("a group's failures: builds that fail twice, checks that don't evaluate, an
     smoked.push(out);
     return smoked.length > 1; // flaky: passes the second time
   };
-  stable.smokes.agentBrowser = async () => false;
   const r = await stable.runGroup(tmp, "x86_64-linux", "stable-", true);
-  assert.deepEqual(r.group, { complete: true, failed: ["stable-noread", "stable-set-agent-browser-smoke", "stable-unit"] });
+  assert.deepEqual(r.group, { complete: true, failed: ["stable-noread", "stable-unit"] });
   assert.equal(smoked.length, 2);
   assert.ok(!process.env.PATH!.includes("/stable-tools/bin"), "PATH is put back");
-  // Smoke tools that fail to build fail both smokes without starting them;
+  // Smoke tools that fail to build fail the smoke without starting it;
   // tools with no build result (a timeout, the daemon) leave the group incomplete.
   stable.nix.tools = () => ({ outcome: "fail" });
   stable.smokes.desktop = async () => { throw new Error("started"); };
   const noTools = await stable.runGroup(tmp, "x86_64-linux", "stable-", true);
-  assert.deepEqual(noTools.group.failed.filter((f) => f.endsWith("smoke")), ["stable-desktop-smoke", "stable-set-agent-browser-smoke"]);
+  assert.deepEqual(noTools.group.failed.filter((f) => f.endsWith("smoke")), ["stable-desktop-smoke"]);
   stable.nix.tools = () => ({ outcome: "incomplete" });
   assert.deepEqual((await stable.runGroup(tmp, "x86_64-linux", "stable-", true)).group, { complete: false, failed: [] });
   // Without smokes, a stable-next group only builds.
   fakeNix();
-  stable.smokes.agentBrowser = async () => { throw new Error("not run"); };
+  stable.smokes.desktop = async () => { throw new Error("not run"); };
   const n = await stable.runGroup(tmp, "x86_64-linux", "stable-next-", false);
   assert.deepEqual(n.group.failed, []);
 });
@@ -217,15 +216,14 @@ test("a part builds only its own checks, and only part a runs the smokes", async
   stable.nix.build = (checks, names) => (built.push(names), build(checks, names));
   let smoked = 0;
   stable.smokes.desktop = async () => (smoked++, true);
-  stable.smokes.agentBrowser = async () => (smoked++, true);
   const a = await stable.runGroup(tmp, "x86_64-linux", "stable-", true, "a");
-  assert.deepEqual(built[0], ["stable-agent-browser", "stable-t3code"]);
-  assert.ok(smoked > 0, "part a runs the smokes");
+  assert.deepEqual(built[0], ["stable-t3code"]);
+  assert.equal(smoked, 0, "app didn't build, so desktop smoke fails without starting");
   assert.deepEqual(a.group.failed, ["stable-desktop-smoke", "stable-t3code"], "its own failures (the app didn't build, so its smoke fails)");
   assert.deepEqual(Object.keys(a.drvs).sort(), Object.keys(d).sort(), "every check is still evaluated");
   built.length = 0; smoked = 0;
   const b = await stable.runGroup(tmp, "x86_64-linux", "stable-", true, "b");
-  assert.deepEqual(built[0], ["stable-noread", "stable-unit"]);
+  assert.deepEqual(built[0], ["stable-codex", "stable-noread", "stable-unit"]);
   assert.equal(smoked, 0, "no smokes in part b");
   assert.deepEqual(b.group.failed, ["stable-unit"]);
 });
@@ -236,7 +234,6 @@ test("a smoke whose package didn't build fails without starting", async () => {
   const d = stable.evaluate(tmp, "legacyPackages.x86_64-linux.stableChecks").drvs;
   fakeNix(new Set([d["stable-t3code"].drv]));
   stable.smokes.desktop = async () => { throw new Error("started"); };
-  stable.smokes.agentBrowser = async () => true;
   const r = await stable.runGroup(tmp, "x86_64-linux", "stable-", true);
   assert.ok(r.group.failed.includes("stable-desktop-smoke"));
   assert.ok(r.group.failed.includes("stable-t3code"));
@@ -287,7 +284,7 @@ test("the equivalence step refuses a move that changes a default check or a stab
     const r = await stable.equivalence(t, src, "x86_64-linux", next, cache);
     leaky = false;
     assert.equal(r.ok, false);
-    assert.match(r.reason, /changes default checks: agent-browser, t3code, unit/);
+    assert.match(r.reason, /changes default checks: codex, t3code, unit/);
     // A stable-next result from another tree doesn't match the moved tree's stable checks.
     const other = { ...next, "stable-next-unit": { out: "/x", drv: "/drv/other.drv" } };
     assert.match((await stable.equivalence(t, src, "x86_64-linux", other, cache)).reason, /don't match the tested stable-next ones: unit/);
@@ -302,15 +299,15 @@ test("branch CI fails only on stable failures the branch made", async () => {
   const drvs = { "stable-a": d("a1"), "stable-b": d("b2"), "stable-c": d("c2"), "stable-d": d("d1"), "stable-e": d("e2") };
   const parent = { "stable-a": d("a1"), "stable-b": d("b1"), "stable-c": d("c1"), "stable-e": d("e1") };
   const outcomes: Record<string, stable.Outcome> = { "stable-b": "pass", "stable-c": "fail", "stable-e": "incomplete",
-    "stable-desktop-smoke": "fail", "stable-set-agent-browser-smoke": "pass" };
+    "stable-desktop-smoke": "fail", "stable-desktop-smoke-electron-bundled": "pass" };
   const asked: string[] = [];
   const parentOutcome = async (n: string) => { asked.push(n); return outcomes[n] ?? "pass"; };
-  const group = { complete: true, failed: ["stable-a", "stable-b", "stable-c", "stable-d", "stable-desktop-smoke", "stable-e", "stable-set-agent-browser-smoke"] };
+  const group = { complete: true, failed: ["stable-a", "stable-b", "stable-c", "stable-d", "stable-desktop-smoke", "stable-e", "stable-desktop-smoke-electron-bundled"] };
   // a: the parent's own derivation (fails there too, not even built); b:
   // changed, the parent's passes; c: changed, the parent's fails too; d: new;
   // e: the parent's ran out of time (unproven); the smokes as their parent runs say.
   assert.deepEqual(await stable.branchFailures(group, drvs, parent, parentOutcome),
-    ["stable-b", "stable-d", "stable-e", "stable-set-agent-browser-smoke"]);
+    ["stable-b", "stable-d", "stable-e", "stable-desktop-smoke-electron-bundled"]);
   assert.ok(!asked.includes("stable-a"));
   assert.deepEqual(await stable.branchFailures({ complete: false, failed: [] }, {}, parent, parentOutcome), ["stable (incomplete)"]);
   assert.deepEqual(await stable.branchFailures({ complete: true, failed: [] }, drvs, parent, parentOutcome), []);
@@ -321,7 +318,6 @@ test("main: a candidate records main's stable derivations; stable-next's smokes 
   fakeNix();
   let smoked = 0;
   stable.smokes.desktop = async () => (smoked++, true);
-  stable.smokes.agentBrowser = async () => (smoked++, true);
   const result = async (args: string[]) => {
     rmSync("out", { recursive: true, force: true });
     await stable.main([args[0], "x86_64-linux", "out", ...args.slice(1)]);
@@ -373,13 +369,12 @@ test("main: a default check that reads the snapshot fails the branch", async () 
   commit({ "versions/codex.json": pin("codex", "2.0.1") }); // behind
   fakeNix();
   stable.smokes.desktop = async () => true;
-  stable.smokes.agentBrowser = async () => true;
   leaky = true;
   try {
     await stable.main(["branch", "x86_64-linux", "out", "--branch", "--parent=HEAD~1"]);
   } finally { leaky = false; }
   const branch = JSON.parse(readFileSync("out/stable-branch-x86_64-linux.json", "utf8")).branch;
-  assert.deepEqual(branch, ["equivalence (moving the snapshot changes agent-browser, t3code, unit)"]);
+  assert.deepEqual(branch, ["equivalence (moving the snapshot changes codex, t3code, unit)"]);
   // In parts, part a reports it, and b doesn't again.
   leaky = true;
   try {
@@ -402,7 +397,6 @@ test("main: a branch where stable and stable-next disagree fails branch CI (curr
   };
   stable.nix.drvs = skewed;
   stable.smokes.desktop = async () => true;
-  stable.smokes.agentBrowser = async () => true;
   const want = ["equivalence (stable checks of the moved tree don't match stable-next: t3code)"];
   await stable.main(["branch", "x86_64-linux", "out", "--next", "--branch", "--parent=HEAD~1"]);
   assert.deepEqual(JSON.parse(readFileSync("out/stable-branch-x86_64-linux.json", "utf8")).branch, want, "current snapshot");
@@ -439,21 +433,20 @@ test("nix.outcome: a build that exits 0 without its output is no result, not a p
 });
 
 test("branch CI: a check main can't evaluate doesn't make every failure the branch's", async () => {
-  // Main has a stable check that doesn't evaluate (stable-agent-browser) and
+  // Main has a stable check that doesn't evaluate (stable-codex) and
   // one that fails to build (stable-unit); the branch changes nothing either
   // reads. Before, the parent's group evaluated as a whole gave nothing, so
-  // all three failures (with the agent-browser smoke) counted on every branch.
+  // both failures counted on every branch.
   commit(base);
   fakeNix();
   const d = stable.evaluate(tmp, "legacyPackages.x86_64-linux.stableChecks").drvs;
   commit({ "flake.nix": "{ }\n" });
-  fakeNix(new Set([d["stable-unit"].drv]), new Set(["stable-agent-browser"]));
+  fakeNix(new Set([d["stable-unit"].drv]), new Set(["stable-codex"]));
   stable.smokes.desktop = async () => true;
-  stable.smokes.agentBrowser = async () => true;
   mkdirSync("out");
   await stable.main(["branch", "x86_64-linux", "out", "--branch", "--parent=HEAD~1"]);
   const r = JSON.parse(readFileSync("out/stable-branch-x86_64-linux.json", "utf8"));
-  assert.ok(r.stable.failed.includes("stable-agent-browser") && r.stable.failed.includes("stable-unit"), JSON.stringify(r.stable));
+  assert.ok(r.stable.failed.includes("stable-codex") && r.stable.failed.includes("stable-unit"), JSON.stringify(r.stable));
   assert.deepEqual(r.branch, []);
   assert.equal(r.base, undefined, "no base in branch CI: HEAD is the tested commit");
   // A check that evaluates on main but not on the branch still counts.
@@ -481,9 +474,8 @@ test("branch CI: the same in stable-next, as branch CI runs it (--next, the snap
   fakeNix();
   const d = stable.evaluate(tmp, "legacyPackages.x86_64-linux.stableNextChecks").drvs;
   commit({ "flake.nix": "{ }\n" }); // the branch: nothing stable-next reads changes
-  fakeNix(new Set([d["stable-next-unit"].drv]), new Set(["stable-next-agent-browser"]));
+  fakeNix(new Set([d["stable-next-unit"].drv]), new Set(["stable-next-t3code"]));
   stable.smokes.desktop = async () => true;
-  stable.smokes.agentBrowser = async () => true;
   const run = async () => {
     rmSync("out", { recursive: true, force: true });
     await stable.main(["branch", "x86_64-linux", "out", "--next", "--branch", "--parent=HEAD~1"]);
@@ -491,23 +483,23 @@ test("branch CI: the same in stable-next, as branch CI runs it (--next, the snap
   };
   const r = await run();
   assert.equal(r.behind, true);
-  assert.ok(r.stableNext.failed.includes("stable-next-agent-browser") && r.stableNext.failed.includes("stable-next-unit"), JSON.stringify(r.stableNext));
+  assert.ok(r.stableNext.failed.includes("stable-next-t3code") && r.stableNext.failed.includes("stable-next-unit"), JSON.stringify(r.stableNext));
   assert.deepEqual(r.branch, []);
   // In parts, each builds and blames only its own share of stable-next, and
-  // only part a runs its smokes.
+  // only part a runs its smokes (here stable-next-t3code didn't evaluate, so
+  // part a records its smoke failing without starting it).
   let smoked = 0;
   stable.smokes.desktop = async () => (smoked++, true);
-  stable.smokes.agentBrowser = async () => (smoked++, true);
   for (const p of ["a", "b"]) {
     smoked = 0;
     rmSync("out", { recursive: true, force: true });
     await stable.main(["branch", "x86_64-linux", "out", "--next", "--branch", "--parent=HEAD~1", `--part=${p}`]);
     const r = JSON.parse(readFileSync(`out/stable-branch-x86_64-linux-${p}.json`, "utf8"));
     const own = r.stableNext.failed.filter((f: string) => !f.endsWith("smoke"));
-    assert.deepEqual(own, p === "a" ? ["stable-next-agent-browser"] : ["stable-next-unit"], p);
+    assert.deepEqual(own, p === "a" ? ["stable-next-t3code"] : ["stable-next-unit"], p);
     assert.deepEqual(r.branch, [], p);
     if (p === "b") assert.equal(smoked, 0, "no smokes in part b");
-    else assert.ok(smoked > 0, "part a runs stable-next's smokes");
+    else assert.ok(r.stableNext.failed.includes("stable-next-desktop-smoke"), "part a runs stable-next's smokes");
   }
   // Only the branch failing to evaluate it: counted.
   fakeNix();
@@ -522,28 +514,27 @@ test("branch CI: the parent's outcome of a check is its build's, of a smoke its 
   commit(base);
   fakeNix();
   const d = (drv: string) => ({ out: `/out/${drv}`, drv: `/drv/${drv}.drv` });
-  const parent = { "stable-unit": d("u"), "stable-t3code": d("t"), "stable-agent-browser": d("ab") };
+  const parent = { "stable-unit": d("u"), "stable-t3code": d("t"), "stable-t3code-electron-bundled": d("b") };
   let built: string[] = [];
   stable.nix.outcome = (x) => { built.push(x.drv); return x.drv === "/drv/u.drv" ? "incomplete" : "pass"; };
   const ran: string[] = [];
   const parentSmokes: stable.Smokes = {
-    desktop: async (pkg) => { ran.push(`desktop ${pkg} ${process.env.PATH!.split(":")[0]}`); return false; },
-    agentBrowser: async (pkg) => { ran.push(`ab ${pkg}`); return true; },
+    desktop: async (pkg) => { ran.push(`desktop ${pkg} ${process.env.PATH!.split(":")[0]}`); return pkg === "/out/b"; },
   };
   const outcome = stable.parentOutcomes(tmp, "x86_64-linux", "stable-", parent, async () => parentSmokes);
   assert.equal(await outcome("stable-unit"), "incomplete");
   assert.equal(await outcome("stable-new"), "pass", "no parent counterpart: counted");
   assert.equal(await outcome("stable-desktop-smoke"), "fail");
-  assert.equal(await outcome("stable-set-agent-browser-smoke"), "pass");
-  assert.deepEqual(ran, ["desktop /out/t /stable-tools/bin", "desktop /out/t /stable-tools/bin", "ab /out/ab"]);
-  assert.deepEqual(built, ["/drv/u.drv", "/drv/t.drv", "/drv/ab.drv"]);
+  assert.equal(await outcome("stable-desktop-smoke-electron-bundled"), "pass");
+  assert.deepEqual(ran, ["desktop /out/t /stable-tools/bin", "desktop /out/t /stable-tools/bin", "desktop /out/b /stable-tools/bin"]);
+  assert.deepEqual(built, ["/drv/u.drv", "/drv/t.drv", "/drv/b.drv"]);
   // The parent's package itself failing, or its tools not building (the
-  // agent-browser smoke, whose fake passes, so only the package decides).
+  // bundled twin's smoke, whose fake passes, so only the package decides).
   stable.nix.outcome = () => "fail";
   assert.equal(await outcome("stable-desktop-smoke"), "fail");
-  assert.equal(await outcome("stable-set-agent-browser-smoke"), "fail");
+  assert.equal(await outcome("stable-desktop-smoke-electron-bundled"), "fail");
   stable.nix.outcome = () => "incomplete";
-  assert.equal(await outcome("stable-set-agent-browser-smoke"), "incomplete");
+  assert.equal(await outcome("stable-desktop-smoke-electron-bundled"), "incomplete");
   stable.nix.outcome = () => "pass";
   stable.nix.tools = () => ({ outcome: "incomplete" });
   assert.equal(await outcome("stable-desktop-smoke"), "incomplete");
@@ -563,9 +554,8 @@ test("branch CI: the parent's outcome of a check is its build's, of a smoke its 
 test("branch CI loads the parent tree's own smoke scripts", async () => {
   mkdirSync("scripts", { recursive: true });
   writeFileSync("scripts/desktop-smoke.ts", "export const desktopSmoke = async () => 'parent desktop';\n");
-  writeFileSync("scripts/agent-browser-smoke.ts", "export const agentBrowserSmoke = async () => 'parent ab';\n");
   const s = await stable.smokesOf(tmp);
-  assert.deepEqual([await s.desktop("x", "y"), await s.agentBrowser("x")], ["parent desktop", "parent ab"]);
+  assert.equal(await s.desktop("x", "y"), "parent desktop");
 });
 
 test("a nix build's outcome: a proven failure only from Nix's build-failure status without the timeout bit", () => {
@@ -595,15 +585,6 @@ test("the cache job's checkout writes exactly the moved snapshot, and only a rea
   checkout(t, moved(t));
   assert.deepEqual(readdirSync("versions/stable").sort(), ["codex.json", "t3code.json"]);
   assert.equal(stable.workingTree(), moved(t));
-});
-
-test("snapshot: a browser pin's Google Chrome .debs are among its downloads", async () => {
-  const { urlsOf } = await import("../scripts/lib/snapshot.ts");
-  const p = { name: "browser-stable", version: "r", assets: {}, browsers: { chromium: { version: "1", outPaths: {} },
-    "google-chrome": { version: "1", outPaths: {}, assets: { "x86_64-linux": { url: "https://dl.google.com/a.deb", hash: "sha256-a" },
-      "aarch64-linux": { url: "https://dl.google.com/b.deb", hash: "sha256-b" } } } } };
-  assert.deepEqual(urlsOf(p).sort(), ["https://dl.google.com/a.deb", "https://dl.google.com/b.deb"]);
-  assert.deepEqual(urlsOf({ name: "browser-stable", version: "r", assets: {} }), [], "a pin from before `browsers`");
 });
 
 test("resolve: stable-current from the files, and the snapshot's downloads probed within the time left", async () => {
@@ -803,9 +784,9 @@ test("the stable smokes cover the forced Electron twins, once per distinct outpu
   fakeNix();
   const d = (out: string, na = false) => ({ out, drv: `${out}.drv`, na });
   const drvs = { "stable-t3code": d("/o/swapped"), "stable-t3code-electron-nixpkgs": d("/o/swapped"),
-    "stable-t3code-electron-bundled": d("/o/bundled"), "stable-agent-browser": d("/o/ab") };
+    "stable-t3code-electron-bundled": d("/o/bundled") };
   const runs: string[] = [];
-  const s: stable.Smokes = { desktop: async (pkg) => (runs.push(pkg), pkg !== "/o/bundled"), agentBrowser: async () => true };
+  const s: stable.Smokes = { desktop: async (pkg) => (runs.push(pkg), pkg !== "/o/bundled") };
   assert.deepEqual(await stable.smokeFailures(tmp, "x86_64-linux", "stable-", drvs, s), ["stable-desktop-smoke-electron-bundled"]);
   assert.deepEqual(runs, ["/o/swapped", "/o/bundled", "/o/bundled"], "the shared output once; a failure tried twice");
   const na = { ...drvs, "stable-t3code-electron-nixpkgs": d("/o/na", true) };
@@ -816,7 +797,7 @@ test("the stable smokes cover the forced Electron twins, once per distinct outpu
 
 test("a \"not applicable\" twin keeps its marker on the one-at-a-time path, and the group records it", async () => {
   commit(base);
-  fakeNix(new Set(), new Set(["stable-agent-browser"])); // the whole group doesn't evaluate
+  fakeNix(new Set(), new Set(["stable-codex"])); // the whole group doesn't evaluate
   const realOne = stable.nix.one;
   stable.nix.one = (src, attr) => {
     const r = realOne(src, attr);
@@ -853,7 +834,6 @@ test("main --group: a part's stable group, or its stable-next, alone; part a's s
   stable.nix.build = (checks, names) => (built.push(names), build(checks, names));
   let smoked = 0;
   stable.smokes.desktop = async () => (smoked++, true);
-  stable.smokes.agentBrowser = async () => (smoked++, true);
   const run = async (args: string[], file: string) => {
     rmSync("out", { recursive: true, force: true });
     built.length = 0; smoked = 0;

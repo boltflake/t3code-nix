@@ -101,30 +101,11 @@ Checked against upstream on 2026-11-12.
 | t3 (CLI) | `…/v{v}/t3-{v}-linux-{x64,arm64}.tar.gz` | GitHub asset digest; must agree with `SHA256SUMS` | `t3 --version` |
 | chrome-headless-shell (preview browser, unfree) | `https://storage.googleapis.com/chrome-for-testing-public/{browser}/{linux64,linux-arm64}/chrome-headless-shell-{…}.zip` | the SHA-256 t3code's own `apps/server/src/preview/PreviewBrowser.ts` pins, read at the release's commit; the `preview-browser-pin` check confirms the bundled server pins the same | t3 smoke: screenshot through t3code's path, `t3 browser setup` ready |
 
-## Agent tools
-
-Tools the agents use themselves; never in T3 Code's closure.
-
-### boat: ✅ x86_64 · 🔲 aarch64 · pin [versions/boat.json](../versions/boat.json)
-
-- **Version source:** boat's own update endpoint, `https://boat.dev/api/boat/cli/version?platform={linux-x64,linux-arm64}&channel=prod`: both platforms must name the same plain `X.Y.Z`, the tag `boat-cli-v{v}` and boat's own download URL (the tag list mixes staging and region builds, so it's never used)
-- **Asset:** `https://github.com/ariana-dot-dev/agent-server/releases/download/boat-cli-v{v}/boat-linux-{x64,arm64}` (static-pie, installed as it is)
-- **Checksum:** GitHub asset digest; must agree with the release's `SHA256SUMS`, which must be there
-- **Version probe:** `boat --version`
-
-### agent-browser: ✅ x86_64 · 🔲 aarch64 · pin [versions/agent-browser.json](../versions/agent-browser.json)
-
-- **Version source:** GitHub `vercel-labs/agent-browser`, GitHub's latest release
-- **Asset:** `https://github.com/vercel-labs/agent-browser/releases/download/v{v}/agent-browser-linux-musl-{x64,arm64}` (static, installed as it is)
-- **Checksum:** GitHub asset digest (the release publishes no checksum file)
-- **Version probe:** `agent-browser --version`; the runner's `agent-browser-smoke` drives a page with each browser pin's Chromium
-- **Browser:** ungoogled-chromium from nixpkgs at the revisions in [versions/browser-unstable.json](../versions/browser-unstable.json) and [versions/browser-stable.json](../versions/browser-stable.json) (cache.nixos.org's builds, never built here)
-
 ## NixOS stable: pin [versions/nixpkgs-stable.json](../versions/nixpkgs-stable.json), snapshot [versions/stable/](../versions/stable/)
 
 - **What:** every package above but the nightlies, built on the newest released NixOS (`legacyPackages.<system>.stable`), from the snapshot's copy of the pins
 - **Version source:** the newest released `nixos-YY.MM` channel's revision (prefetched; a move waits until the stable set needs nothing cache.nixos.org lacks), checked with each new T3 Code on the latest channel and at least weekly
-- **Checks:** the stable acceptance suite (`lib/stable-suite.nix`) on both systems, as `stable-<check>` (the snapshot) and `stable-next-<check>` (the current pins), plus the desktop and agent-browser smokes; the snapshot moves at publish only to a set whose stable-next checks all passed
+- **Checks:** the stable acceptance suite (`lib/stable-suite.nix`) on both systems, as `stable-<check>` (the snapshot) and `stable-next-<check>` (the current pins), plus the desktop smoke; the snapshot moves at publish only to a set whose stable-next checks all passed
 - **Downloads:** the resolve job asks for every file the snapshot pins on each run (`stable-unfetchable` when one is gone)
 
 ## Vendors with no checksum source
@@ -258,9 +239,7 @@ prompt that is a refused name (`claude -p update`, `grok -p update`), a
 prompt given as separate words, unquoted, that include one
 (`cursor-agent please update the readme`; quoted, it runs), an
 option's value equal to one (`claude --resume update`), an option before
-another command (`claude --verbose plugin install x`). agent-browser and
-boat, with no command list, take the word after an option as its value and
-the next plain word as the command. opencode's `--wizard` (and
+another command (`claude --verbose plugin install x`). opencode's `--wizard` (and
 `--no-wizard`, which starts it too), which builds a command interactively
 with `upgrade` first, is refused wherever it comes.
 Every guard runs in a subshell, so its variables never reach the program's
@@ -279,8 +258,6 @@ accepted over-refusals and forms that must run or print help.
 | fx | `FX_AUTO_UPGRADE=0`, which outranks `auto_upgrade` in `~/.fx/settings.json` (what `fx config set` writes); a saved `update_channel` only picks the channel, with the upgrades still off | `update`, `upgrade` |
 | pi | none found | `update` of pi itself (`update`, `self`, `pi`, `--self`, `--all`, or with only options such as `--force`); `update --extensions`, `--models` or `--extension <source>` still works |
 | muse | none found | no update command |
-| boat | `BOAT_NO_UPDATE=1` (`boat-self-update-off` checks it on a loopback recorder) | `self-update` |
-| agent-browser | none: no background updater | `upgrade` (installs a second copy with npm, pnpm, bun or brew), `install` and `doctor --fix` (download Chrome for Testing) |
 | t3 (the CLI) | `T3CODE_DISABLE_AUTO_UPDATE` is the desktop app's; the CLI has no background updater | `update`, `service install`, `service update`, `up`, plain `connect` (they install upstream's own t3 and its service; `programs.t3code.server` replaces it, and `t3 connect link` gives it T3 Connect; `cli.allowUpstreamService` turns this off) |
 
 Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):

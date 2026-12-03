@@ -221,10 +221,6 @@ let
     enable = true;
     updateCheck.enable = false;
   };
-  toolsAlone = ours {
-    agentTools.boat.enable = true;
-    agentTools.agent-browser.enable = true;
-  };
   nixosOnly =
     map
       (
@@ -489,8 +485,6 @@ in
         "another package is installed as it is" = has freeServer packages.t3-free && noneFailed freeServer;
         "cli.enable alone warns, naming programs.t3code-nix" =
           warnsWith cliAlone "programs.t3code-nix.cli.enable installs the t3 CLI alongside the app";
-        "agent tools install without the app" =
-          has toolsAlone packages.boat && installed toolsAlone "t3code" == [ ];
         "the server alone installs its t3 at high priority, and no app" =
           map (p: p.meta.priority or 5) (installed serverOnly "t3") == [ (-10) ]
           && installed serverOnly "t3code" == [ ];
@@ -547,8 +541,7 @@ in
             (cfgOf cliAlone).programs.t3code-nix.machine == {
               policy = false;
               cache = false;
-            }
-          && (cfgOf toolsAlone).programs.t3code-nix.machine.cache;
+            };
 
         # Home Manager's own programs.t3code.
         "with our app, theirs installs no package, and their settings still apply" =
@@ -791,11 +784,6 @@ in
           }
         ) == [
           true
-          true
-        ];
-      "agent tools alone: the cache only" =
-        machineOf (nixosWith { } { alice = on { agentTools.boat.enable = true; }; }) == [
-          false
           true
         ];
       "cli.enable alone: neither" =

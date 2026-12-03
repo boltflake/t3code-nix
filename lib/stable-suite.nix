@@ -24,14 +24,9 @@
     "muse"
     "opencode"
     "pi"
-    "boat"
-    "agent-browser"
   ];
   # lib/checks.nix's checks, called with the stable set and its pins.
   twinnedChecks = [
-    # agent-browser on the browser-stable pin (an override, not a package);
-    # on the stable set, the same derivation as its own agent-browser.
-    "agent-browser-stable-chromium"
     "t3-smoke"
     "t3-speech-worker"
     "t3-speech-smoke"
@@ -53,10 +48,7 @@
     "t3code-update-notice"
     "t3-telemetry-sends"
     "completions"
-    "boat-self-update-off"
     "fx-upgrade-off"
-    "agent-tools-separate"
-    "agent-browser-browsers"
     # The desktop app on each Electron (lib/electron.nix), forced.
     "t3code-electron-bundled"
     "t3code-electron-nixpkgs"

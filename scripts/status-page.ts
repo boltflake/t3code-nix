@@ -9,8 +9,8 @@
 // strikes each version changed since the reader's last visit with a bolt
 // (see SCRIPT).
 import { createHash } from "node:crypto";
-import { AGENT_TOOLS, BROWSER_PINS, NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "./lib/packages.ts";
-import type { Browser, Delivery, Row, StableView } from "./status.ts";
+import { NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "./lib/packages.ts";
+import type { Delivery, Row, StableView } from "./status.ts";
 import type { Live, PinState, StateName } from "./status-live.ts";
 import type { Released } from "./lib/util.ts";
 
@@ -111,7 +111,7 @@ const MARK = `<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><defs><
 /** A package's name as the page shows it, and with its T3 Code product and
  * channel (a T3 Code package is listed under its channel, by product). */
 function nameOf(n: string): { title: string; product?: string; channel?: string; description?: string } {
-  const p = PROVIDERS[n] ?? AGENT_TOOLS[n] ?? BROWSER_PINS[n] ?? NIXPKGS_PINS[n];
+  const p = PROVIDERS[n] ?? NIXPKGS_PINS[n];
   if (p) return { title: p.title, description: p.description };
   for (const prod of T3) {
     const c = prod.channels.find(([, name]) => name === n);
@@ -174,15 +174,14 @@ function statusLine(checked: string | null): string {
 }
 
 /** The latest change shown here: the packages whose versions arrived in
- * the newest commit that changed one of them, with their versions (a
- * browser pin by name only: its browsers are in its row), when, and the
- * commit. */
+ * the newest commit that changed one of them, with their versions, when,
+ * and the commit. */
 export function latestLine(list: Row[], repo: string): string {
   const newest = list.filter((r) => r.published).sort((a, b) => (a.published!.at < b.published!.at ? 1 : a.published!.at > b.published!.at ? -1 : 0))[0]?.published;
   if (!newest) return "";
   const order = new Map(pageOrder(list).map((n, i) => [n, i]));
   const names = list.filter((r) => r.published?.commit === newest.commit).sort((a, b) => order.get(a.name)! - order.get(b.name)!)
-    .map((r) => `<strong>${escape(titleOf(r.name))}</strong>${r.browsers ? "" : ` ${version(r.version)}`}`);
+    .map((r) => `<strong>${escape(titleOf(r.name))}</strong> ${version(r.version)}`);
   const said = names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
   return `<p class="latest">Latest update: ${said} · ${rel(newest.at)} · <a class="hit" href="https://github.com/${escape(repo)}/commit/${escape(newest.commit)}">commit ${escape(newest.commit.slice(0, 7))}<span class="sr">, the latest update</span></a></p>\n`;
 }
@@ -347,7 +346,7 @@ function row(r: Row, repo: string, live: Live | null, level: 3 | 4): string {
   const desc = n.description;
   const heading = `<h${level} class="pkg-name">${escape(n.title)}${n.channel ? `<span class="sr">, ${escape(n.channel)}</span>` : ""}</h${level}>`;
   const who = fullName(r.name);
-  const ver = r.browsers && r.channel ? version(r.channel) : r.notes ? `<a class="hit" href="${escape(r.notes)}">${version(r.version)}<span class="sr">, release notes for ${escape(who)}</span></a>` : version(r.version);
+  const ver = r.notes ? `<a class="hit" href="${escape(r.notes)}">${version(r.version)}<span class="sr">, release notes for ${escape(who)}</span></a>` : version(r.version);
   let stateCell = "";
   if (s) {
     const words = version(says(s));
@@ -356,27 +355,13 @@ function row(r: Row, repo: string, live: Live | null, level: 3 | 4): string {
     const when = [since(s), s.state === "found" && s.wait ? escape(s.wait) : ""].filter(Boolean).join(" · ");
     stateCell = `<div class="cell state ${CLASS[s.state]}"><span class="lbl">State </span><span><span class="state-words">${icon(CLASS[s.state])}<span>${linked}${extra}</span></span>${when ? `<span class="sub">${when}</span>` : ""}</span></div>`;
   }
-  return `<li class="pkg" id="pkg-${escape(r.name)}" data-v="${escape(r.browsers ? r.browsers.map((b) => `${b.name} ${b.version}`).join(", ") : r.version)}">
+  return `<li class="pkg" id="pkg-${escape(r.name)}" data-v="${escape(r.version)}">
 <div class="cell who">${heading} <code class="attr">${escape(r.name)}</code>${unfree}${desc ? `<p class="desc">${text(desc)}</p>` : ""}</div>
 ${stateCell}<div class="meta"><div class="cell ver"><span class="lbl">On main </span>${ver}</div>
 <div class="cell dlv"><span class="lbl">Delivery </span>${deliveryCell(r)}</div>
 <div class="cell recent"><span class="lbl">Recent deliveries </span>${strip(r.history)}</div></div>
-${r.browsers?.length ? `${browserList(r.browsers, r.channel ?? who)}\n` : ""}${r.electron ? `<p class="electron">${escape(r.electron)}</p>\n` : ""}${details(r, repo, s, level === 3 ? 4 : 5)}
+${r.electron ? `<p class="electron">${escape(r.electron)}</p>\n` : ""}${details(r, repo, s, level === 3 ? 4 : 5)}
 </li>`;
-}
-
-/** A browser pin's browsers, each with its version, inside the pin's row:
- * they move together (one nixpkgs revision), so the pin keeps the one state,
- * delivery and details. */
-function browserList(list: Browser[], from: string): string {
-  const note = (b: Browser) => [
-    ...(b.name === "ungoogled-chromium" ? ["default"] : []),
-    ...(b.unavailable.length ? [`not available on ${b.unavailable.map((sys) => sys.replace(/-linux$/, "")).join(" and ")}`] : []),
-  ];
-  return `<ul class="kids browsers" role="list" aria-label="Browsers from ${escape(from)}">${list.map((b) => {
-    const notes = note(b);
-    return `<li><code class="kid-name">${escape(b.name)}</code> <span class="kid-info"><span class="kid-ver">${b.version === null ? `<span class="muted">version not recorded</span>` : version(b.version)}</span>${notes.length ? ` <span class="kid-note">${escape(notes.join(" · "))}</span>` : ""}</span></li>`;
-  }).join("")}</ul>`;
 }
 
 const COLS = (live: boolean) => `<div class="cols${live ? "" : " no-state"}" aria-hidden="true"><span>Package</span>${live ? "<span>State</span>" : ""}<span class="col-ver">On <code>main</code></span><span>Delivery</span><span>Recent deliveries</span><span></span></div>`;
@@ -385,33 +370,28 @@ const COLS = (live: boolean) => `<div class="cols${live ? "" : " no-state"}" ari
 const byTitle = (titles: Record<string, { title: string }>) => (a: string, b: string) =>
   titles[a].title.localeCompare(titles[b].title, "en", { sensitivity: "base" }) || a.localeCompare(b, "en");
 /** The page's order of packages: T3 Code's; the providers alphabetically by
- * title, then any the page doesn't know, by package name; the agent tools
- * alphabetically by title, with the browser pins right after agent-browser;
- * then nixpkgs-stable. */
+ * title, then any the page doesn't know, by package name; then
+ * nixpkgs-stable. */
 function groups(list: Row[]) {
   const has = new Set(list.map((r) => r.name));
   const t3Names = new Set(T3.flatMap((p) => p.channels.map(([, n]) => n)));
   const providers = [...Object.keys(PROVIDERS).filter((n) => has.has(n)).sort(byTitle(PROVIDERS)),
-    ...list.map((r) => r.name).filter((n) => !t3Names.has(n) && !Object.hasOwn(PROVIDERS, n) && !Object.hasOwn(AGENT_TOOLS, n) && !Object.hasOwn(BROWSER_PINS, n)
-      && !Object.hasOwn(NIXPKGS_PINS, n)).sort()];
-  const tools = Object.keys(AGENT_TOOLS).filter((n) => has.has(n)).sort(byTitle(AGENT_TOOLS))
-    .flatMap((n) => (n === "agent-browser" ? [n, ...Object.keys(BROWSER_PINS).filter((b) => has.has(b))] : [n]));
+    ...list.map((r) => r.name).filter((n) => !t3Names.has(n) && !Object.hasOwn(PROVIDERS, n) && !Object.hasOwn(NIXPKGS_PINS, n)).sort()];
   const nixpkgs = Object.keys(NIXPKGS_PINS).filter((n) => has.has(n));
   // By channel (Latest, Nightly), each with its products in T3's order.
   const t3 = (T3[0]?.channels ?? []).map(([label], i) => ({ label, names: T3.map((p) => p.channels[i]?.[1]).filter((n): n is string => !!n && has.has(n)) }));
-  return { t3, providers, tools, nixpkgs };
+  return { t3, providers, nixpkgs };
 }
 const pageOrder = (list: Row[]) => {
   const g = groups(list);
-  return [...g.t3.flatMap((p) => p.names), ...g.providers, ...g.tools, ...g.nixpkgs];
+  return [...g.t3.flatMap((p) => p.names), ...g.providers, ...g.nixpkgs];
 };
 
 /** The NixOS stable line: current, or behind with what differs. */
 function stableLine(v: StableView, repo: string): string {
   if (v.current) return `<p class="card-note">NixOS stable has the same versions as main.</p>`;
   const each = v.differing.map((d) =>
-    // The same shown version on both sides: main has a newer build of it
-    // (a browser pin's newer channel revision, or new details).
+    // The same shown version on both sides: main has a newer build of it.
     d.stable !== null && d.stable === d.main
       ? `${escape(titleOf(d.name))} ${escape(d.stable)}, main a newer build of it`
       : `${escape(titleOf(d.name))} ${d.stable === null ? "not yet" : escape(d.stable)}, main ${d.main === null ? "none" : escape(d.main)}`);
@@ -474,7 +454,6 @@ ${ul(c.names, 4).replace('<ul class="pkgs"', '<ul class="pkgs kids"')}
   const sections = [
     t3Count ? section("t3code", "T3 Code", t3Count, t3Body, !!live) : "",
     section("providers", "Agent Providers", g.providers.length, ul(g.providers, 3), !!live),
-    g.tools.length ? section("agent-tools", "Agent Tools", g.tools.length, ul(g.tools, 3), !!live) : "",
     g.nixpkgs.length || stable ? section("nixos-stable", "NixOS stable", null, g.nixpkgs.length ? ul(g.nixpkgs, 3) : "", !!live, stable ? stableLine(stable, repo) : "") : "",
   ].filter(Boolean).join("\n");
   const legend = (["good", "fair", "slow"] as const).map((t) => `<li><svg class="band-mark" viewBox="0 0 6 16" aria-hidden="true">${bar({ gap: { good: 60, fair: 3600, slow: 6 * 3600 }[t], released: { at: "", kind: "published" } }, 0)}</svg>${BAND[t]}</li>`).join("")
@@ -653,15 +632,6 @@ h1 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 500; color: var(--mu
 .kids > .pkg { border-top: 0; }
 .kids > .pkg::after { content: ""; position: absolute; top: 0; bottom: 0; left: 1rem; border-left: 2px solid var(--line); }
 .kids > .pkg + .pkg::before { content: ""; position: absolute; top: 0; left: 1rem; right: 0; border-top: 1px solid var(--line); }
-.browsers { list-style: none; margin: .5rem 0 0; padding: 0 0 0 .875rem; border-left: 2px solid var(--line); display: grid; gap: .375rem; font-size: .875rem; line-height: 1.25rem; }
-/* Each browser: its name, then its version and note in a column of their
-   own, so what wraps stays beside its name. The name's column takes at most
-   45%, so large text on a small screen still leaves room for the version. */
-.browsers li { display: grid; grid-template-columns: minmax(0, min(9.5rem, 45%)) minmax(0, 1fr); align-items: baseline; column-gap: .75rem; min-width: 0; }
-.kid-name { font-size: .8125rem; color: var(--text); overflow-wrap: anywhere; }
-.kid-info { display: flex; flex-wrap: wrap; column-gap: .75rem; min-width: 0; }
-.kid-ver { overflow-wrap: anywhere; }
-.kid-note { color: var(--muted); }
 .electron { color: var(--muted); font-size: .8125rem; line-height: 1.25rem; min-width: 0; }
 .parent .pkgs { margin-top: .5rem; }
 
@@ -788,9 +758,7 @@ footer { margin-top: 3rem; color: var(--muted); font-size: .875rem; line-height:
 @media (min-width: 60rem) {
   .meta { display: contents; }
   /* The Electron line under the row's values, between the name and Details. */
-  .electron { grid-column: 2 / -2; }
-  .browsers { grid-column: 1 / -2; }
-  .electron { margin-top: .25rem; }
+  .electron { grid-column: 2 / -2; margin-top: .25rem; }
   .kids .who, .kids .more-body { padding-left: .875rem; }
   .cols, .pkg { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, .9fr) 7.5rem 5.5rem; column-gap: 1rem; align-items: start; }
   .cols.no-state, .no-state ~ .pkgs .pkg, .no-state ~ .parent .pkg { grid-template-columns: minmax(0, 2.6fr) minmax(0, 1.4fr) minmax(0, 1fr) 7.5rem 5.5rem; }

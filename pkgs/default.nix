@@ -1,8 +1,6 @@
 # Every package this flake ships, built on the given pkgs. Used for the
 # flake's own outputs (pinned nixpkgs), by the overlay (the user's), and for
 # the NixOS-stable set (the nixpkgs-stable pin, with the snapshot's pins).
-# browserChannel: agent-browser's default Chromium, a browser pin
-# ("unstable" or "stable"), or null for this pkgs' own (the overlay).
 # pinsDir: where the pins are read from; a package whose pins aren't there
 # isn't in the set (the snapshot has no nightly pins, so the stable set has
 # no nightly packages, and a package added since the last move isn't in it).
@@ -10,7 +8,6 @@
 # app's update feed ("stable" for the NixOS-stable sets).
 {
   pkgs,
-  browserChannel ? "unstable",
   pinsDir ? ../versions,
   nixpkgs ? "unstable",
   # Read ci/electron-fallback.json (lib/electron.nix): only this flake's
@@ -23,11 +20,6 @@ let
   versions = import ../lib/versions.nix {
     inherit (pkgs) lib fetchurl versionCheckHook;
     inherit pinsDir;
-    # The browser pins' nixpkgs allows what this pkgs allows (google-chrome).
-    unfreeConfig = {
-      allowUnfree = pkgs.config.allowUnfree or false;
-      allowUnfreePredicate = pkgs.config.allowUnfreePredicate or (_: false);
-    };
   };
   guard = import ../lib/guard.nix { inherit lib; };
   callPackage = lib.callPackageWith (pkgs // { inherit versions guard; });
@@ -47,10 +39,6 @@ let
     grok = callPackage ./grok/package.nix { };
     kiro-cli = callPackage ./kiro-cli/package.nix { };
     muse = callPackage ./muse/package.nix { };
-
-    # Agent tools: what the agents use themselves; never in T3 Code's closure.
-    boat = callPackage ./boat/package.nix { };
-    agent-browser = callPackage ./agent-browser/package.nix { inherit browserChannel; };
 
     # T3 Code, without providers
     t3-unwrapped = callPackage ./t3code/cli.nix { channel = "latest"; };
@@ -107,10 +95,6 @@ let
   needs =
     let
       own = n: [ n ];
-      browser = ch: [
-        "agent-browser"
-        "browser-${ch}"
-      ];
     in
     {
       t3-unwrapped = own "t3";
@@ -131,7 +115,6 @@ let
       ];
       init = [ ];
       default = own "t3code";
-      agent-browser = if browserChannel == null then [ "agent-browser" ] else browser browserChannel;
     };
   pinned = n: builtins.all versions.has (needs.${n} or [ n ]);
   # Builtins only: the set's names never need this pkgs (so listing the

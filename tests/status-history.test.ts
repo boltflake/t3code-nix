@@ -132,28 +132,6 @@ test("history: release times, exact and approximate, and a release after the pub
   assert.deepEqual([now("c").gap, now("c").released], [null, null]);
 });
 
-test("history: a browser pin's weekly move with no new browser isn't a delivery", () => {
-  const browser = (rev: string, chromium: string, at: string, chrome = chromium, unavailable?: object) => ({
-    version: rev, rev, channel: "nixos-unstable", chromium, released: seen(at),
-    browsers: { chromium: { version: chromium }, "google-chrome": { version: chrome, ...(unavailable ? { unavailable } : {}) } },
-  });
-  commit("2026-11-01T00:00:00Z", { "browser-unstable": browser("a".repeat(40), "150.0", "2026-11-01T00:00:00Z") });
-  commit("2026-11-02T00:00:00Z", { "browser-unstable": browser("b".repeat(40), "151.0", "2026-11-01T23:00:00Z") });
-  commit("2026-11-09T00:00:00Z", { "browser-unstable": browser("c".repeat(40), "151.0", "2026-11-08T23:00:00Z") }); // weekly, same browsers
-  commit("2026-11-10T00:00:00Z", { "browser-unstable": browser("d".repeat(40), "151.0", "2026-11-09T23:00:00Z", "151.0", { "aarch64-linux": "404" }) });
-  const list = stays().get("browser-unstable")!;
-  assert.deepEqual(list.map((s) => s.counted), ["added", true], "neither the weekly move nor a change in availability is a delivery");
-  // The merged stay keeps the release time of the move that brought 151.
-  assert.deepEqual([list[1].gap, list[1].pin.version], [3600, "d".repeat(40)]);
-  // And status.json describes it by that first move: later weekly moves and
-  // availability notes don't change it (or the page's id).
-  const [h] = rows()[0].history;
-  assert.equal(h.version, "b".repeat(40));
-  assert.ok(!h.shown.includes("unavailable"), h.shown);
-  commit("2026-11-11T00:00:00Z", { "browser-unstable": browser("e".repeat(40), "152.0", "2026-11-10T23:00:00Z") });
-  assert.equal(stays().get("browser-unstable")!.at(-1)!.counted, true);
-});
-
 test("median: per release, nightlies in, the window, and fewer than five", () => {
   const rel = (v: string, at: string) => ({ version: v, released: exact(at) });
   commit("2026-10-01T00:00:00Z", { codex: { version: "0" }, t3code: { version: "0" }, t3: { version: "0" }, "t3code-nightly": { version: "0" }, "t3-nightly": { version: "0" } });
@@ -255,13 +233,6 @@ test("history: two files with one name, and an odd file name, don't invent stays
   assert.deepEqual(of("odd").map(([v, c]) => [v, c]), [["1", "added"]]);
 });
 
-test("history: a browser pin moving to a new channel with the same browsers isn't a delivery", () => {
-  const browser = (rev: string, channel: string, chromium: string) => ({ version: rev, rev, channel, chromium, browsers: { chromium: { version: chromium }, "google-chrome": { version: chromium } } });
-  commit("2026-11-01T00:00:00Z", { "browser-stable": browser("a".repeat(40), "nixos-26.05", "150.0") });
-  commit("2026-11-02T00:00:00Z", { "browser-stable": browser("b".repeat(40), "nixos-26.11", "150.0") });
-  assert.deepEqual(stays().get("browser-stable")!.map((s) => s.counted), ["added"]);
-});
-
 test("history: the publish time matches the old per-file walk on a linear history", () => {
   // The old rule: walking the file back from HEAD, the oldest commit of the
   // unbroken run of the current version.
@@ -335,4 +306,20 @@ test("median: a pair with no exact time is left out; the newest stay sets the wi
 test("rows: release notes from a GitHub pin", () => {
   commit("2026-11-01T00:00:00Z", { gh: { version: "1.0", tag: "v1.0", assets: { "x86_64-linux": { url: "https://github.com/o/r/releases/download/v1.0/a.tgz", hash: "h" } } } });
   assert.equal(rows()[0].notes, "https://github.com/o/r/releases/tag/v1.0");
+});
+
+test("history: legacy browser pins keep browser identity and first-commit release time across revision-only moves", () => {
+  const browsers = { chromium: { version: "158.0.8127.88" }, "google-chrome": { version: "158.0.8127.88" } };
+  commit("2026-11-01T00:00:00Z", {
+    "browser-stable": { version: "2ced669bc3640000", channel: "nixos-25.11", rev: "2ced669bc3640000", chromium: "158.0.8127.88", browsers, released: seen("2026-10-31T23:50:00Z") },
+  });
+  // Revision-only move with identical browser versions must stay one stay.
+  commit("2026-11-08T00:00:00Z", {
+    "browser-stable": { version: "3fa8acbc070d0000", channel: "nixos-25.11", rev: "3fa8acbc070d0000", chromium: "158.0.8127.88", browsers, released: seen("2026-11-07T23:55:00Z") },
+  });
+  const list = stays().get("browser-stable")!;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].counted, "added");
+  assert.equal(list[0].released?.at, "2026-10-31T23:50:00Z");
+  assert.equal(rows()[0].version, "ungoogled-chromium 158.0.8127.88, Chromium 158.0.8127.88, Chrome 158.0.8127.88 (nixos-25.11)");
 });

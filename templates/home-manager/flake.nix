@@ -62,8 +62,6 @@
               # cli.enable = true;                              # the headless `t3` CLI too
               # server.enable = true;                           # T3 Code in the background, as your systemd user service
               # server.home = "%h/.t3-server";                  # its own T3 home, beside the app's ~/.t3
-              # agentTools.agent-browser.enable = true;         # lets agents open, click and screenshot web pages
-              # agentTools.boat.enable = true;                  # boat.dev's sandbox CLI for agents
             };
 
             # Not NixOS? T3 Code needs your system's GPU drivers: see the

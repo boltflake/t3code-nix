@@ -17,9 +17,7 @@
 # new one each time. The cost is refusing some ordinary use, with
 # the message: a one-word prompt that is a refused name (`claude -p
 # update`), an option's value equal to one (`--model update`), an option
-# before another command (`claude --verbose plugin install x`). Providers
-# without a list (agent-browser, boat) take the word after an option as its
-# value and the next plain word as the command. Options in refusedOptions
+# before another command (`claude --verbose plugin install x`). Options in refusedOptions
 # (opencode's `--wizard`) are refused wherever they come. t3 and codex have
 # their own parsers (refuseT3, refuseCodex), compared with their help at
 # every bump. Every guard runs in a subshell (`run`), so its variables
@@ -706,10 +704,6 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
         providerRefused.${name}
           or (throw "guard.refuse: no providerRefused entry for ${name} (add one, or pass commands)"),
       text ? message name,
-      # True for a program with no reviewed command list (agent-browser,
-      # boat); otherwise `name` must have a providerHelp entry, so a
-      # misspelt name fails to evaluate instead of quietly guarding less.
-      simple ? false,
     }:
     let
       alt = lib.concatStringsSep "|";
@@ -723,12 +717,7 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
         + lib.concatMapStringsSep "|" (o: "${o}|${o}=*") options
         + ") ${stopWith text} ;; esac; done\n"
       );
-      h =
-        if simple then
-          null
-        else
-          providerHelp.${name}
-            or (throw "guard.refuse: no providerHelp entry for ${name} (add one, or pass simple = true)");
+      h = providerHelp.${name} or (throw "guard.refuse: no providerHelp entry for ${name}");
       # Broadly (the providers with a reviewed command list): a refused word
       # anywhere on the line is refused, except right before `-h`, `--help`
       # or `after` (with no `--` before), and the line runs when its first
@@ -760,48 +749,8 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
         done
         [ -z "$pend" ] || { ${stopWith text}; }
       '';
-      # Without a list (agent-browser, boat): a word right after an option
-      # is read as its value, and the next plain word as the command.
-      simpleScan = ''
-        hit= afteropt= dd=
-        for arg in "$@"; do
-          if [ -n "$hit" ]; then
-            case "$arg" in -h|--help) [ -n "$dd" ] || hit= ;; esac
-            break
-          fi
-          case "$arg" in
-            --) dd=1 afteropt=1 ;;
-            --*=*) afteropt= ;;
-            -*) afteropt=1 ;;
-            ${refused}) hit=1 ;;
-            *) [ -n "$afteropt" ] || break; afteropt= ;;
-          esac
-        done
-        [ -z "$hit" ] || { ${stopWith text}; }
-      '';
     in
-    run (optionScan + (if simple then simpleScan else broad));
-
-  # agent-browser's `doctor --fix` runs its "destructive repairs", which
-  # include installing Chrome for Testing (plain `doctor` only looks).
-  # Refused broadly: whenever `--fix` comes anywhere after a `doctor`, with
-  # no `--` between, whatever options come before (`--session x doctor
-  # --fix` got past a first-word rule).
-  refuseAgentBrowserDoctorFix = run ''
-    seen=
-    for arg in "$@"; do
-      case "$arg" in
-        --) break ;;
-        doctor) seen=1 ;;
-        --fix) [ -z "$seen" ] || { ${
-          stopWith (
-            "agent-browser is installed by Nix (t3code-nix): doctor --fix would install a browser of its own, which can't start on NixOS. "
-            + "Its browser is already set (AGENT_BROWSER_EXECUTABLE_PATH); see \"Agent tools\" in the t3code-nix README."
-          )
-        }; } ;;
-      esac
-    done
-  '';
+    run (optionScan + broad);
 
   # T3 Code's CLI: `t3 update` downloads upstream's own t3 and switches to
   # it, and `t3 service install` (and its hidden alias `t3 service update`)

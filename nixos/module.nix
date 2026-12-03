@@ -329,10 +329,7 @@ in
       };
     })
 
-    # Agent tools, each on its own: no app or server needed.
-    { environment.systemPackages = d.agentTools; }
-
-    # The binary cache, for the app, the server and the agent tools alike,
+    # The binary cache, for the app and the server alike,
     # here or for a Home Manager user. No key means no cache (lib/cache.nix).
     # (The options first: Home Manager users are read only when they apply.)
     (lib.mkIf (cfg.binaryCache && cache.publicKey != null && (d.wantsCache || hmNeeds "cache")) {

@@ -38,11 +38,6 @@
 //                    the run's summary)
 //   bump-waiting     the same, with flake.lock or versions/nixpkgs-stable.json
 //                    unchanged on main for more than 14 days (an issue)
-//   waiting          also a browser pin declining a move (lib/browserpins.ts;
-//                    closes only resolve-failed)
-//   browser-waiting  a browser pin's move held by chromium or google-chrome
-//                    (an issue, whose start is the three-day clock)
-//   browsers-ready   nothing optional holds that pin's move (closes it)
 //   note             something the run's summary should say (a t3code pin
 //                    keeping an earlier speech model; see lib/speech.ts)
 //   resolve-failed   a source couldn't be read or a pin couldn't be built
@@ -59,8 +54,7 @@
 // It's decided after the first pass, so a run's own new T3 Code counts, and
 // before the retry check, where a new nixpkgs revision is something new.
 //
-// Held versions come from --held (or HELD_JSON): [{package, version}], and
-// browser pins' waits as [{package, since, from}] (lib/browserpins.ts). A run
+// Held versions come from --held (or HELD_JSON): [{package, version}]. A run
 // retries them only when nothing else is new: then the packages that
 // reported `held` are resolved once more without skipping, and that second
 // pass replaces the first's report for them (candidate.ts still drops held
@@ -69,9 +63,9 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { appendPage, classify, decisive, fillRules, isComplete, select, type Repository } from "../shared/channels.ts";
-import { BOAT, fillAssets, GITHUB, highestTag, RECENT, T3_MAX_PAGES, T3_RELEASE, t3Releases, versionOfTag } from "../shared/sources.ts";
+import { fillAssets, GITHUB, highestTag, RECENT, T3_MAX_PAGES, T3_RELEASE, t3Releases, versionOfTag } from "../shared/sources.ts";
 import { browserPin } from "./lib/browser.ts";
-import { io as channels, newestStable, PINS as BROWSER_PINS, resolveBrowserPins, type Wait } from "./lib/browserpins.ts";
+import { io as channels, newestStable } from "./lib/nixos-channel.ts";
 import { allTops, Budget, BUMP_BUDGET_MS, compare, NIX_TIMEOUT_MS } from "./lib/nixcache.ts";
 import { current as snapshotCurrent, downloads as snapshotDownloads } from "./lib/snapshot.ts";
 import { speechPin } from "./lib/speech.ts";
@@ -93,11 +87,7 @@ export const T3CODE: Record<string, { channel: "latest" | "nightly"; wanted: Rec
 };
 
 export const VENDOR = Object.keys(VENDORS);
-/** The agent tools with resolvers of their own (agent-browser is in GITHUB). */
-export const TOOLS = ["boat"];
-/** agent-browser's Chromium pins (lib/browserpins.ts). */
-export const BROWSERS = Object.keys(BROWSER_PINS);
-export const ALL = [...Object.keys(GITHUB), ...Object.keys(T3CODE), ...VENDOR, ...TOOLS, ...BROWSERS];
+export const ALL = [...Object.keys(GITHUB), ...Object.keys(T3CODE), ...VENDOR];
 
 // The npm package t3code's update notice compares against, per our package
 // (opencode 2.x's is @opencode/cli; 1.x's was opencode-ai).
@@ -359,65 +349,6 @@ export async function resolveT3code(report: Report, held: Set<string>, retry: bo
       report.observe(obs("resolve-failed", name, tag, String(e?.message ?? e)));
     }
   }));
-}
-
-/** boat: the prod version from boat's own update endpoint, for both
- * platforms, then the GitHub release it names. Accepted only when both
- * platforms name the same plain X.Y.Z (never a staging or region build),
- * with the tag boat-cli-v<version> and the download URL boat itself would
- * use; never a tag from the list. A rollout in progress (platforms
- * disagreeing, or the release still missing a file, its digest or
- * SHA256SUMS) is `incomplete` for an hour after the newer release was
- * published, then a problem. Every observation names the plain version. */
-export async function resolveBoat(report: Report, held: Set<string>, retry: boolean, now = new Date(), fetchJson: FetchJson = getJson) {
-  const { repo, platforms, endpoint } = BOAT;
-  const releaseOf = async (tag: string): Promise<any | null> => {
-    try {
-      const r = await fetchJson(`https://api.github.com/repos/${repo}/releases/tags/${tag}`);
-      return r && !r.draft ? r : null;
-    } catch (e: any) {
-      if (/HTTP 404/.test(String(e?.message))) return null;
-      throw e;
-    }
-  };
-  const replies = await Promise.all(Object.entries(platforms).map(async ([system, platform]) => {
-    const r = await fetchJson(endpoint(platform));
-    const version = typeof r?.version === "string" ? r.version : "";
-    if (!/^\d+\.\d+\.\d+$/.test(version)) fail(`boat's ${platform} prod version is ${JSON.stringify(r?.version)}, not a plain X.Y.Z`);
-    const tag = `boat-cli-v${version}`;
-    if (r.tag !== tag) fail(`boat's ${platform} reply names tag ${JSON.stringify(r.tag)} for ${version}`);
-    const url = `https://github.com/${repo}/releases/download/${tag}/boat-${platform}`;
-    if (r.downloadUrl !== url) fail(`boat's ${platform} download URL is ${JSON.stringify(r.downloadUrl)}, not ${url}`);
-    return { system, platform, version, tag };
-  }));
-  const versions = [...new Set(replies.map((r) => r.version))];
-  const version = versions.length === 1 ? versions[0] : versions.sort((a, b) => compareVersions(b, a) ?? 0)[0];
-  try {
-    const tags = [...new Set(replies.map((r) => r.tag))];
-    const releases = await Promise.all(tags.map(releaseOf));
-    const published = releases.map((r) => Date.parse(r?.published_at ?? "")).filter(Number.isFinite);
-    const graceLeft = published.length > 0 && now.getTime() - Math.max(...published) <= INCOMPLETE_GRACE_MS;
-    const rollout = (what: string) => {
-      if (graceLeft) return report.observe(obs("incomplete", "boat", version, `${what}; checked again next run`));
-      if (!published.length) fail(`${what}, and no published release to wait for`);
-      report.observe(obs("no-match", "boat", version, `${what} more than an hour after the release`));
-    };
-    if (versions.length > 1) return rollout(`boat's platforms name different versions (${replies.map((r) => `${r.platform} ${r.version}`).join(", ")})`);
-    const release = releases[0];
-    if (!release) fail(`boat ${version}: no published release for ${tags[0]}`);
-    const names = new Map<string, any>((release.assets ?? []).map((a: any) => [a?.name, a]));
-    const missing = [...replies.map((r) => `boat-${r.platform}`).filter((n) => !/^sha256:[0-9a-f]{64}$/.test(names.get(n)?.digest ?? "")),
-      ...(names.has("SHA256SUMS") ? [] : ["SHA256SUMS"])];
-    if (missing.length) {
-      if (graceLeft) return rollout(`boat ${version}'s release is missing ${missing.join(", ")}`);
-      fail(`boat ${version}'s release is missing ${missing.join(", ")}`);
-    }
-    const wanted = Object.fromEntries(replies.map((r) => [r.system, `boat-${r.platform}`]));
-    const pin = await buildGithubPin("boat", repo, tags[0], wanted, { previous: currentPin("boat", report.versionsDir), release });
-    report.candidate({ ...pin, version }, held, retry);
-  } catch (e: any) {
-    report.observe(obs("resolve-failed", "boat", version, String(e?.message ?? e)));
-  }
 }
 
 export async function resolveVendor(report: Report, name: string, held: Set<string>, retry: boolean) {
@@ -787,13 +718,11 @@ export async function maybeBumpStable(report: Report, held: Set<string>, now: Da
   }
 }
 
-async function resolveAll(report: Report, wanted: Set<string>, held: Set<string>, retry: boolean, waits: Map<string, Wait> = new Map()) {
+async function resolveAll(report: Report, wanted: Set<string>, held: Set<string>, retry: boolean) {
   const jobs: [string, () => Promise<void>][] = [
     ...Object.keys(GITHUB).filter((n) => wanted.has(n)).map((n) => [n, () => resolveGithub(report, n, held, retry)] as [string, () => Promise<void>]),
     ...(Object.keys(T3CODE).some((n) => wanted.has(n)) ? [[RELEASES, () => resolveT3code(report, held, retry, wanted)] as [string, () => Promise<void>]] : []),
     ...VENDOR.filter((n) => wanted.has(n)).map((n) => [n, () => resolveVendor(report, n, held, retry)] as [string, () => Promise<void>]),
-    ...(wanted.has("boat") ? [["boat", () => resolveBoat(report, held, retry)] as [string, () => Promise<void>]] : []),
-    ...(BROWSERS.some((n) => wanted.has(n)) ? [["browser pins", () => resolveBrowserPins(report, wanted, held, retry, report.now, waits)] as [string, () => Promise<void>]] : []),
   ];
   // Sources are independent: resolve them in parallel, each with its own
   // error boundary, so one bad source never stops the others.
@@ -825,19 +754,14 @@ export async function main(argv: string[]): Promise<number> {
     if (unknown.length) { console.error(`update: unknown package(s) ${unknown.sort().join(", ")}; known: ${ALL.join(", ")}`); return 2; }
   }
   const held = new Set<string>();
-  // A browser pin's wait for its optional browsers: since when (held.ts).
-  const waits = new Map<string, Wait>();
   if (args.held && existsSync(args.held)) {
-    for (const h of JSON.parse(readFileSync(args.held, "utf8"))) {
-      if (typeof h?.since === "string") waits.set(h.package, { since: h.since, from: typeof h.from === "string" ? h.from : null });
-      else held.add(`${h.package}\0${h.version}`);
-    }
+    for (const h of JSON.parse(readFileSync(args.held, "utf8"))) held.add(`${h.package}\0${h.version}`);
   }
 
   const report = new Report();
   // npm's answers are only compared once the resolves are done.
   const npmLatest = startNpm(wanted);
-  await resolveAll(report, wanted, held, false, waits);
+  await resolveAll(report, wanted, held, false);
   if (args.write && !args.only) {
     // The pins first, so the bump's cache check sees the candidate's
     // packages; written again at the end, after any second pass.
@@ -857,7 +781,7 @@ export async function main(argv: string[]): Promise<number> {
   const retry = retryNames(report, nixpkgsBump(lock.head, lock.work, held));
   if (retry.size) {
     const second = new Report();
-    await resolveAll(second, retry, held, true, waits);
+    await resolveAll(second, retry, held, true);
     // nixpkgs-stable has no resolver of its own: its move is retried here.
     if (retry.has(STABLE_PIN)) {
       try {
