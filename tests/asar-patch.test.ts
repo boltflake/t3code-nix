@@ -254,7 +254,8 @@ test("a changed file without integrity gets none; an added one gets it", () => {
 // The update notice.
 
 const memoizedNightly = "0.1.14-nightly.20261202.5597";
-for (const version of ["0.1.13", "nightly", memoizedNightly]) {
+const dialogCheckNightly = "0.1.14-nightly.20261203.5651";
+for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly]) {
   test(`${version}: the notice applies, every edit once, and only those files change`, () => {
     const files = fixture(version);
     const path = archive(files);
@@ -399,6 +400,99 @@ test("the nightly sidebar can use a separate predicate to open the update dialog
   assert.notEqual(sidebar, source);
   assert.ok(patchSidebar(sidebar).includes("if(W)return;if(P){"));
   assert.throws(() => patchSidebar(sidebar.replace("c(`dialog`)", "c(`button`)")), /sidebar click: 0 matches/);
+});
+
+test("the nightly sidebar dialog branch guards desktop refresh with nixManaged and fails closed", async () => {
+  const files = fixture(dialogCheckNightly);
+  const patched = patchSidebar(files[SIDEBAR]);
+  assert.doesNotThrow(() => new Script(patched));
+  assert.ok(patched.includes("if(I){p(!0),l(`dialog`);let n=!t?.nixManaged&&e&&k===`none`&&jt(t)?e.checkForUpdate():void 0;Promise.allSettled([n,N({quiet:!0})]).then(()=>l(null));return}"));
+  assert.match(patched, /let we=Ce,Te=null;if\(__t3nix\|\|_\|\|P\|\|R\)/);
+
+  const clickSrc = patched.match(/let X=(async\(\)=>\{[\s\S]*?Promise\.allSettled\(\[n,i\]\)\.then\(\(\)=>s\(!1\)\)\}),fe;/)![1];
+  const makeClick = new Function(
+    "window", "J", "I", "p", "l", "k", "jt", "t", "N", "s", "C", "D", "ne", "fi", "He", "ve", "r", "a", "G", "z", "ci", "Be", "Tt", "li",
+    `return ${clickSrc};`,
+  );
+  const replay = async (opts: { I: boolean; t: Record<string, unknown>; canCheck: boolean }) => {
+    let desktopChecks = 0;
+    const dialogOpen: boolean[] = [];
+    const sources: (string | null)[] = [];
+    const busy: boolean[] = [];
+    const refreshes: unknown[] = [];
+    const click = makeClick(
+      { desktopBridge: { checkForUpdate: async () => { desktopChecks++; return { checked: true, state: opts.t }; } } },
+      false,
+      opts.I,
+      (v: boolean) => dialogOpen.push(v),
+      (v: string | null) => sources.push(v),
+      "none",
+      () => opts.canCheck,
+      opts.t,
+      async (arg?: unknown) => { refreshes.push(arg); },
+      (v: boolean) => busy.push(v),
+      true,
+      () => {},
+      () => {},
+      () => 1,
+      { add: () => { throw new Error("unexpected error toast"); } },
+      (x: unknown) => x,
+      () => "",
+      null,
+      () => "",
+      () => "",
+      () => {},
+      () => {},
+      () => "",
+      () => {},
+    );
+    await click();
+    // Flush Promise.allSettled(...).then(...) microtasks.
+    await new Promise((resolve) => setImmediate(resolve));
+    return { desktopChecks, dialogOpen, sources, busy, refreshes };
+  };
+
+  // Nix-only update notice: invokes desktop:update-check and does not open upstream's dialog.
+  const nixOnly = await replay({
+    I: false,
+    t: { status: "disabled", nixManaged: true, nixUpdate: { summary: "Rebuild to update" } },
+    canCheck: false,
+  });
+  assert.equal(nixOnly.desktopChecks, 1);
+  assert.deepEqual(nixOnly.dialogOpen, []);
+  assert.deepEqual(nixOnly.busy, [true, false]);
+
+  // Upstream update plan + concurrent Nix notice: opens upstream's dialog and never invokes
+  // desktop:update-check, even if upstream's eligibility helper returns true.
+  const withPlan = await replay({
+    I: true,
+    t: { status: "disabled", nixManaged: true, nixUpdate: { summary: "Rebuild to update" } },
+    canCheck: true,
+  });
+  assert.equal(withPlan.desktopChecks, 0);
+  assert.deepEqual(withPlan.dialogOpen, [true]);
+  assert.deepEqual(withPlan.refreshes, [{ quiet: true }]);
+  assert.deepEqual(withPlan.sources, ["dialog", null]);
+
+  // Unmanaged desktop app: upstream's dialog refresh still checks desktop updates when allowed.
+  const unmanaged = await replay({
+    I: true,
+    t: { status: "up-to-date" },
+    canCheck: true,
+  });
+  assert.equal(unmanaged.desktopChecks, 1);
+  assert.deepEqual(unmanaged.dialogOpen, [true]);
+  assert.deepEqual(unmanaged.sources, ["dialog", null]);
+
+  for (const [from, to] of [
+    ["e&&k===`none`&&jt(t)?e.checkForUpdate():void 0", "e?e.checkForUpdate():void 0"],
+    ["e&&k===`none`&&jt(t)?e.checkForUpdate():void 0", "e&&k===`none`&&other(t)?e.checkForUpdate():void 0"],
+    ["e&&k===`none`&&jt(t)?e.checkForUpdate():void 0", "e&&k===`download`&&jt(t)?e.checkForUpdate():void 0"],
+  ]) {
+    const sidebar = files[SIDEBAR].replace(from, to);
+    assert.notEqual(sidebar, files[SIDEBAR]);
+    skips({ ...files, [SIDEBAR]: sidebar }, /sidebar click: 0 matches/);
+  }
 });
 
 test("the memoized sidebar must return the button alongside the dialog", () => {

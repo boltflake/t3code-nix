@@ -100,28 +100,33 @@ function patchMemoizedSidebar(text: string): string {
   const component = text.slice(start, end === -1 ? text.length : end);
   const bindings = only(
     component,
-    /,\{iconStatus:(?<icon>[\w$]+),showUpdateDetails:(?<details>[\w$]+),showUpdateIconState:(?<highlight>[\w$]+)\}=[\w$]+\(\{action:[\w$]+,showsEverything:[\w$]+,run:[\w$]+,isDownloading:[\w$]+,showCheckIcon:(?<checking>[\w$]+)\}\),/,
+    /,\{iconStatus:(?<icon>[\w$]+),showUpdateDetails:(?<details>[\w$]+),showUpdateIconState:(?<highlight>[\w$]+)\}=[\w$]+\(\{action:(?<action>[\w$]+),showsEverything:[\w$]+,run:[\w$]+,isDownloading:[\w$]+,showCheckIcon:(?<checking>[\w$]+)\}\),/,
     "sidebar icon",
   );
-  const { icon, details, highlight, checking } = bindings.groups!;
+  const { icon, details, highlight, action, checking } = bindings.groups!;
   const esc = escapeRegExp;
   const ui = only(
     component.slice(bindings.index! + bindings[0].length),
     new RegExp(
       `^(?<tip>${ID})=!${esc(details)}&&!${esc(checking)}\\?${ID}\\(${esc(state)},${ID},${ID}\\):null,` +
       `(?<title>${ID})=(?<titleValue>${esc(plan)}\\?(?<summary>${ID}\\.summary):.*?),` +
-      `(?<disabled>${ID})=${esc(checking)}\\?!0:${esc(plan)}\\?!1:${esc(details)}\\?${ID}\\(${esc(state)}\\):!${ID}\\(${esc(state)}\\),` +
+      `(?<disabled>${ID})=${esc(checking)}\\?!0:${esc(plan)}\\?!1:${esc(details)}\\?${ID}\\(${esc(state)}\\):!(?<canCheck>${ID})\\(${esc(state)}\\),` +
       `(?<blocked>${ID})=\\k<disabled>\\|\\|(?<busy>${ID})\\|\\|${esc(driftRun)},` +
       `(?<notes>${ID})=!${esc(driftRun)}&&${ID}\\(${esc(details)},${esc(state)}\\),`,
     ),
     "sidebar tooltip and click guard",
   );
-  const { tip, title, titleValue, summary, disabled, blocked, busy, notes } = ui.groups!;
-  // Newer nightlies open the dialog for additional cases beyond the displayed plan.
+  const { tip, title, titleValue, summary, disabled, canCheck, blocked, busy, notes } = ui.groups!;
+  // Newer nightlies open the dialog for additional cases beyond the displayed plan,
+  // and may also refresh desktop updates when the desktop updater itself can check.
   // Identify that branch by its action while preserving upstream's predicate.
+  const dialogRefresh =
+    `(?:,${ID}\\(\\{quiet:!0\\}\\)\\.finally\\(\\(\\)=>\\k<source>\\(null\\)\\)` +
+    `|;let (?<check>${ID})=\\k<bridge>&&${esc(action)}===\`none\`&&${esc(canCheck)}\\(${esc(state)}\\)\\?\\k<bridge>\\.checkForUpdate\\(\\):void 0;` +
+    `Promise\\.allSettled\\(\\[\\k<check>,${ID}\\(\\{quiet:!0\\}\\)\\]\\)\\.then\\(\\(\\)=>\\k<source>\\(null\\)\\))`;
   const click = only(component, new RegExp(
     `(${ID})=async\\(\\)=>\\{let (?<bridge>${ID})=window\\.desktopBridge;if\\(${esc(blocked)}\\)return;` +
-    `if\\(${ID}\\)\\{${ID}\\(!0\\),(?<source>${ID})\\(\`dialog\`\\),${ID}\\(\\{quiet:!0\\}\\)\\.finally\\(\\(\\)=>\\k<source>\\(null\\)\\);return\\}` +
+    `if\\(${ID}\\)\\{${ID}\\(!0\\),(?<source>${ID})\\(\`dialog\`\\)${dialogRefresh};return\\}` +
     `if\\(!\\k<bridge>\\|\\|!${esc(state)}\\)return;`,
   ), "sidebar click");
   only(component, new RegExp(`"aria-disabled":${esc(blocked)}\\|\\|void 0,.*?onClick:${esc(click[1])},`), "sidebar button");
@@ -129,7 +134,10 @@ function patchMemoizedSidebar(text: string): string {
   const at = start + bindings.index!;
   const renderAt = render.index!;
   const afterBindings = at + bindings[0].length + ui[0].length;
-  if (afterBindings > renderAt || component.includes("__t3nix")) throw new Miss("sidebar render: unexpected component");
+  const clickAt = start + click.index!;
+  if (afterBindings > renderAt || clickAt < afterBindings || clickAt + click[0].length > renderAt || component.includes("__t3nix")) {
+    throw new Miss("sidebar render: unexpected component");
+  }
   const [, dialog, button] = only(
     text.slice(afterBindings, renderAt),
     new RegExp(`let (${ID})=${ID},(${ID})=null;$`),
@@ -162,8 +170,18 @@ function patchMemoizedSidebar(text: string): string {
     .replace(`${blocked}=${disabled}||${busy}||${driftRun}`, () =>
       `${blocked}=${disabled}&&(!__t3nix||${checking})||${busy}||${driftRun}`)
     .replace(`${notes}=!${driftRun}&&`, () => `${notes}=!__t3nix&&!${driftRun}&&`);
+  let middle = text.slice(afterBindings, renderAt);
+  if (click.groups?.check) {
+    // Keep opening upstream's dialog from calling desktop:update-check under Nix
+    // even if upstream's eligibility helper changes for disabled desktop state.
+    const checkInit = `;let ${click.groups.check}=`;
+    const patchedClick = click[0].replace(checkInit, () => `${checkInit}!${state}?.nixManaged&&`);
+    if (patchedClick === click[0]) throw new Miss("sidebar click: missing desktop refresh");
+    const rel = clickAt - afterBindings;
+    middle = middle.slice(0, rel) + patchedClick + middle.slice(rel + click[0].length);
+  }
   return text.slice(0, at) + insert + presentation +
-    text.slice(afterBindings, renderAt) +
+    middle +
     "if(__t3nix||" + text.slice(renderAt + 3);
 }
 
