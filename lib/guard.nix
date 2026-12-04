@@ -239,6 +239,7 @@ let
       "usage"
     ];
     "claude-code" = [
+      "accept-program"
       "agents"
       "attach"
       "auth"
