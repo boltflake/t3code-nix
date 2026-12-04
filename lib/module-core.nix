@@ -57,8 +57,8 @@ in
           your machine, T3 Code's latest channel only). The same T3 Code and
           providers either way, normally at the same versions; NixOS stable can
           be a set behind when a release fails only there. Picks where the
-          defaults of `package`, the CLI, the server's `t3` and the doctor
-          come from; an explicitly set `package` wins, and then the
+          defaults of `package`, the CLI, the server's `t3`, the doctor and
+          Loupe come from; an explicitly set `package` wins, and then the
           providers follow it. See the README, "NixOS stable".
         '';
       };
@@ -182,6 +182,21 @@ in
           override of `package`. See the README, "Update notices".
         '';
       };
+
+      loupe.enable = lib.mkEnableOption (
+        text
+          ''
+            Loupe, an unofficial live terminal dashboard for T3 Code agents and
+            subagents. Works without `enable`; it's never part of T3 Code. Also
+            enables `binaryCache` by default (set `binaryCache = false` to opt
+            out)''
+          ''
+            Loupe, an unofficial live terminal dashboard for T3 Code agents and
+            subagents. Works without `enable`; it's never part of T3 Code. With
+            Home Manager as a NixOS module and this flake's NixOS module
+            imported, this also enables `programs.t3code.binaryCache` by default
+            (set `programs.t3code.binaryCache = false` in NixOS to opt out)''
+      );
 
       providersOnPath = lib.mkOption {
         type = lib.types.bool;
@@ -485,9 +500,11 @@ in
       claudeBundled = builtins.any (p: lib.getName p == "claude-code") bundled;
       # Whether the machine settings apply (the NixOS module's rules): the
       # Claude Code policy when the app or the server bundles claude-code, the
-      # binary cache for the app or the server.
+      # binary cache for the app, the server or Loupe.
       wantsPolicy = (cfg.enable || srv.enable) && claudeBundled;
-      wantsCache = cfg.enable || srv.enable;
+      wantsCache = cfg.enable || srv.enable || cfg.loupe.enable;
+
+      loupe = lib.optional (cfg.loupe.enable && ours ? loupe) ours.loupe;
 
       # `t3code-nix doctor`, knowing this configuration (a server-only host
       # too).
@@ -518,6 +535,10 @@ in
         {
           assertion = !(onStable && cfg.channel == "nightly");
           message = "${ns}: NixOS stable (nixpkgs = \"stable\") has T3 Code's latest channel only; set channel = \"latest\", or nixpkgs = \"unstable\" for nightly.";
+        }
+        {
+          assertion = !(cfg.loupe.enable && !(ours ? loupe));
+          message = "${ns}: Loupe isn't in the NixOS-stable snapshot yet; wait for it to move, or use nixpkgs = \"unstable\".";
         }
       ];
       # Checks when the app or the server is used.

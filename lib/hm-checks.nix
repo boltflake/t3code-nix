@@ -221,6 +221,7 @@ let
     enable = true;
     updateCheck.enable = false;
   };
+  loupeAlone = ours { loupe.enable = true; };
   nixosOnly =
     map
       (
@@ -485,6 +486,8 @@ in
         "another package is installed as it is" = has freeServer packages.t3-free && noneFailed freeServer;
         "cli.enable alone warns, naming programs.t3code-nix" =
           warnsWith cliAlone "programs.t3code-nix.cli.enable installs the t3 CLI alongside the app";
+        "loupe installs without the app" =
+          has loupeAlone packages.loupe && installed loupeAlone "t3code" == [ ] && noneFailed loupeAlone;
         "the server alone installs its t3 at high priority, and no app" =
           map (p: p.meta.priority or 5) (installed serverOnly "t3") == [ (-10) ]
           && installed serverOnly "t3code" == [ ];
@@ -541,6 +544,11 @@ in
             (cfgOf cliAlone).programs.t3code-nix.machine == {
               policy = false;
               cache = false;
+            }
+          &&
+            (cfgOf loupeAlone).programs.t3code-nix.machine == {
+              policy = false;
+              cache = true;
             };
 
         # Home Manager's own programs.t3code.
@@ -790,6 +798,11 @@ in
         machineOf (nixosWith { } { alice = on { cli.enable = true; }; }) == [
           false
           false
+        ];
+      "loupe alone: the cache only" =
+        machineOf (nixosWith { } { alice = on { loupe.enable = true; }; }) == [
+          false
+          true
         ];
       "a user without our module: neither" =
         machineOf (nixosWith { } { alice = plain; }) == [

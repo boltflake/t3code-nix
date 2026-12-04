@@ -55,6 +55,7 @@
               # server.home = "%h/.t3-server";                  # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
               # server.lan = true;                              # reachable on your local network and tailnet
               # server.openFirewall = true;                     # open `server.port` (default 3773) in the firewall
+              # loupe.enable = true;                            # Loupe, a live terminal dashboard for T3 Code agents
             };
           }
         ];

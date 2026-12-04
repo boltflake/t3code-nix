@@ -242,6 +242,14 @@ such a package, `excludeProviders = [ "grok" ]` does nothing and
 | `kiro-cli` | Kiro CLI: Kiro's coding agent for the terminal (unfree) |
 | `muse` | Muse Code: Meta's coding agent (unfree) |
 
+### Companion tools
+
+Optional standalone tools for T3 Code:
+
+| Package | What it is |
+| --- | --- |
+| `loupe` | Loupe: an unofficial live terminal dashboard for T3 Code agents (includes `--window` launcher and desktop entry; see [Loupe](docs/details.md#loupe)) |
+
 ### Setup and troubleshooting
 
 | Package | What it is |
@@ -274,6 +282,7 @@ with Home Manager):
 | `openFirewall` | `false` | pins the desktop app to `port` (`T3CODE_PORT`) and opens it in the firewall for Network access ([The app's Network access](docs/details.md#the-apps-network-access)) |
 | `port` | `3773` | desktop app port when `openFirewall = true` (must differ from `server.port` if the server is enabled) |
 | `server.*` | off | systemd user service for `t3 serve` ([Running the server](#running-the-server)) |
+| `loupe.enable` | `false` | installs [Loupe](docs/details.md#loupe), a live terminal dashboard for T3 Code agents (works without `enable`; never bundled inside T3 Code) |
 | `package` | flake's `t3code` | override package (`t3code-free`, `t3`, an `.override`, or overlay `pkgs.t3code`) |
 | `binaryCache` | `true` | adds the [binary cache](#binary-cache) and public key to `nix.settings` |
 | `claudeCodePolicy` | `true` | writes `/etc/claude-code/managed-settings.d/10-t3code-nix.json` to keep Claude Code's self-updater off ([Provider updates](docs/details.md#provider-updates)) |
@@ -341,7 +350,7 @@ and <a id="upstreams-own-service"></a>[upstream's own service](docs/server.md#up
 
 A public [Cachix](https://www.cachix.org) cache holds the free latest-channel
 packages (`t3code-unwrapped`, `t3-unwrapped`, `codex`, `fx`, `opencode`,
-`pi`, `t3code-free`, and `t3-free`).
+`pi`, `loupe`, `t3code-free`, and `t3-free`).
 
 | Package | From cache | Fetched from vendor & patched locally (seconds) |
 | --- | --- | --- |

@@ -87,6 +87,9 @@ let
     # one with T3 Code.
     init = callPackage ./init/package.nix { };
 
+    # Companion tools
+    loupe = callPackage ./loupe/package.nix { };
+
     default = self.t3code;
   };
 

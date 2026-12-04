@@ -466,6 +466,67 @@ let
     touch $out
   '';
 
+  # Loupe: its launcher, desktop entry, icon, third-party notices, CLI
+  # probes, and separation from T3 Code's own closures. Guarded when the
+  # package isn't in the set yet (the NixOS-stable snapshot before it moves).
+  loupe-smoke =
+    let
+      pkg = packages.loupe or null;
+      apps = present [
+        packages.t3code
+        (packages.t3code-nightly or null)
+        packages.t3code-free
+        packages.t3
+        (packages.t3-nightly or null)
+        packages.t3-free
+      ];
+    in
+    runCommand "loupe-smoke" { } (
+      lib.optionalString (pkg != null) ''
+        bins=$(ls -1 ${pkg}/bin)
+        [ "$bins" = "loupe" ] || { echo "loupe bin/ holds: $bins"; exit 1; }
+        [ -x ${pkg}/libexec/loupe/loupe-term ] || { echo "missing libexec/loupe/loupe-term"; exit 1; }
+        [ ! -e ${pkg}/libexec/loupe/install.sh ] && [ ! -e ${pkg}/bin/install.sh ] \
+          || { echo "install.sh must not be installed"; exit 1; }
+        [ -s ${pkg}/share/icons/hicolor/scalable/apps/loupe.svg ] \
+          || { echo "missing loupe.svg icon"; exit 1; }
+        [ -s ${pkg}/share/licenses/loupe/THIRD-PARTY-NOTICES.md ] \
+          || { echo "missing THIRD-PARTY-NOTICES.md"; exit 1; }
+        desktop=${pkg}/share/applications/loupe.desktop
+        [ -f "$desktop" ] || { echo "missing loupe.desktop"; exit 1; }
+        grep -qxF "Exec=${pkg}/bin/loupe --window" "$desktop" || { echo "bad Exec in loupe.desktop:"; cat "$desktop"; exit 1; }
+        grep -qxF 'Icon=loupe' "$desktop" || { echo "bad Icon in loupe.desktop:"; cat "$desktop"; exit 1; }
+        grep -qxF 'StartupWMClass=TUI.loupe' "$desktop" || { echo "bad StartupWMClass in loupe.desktop:"; cat "$desktop"; exit 1; }
+
+        home=$(mktemp -d)
+        status=$(HOME=$home env -u T3CODE_HOME ${pkg}/bin/loupe --status --demo)
+        echo "$status" | grep -qF '"v":1' || { echo "unexpected --status --demo output: $status"; exit 1; }
+
+        code=0 && HOME=$home env -u T3CODE_HOME ${pkg}/bin/loupe --once >once.out 2>&1 || code=$?
+        [ "$code" = 1 ] || { echo "loupe --once with empty HOME exited $code, not 1"; cat once.out; exit 1; }
+        grep -qF 'statev2.sqlite' once.out || { echo "loupe --once didn't name statev2.sqlite:"; cat once.out; exit 1; }
+
+        code=0 && PATH="" TERMINAL="" HYPRLAND_INSTANCE_SIGNATURE="" ${pkg}/bin/loupe --window >win.out 2>&1 || code=$?
+        [ "$code" = 1 ] || { echo "loupe --window with no terminal exited $code, not 1"; cat win.out; exit 1; }
+        grep -qF 'loupe --window needs foot, xdg-terminal-exec or a TERMINAL variable.' win.out \
+          || { echo "unexpected --window error:"; cat win.out; exit 1; }
+
+        # On X11 (no WAYLAND_DISPLAY), foot must be skipped so $TERMINAL still works.
+        fakebin=$(mktemp -d)
+        printf '%s\n' '#!/bin/sh' 'echo "foot-ran" >&2; exit 99' > "$fakebin/foot"
+        printf '%s\n' '#!/bin/sh' 'printf "term:%s\n" "$*"' > "$fakebin/myterm"
+        chmod +x "$fakebin/foot" "$fakebin/myterm"
+        x11=$(PATH="$fakebin" WAYLAND_DISPLAY="" HYPRLAND_INSTANCE_SIGNATURE="" TERMINAL="$fakebin/myterm" ${pkg}/bin/loupe --window --demo)
+        [ "$x11" = "term:-e ${pkg}/libexec/loupe/loupe-term --demo" ] \
+          || { echo "loupe --window on X11 didn't skip foot for TERMINAL: $x11"; exit 1; }
+
+        if grep -qxF ${pkg} ${writeClosure apps}; then
+          echo "loupe is in T3 Code's closure"; exit 1
+        fi
+      ''
+      + "touch $out\n"
+    );
+
   # The wrapper's link script, against t3code's base-dir rules and an
   # earlier download (preview-browser.sh).
   preview-browser-link = runCommand "preview-browser-link" { nativeBuildInputs = [ getent ]; } ''
@@ -959,12 +1020,13 @@ let
       ) ours;
       # Real packages in nixpkgs (its `antigravity` is only a deprecated
       # alias, covered by the condition above while it exists).
-      "fx, muse and t3 stay nixpkgs' programs" =
+      "fx, muse, t3 and loupe stay nixpkgs' programs" =
         builtins.all (n: pkgs ? ${n} && !(isOurs n) && o.${n}.name == pkgs.${n}.name)
           [
             "fx"
             "muse"
             "t3"
+            "loupe"
           ];
       "the app and the same-program providers are ours" = builtins.all isOurs names.sameAsNixpkgs;
       # nixpkgs' t3code has `t3` and `t3code-desktop`; the overlay's does too.
@@ -1182,6 +1244,7 @@ let
       };
       cliAlone = system self.nixosModules.default { cli.enable = true; };
       compatAlone = system self.nixosModules.default { runtimeCompat = true; };
+      loupeAlone = system withCache { loupe.enable = true; };
       unitOf = c: c.systemd.user.services.t3code-server;
       exec = c: (unitOf c).serviceConfig.ExecStart;
       envOf = c: removeAttrs (unitOf c).environment [ "PATH" ];
@@ -1444,6 +1507,13 @@ let
         && opened fwOn == [ 3773 ]
         && portOf fwOn "t3" == [ null ]
         && !failedAssertion fwOn;
+      "loupe.enable alone installs loupe and configures the binary cache, with no app or policy" =
+        map (p: p.drvPath) (installed loupeAlone "loupe") == [ packages.loupe.drvPath ]
+        && installed loupeAlone "t3code" == [ ]
+        && installed loupeAlone "t3" == [ ]
+        && policy loupeAlone == null
+        && builtins.elem example.url loupeAlone.nix.settings.substituters
+        && !failedAssertion loupeAlone;
       "openFirewall keeps the rest of the selection, beside the server's port" =
         portOf fwPicked "t3code" == [ 3780 ]
         && providersOf fwPicked "t3code" == [ [ "codex" ] ]
@@ -7494,6 +7564,7 @@ let
         "muse"
         "opencode"
         "pi"
+        "loupe"
       ];
       base = versions;
       sample = (pinOf "opencode").licenses;
@@ -8389,6 +8460,7 @@ in
     speech-model-pin
     acp-runtimes
     fx-upgrade-off
+    loupe-smoke
     ;
   t3-speech-worker = speechWorker packages.t3-unwrapped;
   t3-nightly-speech-worker = speechWorker (packages.t3-unwrapped-nightly or null);

@@ -329,7 +329,10 @@ in
       };
     })
 
-    # The binary cache, for the app and the server alike,
+    # Loupe, on its own: no app or server needed.
+    { environment.systemPackages = d.loupe; }
+
+    # The binary cache, for the app, the server and Loupe alike,
     # here or for a Home Manager user. No key means no cache (lib/cache.nix).
     # (The options first: Home Manager users are read only when they apply.)
     (lib.mkIf (cfg.binaryCache && cache.publicKey != null && (d.wantsCache || hmNeeds "cache")) {

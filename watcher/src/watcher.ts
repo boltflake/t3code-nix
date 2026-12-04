@@ -183,15 +183,21 @@ const graphql = async (f: Fetch, env: Env, now: number, query: string): Promise<
 };
 
 /** One GraphQL query for every GitHub-released package (step 0: cheapest by
- * far). The assets that don't name the version are checked by exact name. */
+ * far). The assets that don't name the version are checked by exact name;
+ * `{version}` templates read the release's asset names and match with
+ * `versionOfTag(tagName)` substituted. */
 export const github: Source = {
   name: "github",
   async read(f, env, now) {
     const pkgs = Object.entries(GITHUB);
+    const hasTemplate = (wanted: Record<string, string>) => Object.values(wanted).some((a) => a.includes("{version}"));
     const parts = pkgs.map(([, { repo, wanted, tags }], i) => {
       const [owner, name] = repo.split("/");
-      const assets = Object.values(wanted).map((a, j) => `a${j}: releaseAssets(first: 1, name: ${JSON.stringify(a)}) { totalCount }`);
-      const fields = `tagName isDraft isPrerelease ${assets.join(" ")}`;
+      // Templated releases are assumed to have at most 100 assets (not paged like t3code).
+      const assets = hasTemplate(wanted)
+        ? "releaseAssets(first: 100) { nodes { name } }"
+        : Object.values(wanted).map((a, j) => `a${j}: releaseAssets(first: 1, name: ${JSON.stringify(a)}) { totalCount }`).join(" ");
+      const fields = `tagName isDraft isPrerelease ${assets}`;
       const releases = tags
         ? `releases(first: ${RECENT}, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { ${fields} } }`
         : `latestRelease { ${fields} }`;
@@ -201,7 +207,15 @@ export const github: Source = {
       `query { t3: repository(owner: "pingdotgg", name: "t3code") { latestRelease { ${T3_RELEASE} } ${t3Releases(null)} } ${parts.join(" ")} }`);
     const seen: Record<string, string> = {};
     pkgs.forEach(([pkg, { wanted, tags }], i) => {
-      const complete = (r: any) => r && !r.isDraft && !r.isPrerelease && Object.keys(wanted).every((_, j) => r[`a${j}`]?.totalCount > 0);
+      const templated = hasTemplate(wanted);
+      const complete = (r: any) => {
+        if (!r || r.isDraft || r.isPrerelease) return false;
+        if (!templated) return Object.keys(wanted).every((_, j) => r[`a${j}`]?.totalCount > 0);
+        if (typeof r.tagName !== "string") return false;
+        const v = versionOfTag(r.tagName);
+        const names = new Set((r.releaseAssets?.nodes ?? []).map((n: any) => n?.name));
+        return Object.values(wanted).every((a) => names.has(a.replaceAll("{version}", v)));
+      };
       const tag = tags
         ? highestTag((data[`p${i}`]?.releases?.nodes ?? []).filter(complete).map((r: any) => r.tagName), tags)
         : complete(data[`p${i}`]?.latestRelease) ? data[`p${i}`].latestRelease.tagName : null;

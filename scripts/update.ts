@@ -238,7 +238,7 @@ export class Report {
  * with every wanted asset. */
 export function pickRelease(list: any[], wanted: Record<string, string>, tags: RegExp): any {
   const complete = list.filter((r) => typeof r?.tag_name === "string" && !r.draft && !r.prerelease
-    && Object.values(wanted).every((a) => r.assets?.some((x: any) => x?.name === a)));
+    && Object.values(wanted).every((a) => r.assets?.some((x: any) => x?.name === a.replaceAll("{version}", versionOfTag(r.tag_name)))));
   const tag = highestTag(complete.map((r) => r.tag_name), tags);
   return complete.find((r) => r.tag_name === tag) ?? null;
 }

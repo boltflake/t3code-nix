@@ -101,6 +101,15 @@ Checked against upstream on 2026-11-12.
 | t3 (CLI) | `…/v{v}/t3-{v}-linux-{x64,arm64}.tar.gz` | GitHub asset digest; must agree with `SHA256SUMS` | `t3 --version` |
 | chrome-headless-shell (preview browser, unfree) | `https://storage.googleapis.com/chrome-for-testing-public/{browser}/{linux64,linux-arm64}/chrome-headless-shell-{…}.zip` | the SHA-256 t3code's own `apps/server/src/preview/PreviewBrowser.ts` pins, read at the release's commit; the `preview-browser-pin` check confirms the bundled server pins the same | t3 smoke: screenshot through t3code's path, `t3 browser setup` ready |
 
+## Companion tools
+
+### loupe: ✅ x86_64 · 🔲 aarch64 · pin [versions/loupe.json](../versions/loupe.json)
+
+- **Version source:** GitHub `0xBreadguy/loupe`, GitHub's latest release
+- **Asset:** `https://github.com/0xBreadguy/loupe/releases/download/v{v}/loupe-{v}-{x86_64,aarch64}-unknown-linux-gnu.tar.gz`
+- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`
+- **Version probe:** `loupe --version`
+
 ## NixOS stable: pin [versions/nixpkgs-stable.json](../versions/nixpkgs-stable.json), snapshot [versions/stable/](../versions/stable/)
 
 - **What:** every package above but the nightlies, built on the newest released NixOS (`legacyPackages.<system>.stable`), from the snapshot's copy of the pins
@@ -216,6 +225,15 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
   `webm_encoder` helper to `~/.gemini/antigravity-cli/bin` whose
   interpreter (`/usr/grte/v5/lib64/ld-linux-x86-64.so.2`) NixOS doesn't
   have, so that helper can't run (upstream's; seen 2026-11-16).
+- **loupe:** dynamically linked Rust executable (`loupe-term`, bundled
+  SQLite), patched with plain autoPatchelf against glibc and
+  `stdenv.cc.cc.lib`. Wrapped by `bin/loupe` (`pkgs/loupe/loupe.sh`) to
+  implement `--window`, set `LOUPE_INSTALL_NAME`, and suffix `xdg-utils` on
+  `PATH`; ships `loupe.desktop`, `loupe.svg`, and `THIRD-PARTY-NOTICES.md`.
+  No self-update. Known NixOS gap: `f` and `M` (`t3` CLI hand-offs) fail for
+  Nix-installed `t3` because upstream's `is_safe_dir_tree` rejects any
+  canonical ancestor that is group- or world-writable, and `/nix/store` is
+  mode `1775`.
 
 ## Self-update switches and guards
 

@@ -31,6 +31,13 @@ const gh = (tag: string, complete = true) => ({ latestRelease: node(tag, complet
 // newest releases, so not 1.x (1.99.0, the newest created), one still
 // uploading (2.0.1), or another line's tag.
 const oc = { releases: { nodes: [node("process-daemon-v9.0.0"), node("v1.99.0"), node("v2.0.1", false), node("v2.0.0"), node("v1.9.0")] } };
+// loupe uses version-templated asset names, so GraphQL returns releaseAssets.nodes.
+const loupeAssets = (v: string, complete = true) => (complete
+  ? [`loupe-${v}-x86_64-unknown-linux-gnu.tar.gz`, `loupe-${v}-aarch64-unknown-linux-gnu.tar.gz`]
+  : [`loupe-${v}-x86_64-unknown-linux-gnu.tar.gz`]).map((name) => ({ name }));
+const lp = (tag: string, complete = true) => ({
+  latestRelease: { tagName: tag, isDraft: false, isPrerelease: false, releaseAssets: { nodes: loupeAssets(tag.slice(1), complete) } },
+});
 
 /** The world: versions upstream, and how each URL answers. */
 function world() {
@@ -59,7 +66,7 @@ function world() {
       const tagAsked = /release\(tagName: "([^"]+)"\)/.exec(q)?.[1];
       if (tagAsked) return Response.json({ data: { repository: { release: { releaseAssets: w.assetPages[tagAsked] } } } });
       if (q.includes("after:")) return Response.json({ data: { t3: { releases: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [rel("v0.1.10-nightly.20261111.4500", true)] } } } });
-      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0") } });
+      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } });
     }
     if (url.endsWith("/actions/workflows/update.yml/dispatches")) { w.dispatches++; return new Response(null, { status: 204 }); }
     const timedSend = /\/actions\/workflows\/(pages\.yml|health\.yml)\/dispatches$/.exec(url);
@@ -90,7 +97,7 @@ test("watcher: first sight records every version and dispatches once", async () 
   assert.ok(written);
   assert.deepEqual(Object.fromEntries(Object.entries(state.entries).map(([k, e]) => [k, e.version])), {
     "t3code/latest": "0.1.9", "t3code/nightly": "0.1.10-nightly.20261112.4580",
-    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", "claude-code": "2.1.322", grok: "1.0.77",
+    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", loupe: "1.9.0", "claude-code": "2.1.322", grok: "1.0.77",
   });
   assert.deepEqual([w.dispatches, state.dispatch.pending, state.deployed], [1, false, "v1"]);
   assert.equal(kv.reads, 1);
@@ -277,9 +284,36 @@ test("watcher: an incomplete release waits; paging stops at the first complete n
   assert.equal(w.calls.filter((c) => c.url.endsWith("/graphql")).length, 2);
   w.codex = "rust-v0.168.0";
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: [] } },
-    p0: gh("rust-v0.168.0", false), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0") } }));
+    p0: gh("rust-v0.168.0", false), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
   const r2 = await run(A, env(kv), at(1), f);
   assert.equal(r2.state.entries.codex.version, "0.167.2", "missing an asset: not seen yet");
+});
+
+test("watcher: version-templated GitHub assets match releaseAssets.nodes and wait until complete", async () => {
+  const kv = new FakeKV();
+  const { w, f } = world();
+  await run(A, env(kv), t0, f);
+  const query = JSON.parse(w.calls.find((c) => c.url.endsWith("/graphql"))!.body!).query as string;
+  // Exact-name packages keep a0/a1; templated loupe (p4) asks for releaseAssets(first: 100) { nodes { name } }.
+  assert.match(query, /p0: repository\(owner: "openai", name: "codex"\) \{ latestRelease \{ tagName isDraft isPrerelease a0: releaseAssets\(first: 1, name:/);
+  assert.match(query, /p4: repository\(owner: "0xBreadguy", name: "loupe"\) \{ latestRelease \{ tagName isDraft isPrerelease releaseAssets\(first: 100\) \{ nodes \{ name \} \} \} \}/);
+  // Missing one arch: keeps the previous version.
+  w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.10.0", false) } }));
+  const r1 = await run(A, env(kv), at(1), f);
+  assert.equal(r1.state.entries.loupe.version, "1.9.0", "missing aarch64 asset: not seen yet");
+  // Wrong version in asset names: also incomplete.
+  w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"),
+    p4: { latestRelease: { tagName: "v1.10.0", isDraft: false, isPrerelease: false, releaseAssets: { nodes: loupeAssets("1.9.0", true) } } } } }));
+  const r2 = await run(A, env(kv), at(2), f);
+  assert.equal(r2.state.entries.loupe.version, "1.9.0", "asset names for old version: not seen yet");
+  // Both arches matching the tag version: seen and dispatched.
+  w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.10.0", true) } }));
+  const r3 = await run(A, env(kv), at(3), f);
+  assert.equal(r3.state.entries.loupe.version, "1.10.0");
+  assert.equal(w.dispatches, 2);
 });
 
 test("watcher: no `tags` match in the window keeps opencode's entry, and the source stays healthy", async () => {
@@ -287,7 +321,7 @@ test("watcher: no `tags` match in the window keeps opencode's entry, and the sou
   const { w, f } = world();
   await run(A, env(kv), t0, f);
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: { releases: { nodes: [node("v1.19.7"), node("process-daemon-v1.0.0")] } }, p3: gh("v0.9.0") } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: { releases: { nodes: [node("v1.19.7"), node("process-daemon-v1.0.0")] } }, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
   const r = await run(A, env(kv), at(1), f);
   assert.equal(r.state.entries.opencode.version, "2.0.0");
   assert.equal(r.state.sources.github.error, undefined);
@@ -397,7 +431,7 @@ test("watcher: t3code's paging stops at three pages", async () => {
   w.t3.hasNextPage = true;
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: {
     t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: true, endCursor: "c" }, nodes: [rel("v0.1.10-preview.1", true)] } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0") } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
   await run(A, env(kv), t0, f);
   assert.equal(w.calls.filter((c) => c.url.endsWith("/graphql")).length, 3);
 });
