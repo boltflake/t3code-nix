@@ -279,6 +279,23 @@ done):
    `nixos/module.nix`'s provider option, the README's provider list and
    `docs/acceptance-matrix.md`.
 
+### Companion tools
+
+Standalone T3 Code companion tools (currently `loupe`) sit outside the
+provider rules: they are never listed in `pkgs/t3code/providers.nix`,
+`provider-wrappers`, or `pkgs/doctor/package.nix`, and are never bundled
+inside `t3code` or `t3`. They still follow rules 2–8 (prebuilt release, pin
+in `versions/`, source in `shared/sources.ts`, shared helpers, full `meta`,
+and `lib/guard.nix` entries only when a companion can update itself under
+rule 6; `loupe` has no self-update) and touch `pkgs/default.nix`,
+`lib/overlay.nix`, `lib/stable-suite.nix`, `lib/checks.nix` (`licences`,
+smoke check, `module-eval`), `lib/module-core.nix` / `nixos/module.nix` /
+`home-manager/module.nix` (plus `lib/hm-checks.nix` and
+`lib/stable-module-eval.nix`), `ci/cache-allowlist.json` if free,
+`scripts/lib/packages.ts` (`TOOLS`) and `scripts/status-page.ts`, and docs
+(`README.md`, `docs/acceptance-matrix.md`, `docs/details.md`,
+`docs/home-manager.md`, templates).
+
 ### A new command or option in a provider
 
 The update guards depend on lists in `lib/guard.nix`, and three checks

@@ -26,6 +26,14 @@ export const GITHUB: Record<string, { repo: string; wanted: Record<string, strin
     tags: /^v([2-9]|[1-9]\d+)\.(\d+)\.(\d+)$/,
   },
   pi: { repo: "earendil-works/pi", wanted: { "x86_64-linux": "pi-linux-x64.tar.gz", "aarch64-linux": "pi-linux-arm64.tar.gz" } },
+  // Companion tools
+  loupe: {
+    repo: "0xBreadguy/loupe",
+    wanted: {
+      "x86_64-linux": "loupe-{version}-x86_64-unknown-linux-gnu.tar.gz",
+      "aarch64-linux": "loupe-{version}-aarch64-unknown-linux-gnu.tar.gz",
+    },
+  },
 };
 
 /** How many of a repo's newest releases `tags` looks at. */

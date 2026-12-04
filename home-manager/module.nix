@@ -156,7 +156,7 @@ in
             description =
               {
                 policy = "Whether the app, the server or its CLI bundles claude-code (the NixOS module's claudeCodePolicy).";
-                cache = "Whether the app or the server is used (the NixOS module's binaryCache).";
+                cache = "Whether the app, the server or Loupe is used (the NixOS module's binaryCache).";
               }
               .${what};
           }
@@ -194,7 +194,9 @@ in
         ++ lib.optional srv.enable (lib.hiPrio cli)
         ++ lib.optional (cfg.enable || srv.enable) d.doctor
         # The bundled providers, for the terminal.
-        ++ lib.optionals ((cfg.enable || srv.enable) && cfg.providersOnPath) (map lib.lowPrio d.bundled);
+        ++ lib.optionals ((cfg.enable || srv.enable) && cfg.providersOnPath) (map lib.lowPrio d.bundled)
+        # Loupe, on its own: no app or server needed.
+        ++ d.loupe;
     }
 
     (lib.mkIf srv.enable {

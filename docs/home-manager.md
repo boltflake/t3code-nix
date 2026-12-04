@@ -6,7 +6,7 @@ the same names, defaults, and meaning: `enable`, `channel`, `nixpkgs`,
 `providers`, `excludeProviders`, `providersOnPath`, `electron`,
 `acpRuntimes`, `telemetry.enable` ([Usage data](details.md#usage-data)),
 `updateCheck.enable` ([Update notices](details.md#update-notices)),
-`cli.*`, `package`, and `server.*` without `users` and
+`cli.*`, `loupe.enable`, `package`, and `server.*` without `users` and
 `openFirewall`.
 
 It installs into your profile (`home.packages`), and `server.enable` writes
@@ -36,8 +36,8 @@ imported (no `programs.t3code.enable` needed), the NixOS module handles both
 automatically for Home Manager users with `programs.t3code-nix`: it writes
 the Claude Code policy (`claudeCodePolicy`, on by default) when at least
 one such user bundles `claude-code`, and adds the binary cache
-(`binaryCache`, on by default) when at least one uses the app or the
-server. (A user whose `enable` or `providers` depends on what
+(`binaryCache`, on by default) when at least one uses the app, the
+server, or Loupe. (A user whose `enable` or `providers` depends on what
 those settings write—such as `osConfig.environment.etc`—causes infinite
 recursion and isn't supported.)
 

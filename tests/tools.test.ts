@@ -483,7 +483,7 @@ function runCache(leak = ""): { out: any; pushes: string[] } {
   writeFileSync(join(bin, "nix"), `#!/bin/sh
 echo "$1" >> ${join(tmp, "nix.log")}
 case "$1" in
-  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","t3code-free","t3-free","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 8, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
+  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","loupe","t3code-free","t3-free","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 9, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
   build) shift; for a in "$@"; do case "$a" in --no-link|/nix/store/*.drv^\*) ;; *) echo "unexpected build argument $a" >&2; exit 2 ;; esac; done ;;
   path-info)
     if [ "$2" = --json ]; then shift 2; node -e 'console.log(JSON.stringify(process.argv.slice(1).map((p) => ({ path: p, narHash: "h" }))))' "$@"
@@ -524,7 +524,7 @@ test("cache.ts: pushes every allowlisted path once checks pass, in four nix call
 test("the cache allowlist is the latest channel's free set, with the free variants", () => {
   const root = join(import.meta.dirname, "..");
   const allow: string[] = JSON.parse(readFileSync(join(root, "ci", "cache-allowlist.json"), "utf8"));
-  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "t3code-free", "t3-free"]);
+  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "loupe", "t3code-free", "t3-free"]);
   // The latest channel only, and never an unfree package or the full (unfree) wrappers.
   const unfree = unfreeNames(readFileSync(join(root, "pkgs", "unfree.nix"), "utf8"));
   for (const p of allow) {

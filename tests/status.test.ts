@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { badge, build, dataId, decide, digest, FEED_MAX_BYTES, feedText, PROVIDER_NAMES, providerNamesAt, rows, updateFeeds, type Row, type StableView } from "../scripts/status.ts";
 import { duration, roughly, utc } from "../scripts/status-page.ts";
-import { NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "../scripts/lib/packages.ts";
+import { NIXPKGS_PINS, PROVIDERS, T3, TOOLS, UNFREE } from "../scripts/lib/packages.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -138,10 +138,15 @@ test("status page: the README and pkgs/unfree.nix agree with its package list", 
     assert.ok(row?.startsWith(`| \`${name}\` | ${p.title}: ${p.description}`), `README row for ${name}: ${row}`);
     assert.equal(row!.includes("(unfree)"), UNFREE.has(name), `${name} unfree`);
   }
+  for (const [name, p] of Object.entries(TOOLS)) {
+    const row = readme.split("\n").find((l) => l.startsWith(`| \`${name}\` | `));
+    assert.ok(row?.startsWith(`| \`${name}\` | ${p.title}: ${p.description}`), `README row for ${name}: ${row}`);
+    assert.equal(row!.includes("(unfree)"), UNFREE.has(name), `${name} unfree`);
+  }
   const unfree = [...readFileSync(join(ROOT, "pkgs/unfree.nix"), "utf8").matchAll(/^\s*"([^"]+)"$/gm)].map((m) => m[1]);
   assert.deepEqual(unfree.filter((n) => n !== "chrome-headless-shell").sort(), [...UNFREE].sort());
   const pins = readdirSync(join(ROOT, "versions")).filter((f) => f.endsWith(".json")).map((f) => f.replace(/\.json$/, "")).sort();
-  assert.deepEqual([...T3.flatMap((p) => p.channels.map(([, n]) => n)), ...Object.keys(PROVIDERS), ...Object.keys(NIXPKGS_PINS)].sort(), pins,
+  assert.deepEqual([...T3.flatMap((p) => p.channels.map(([, n]) => n)), ...Object.keys(PROVIDERS), ...Object.keys(TOOLS), ...Object.keys(NIXPKGS_PINS)].sort(), pins,
     "every pin has a name on the page");
 });
 

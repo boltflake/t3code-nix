@@ -371,6 +371,18 @@ test("page: NixOS stable, current or behind, and escaped links", () => {
   assert.ok(!evil.includes("<b>x</b>") && !evil.includes("<i>2</i>"));
 });
 
+test("page: companion tools render in their own section between providers and NixOS stable", () => {
+  const list = [row("codex"), row("loupe", { version: "1.9.0" }), row("nixpkgs-stable", { version: "nixos-26.05 ffffffffffff" })];
+  const page = html(list, "o/r", live({ codex: { state: "up-to-date" }, loupe: { state: "up-to-date" } }), "id1");
+  assert.ok(page.includes('<h2 id="companion-tools">Companion Tools <span class="count">1</span></h2>'));
+  assert.ok(page.includes('id="pkg-loupe"'));
+  assert.ok(rowOf(page, "loupe").includes("Loupe"));
+  assert.ok(page.indexOf('id="providers"') < page.indexOf('id="companion-tools"'));
+  assert.ok(page.indexOf('id="companion-tools"') < page.indexOf('id="nixos-stable"'));
+  // Without any companion tools in the rows, the section is omitted.
+  assert.ok(!html([row("codex")], "o/r").includes('id="companion-tools"'));
+});
+
 test("styles: tabular figures survive the font shorthand", () => {
   const body = STYLE.match(/\nbody \{[^}]*\}/)![0];
   assert.ok(body.indexOf("font-variant-numeric: tabular-nums") > body.indexOf("font: "), "after `font:`, which would reset it");

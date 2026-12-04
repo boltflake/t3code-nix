@@ -233,6 +233,7 @@ also adds the app and non-colliding providers at the top level of `pkgs`
 | `opencode` | no: keeps nixpkgs' `opencode` for `opencode-desktop` (the apps still bundle this flake's) |
 | `fx`, `muse`, `antigravity` | no: nixpkgs has different programs under those names |
 | `t3`, `t3-nightly`, `t3-free`, `t3-unwrapped` (+ `-nightly`) | no (nixpkgs' `t3` is a `tee`) |
+| `loupe` | no: nixpkgs' `loupe` is GNOME's image viewer (available as `pkgs.t3code-nix.loupe`) |
 | `doctor`, `init`, `chrome-headless-shell` (+ `-nightly`) | no, under `pkgs.t3code-nix` only |
 
 Everything else is available under `pkgs.t3code-nix.<name>` (e.g.
@@ -375,3 +376,37 @@ own without `enable` or `server.enable`. It is off by default (since
 `nix-ld` affects every unpatched binary system-wide) and best-effort because
 upstream's downloads aren't pinned by this flake. For a managed server on
 this machine, use [`server`](server.md) instead.
+
+## Loupe
+
+[Loupe](https://github.com/0xBreadguy/loupe) is an unofficial live terminal
+dashboard for T3 Code agents and subagents. It reads T3 Code's SQLite
+database read-only (`${T3CODE_HOME:-~/.t3}/userdata/statev2.sqlite`, or
+`--db PATH`) and makes no network connections.
+
+Install it via the NixOS module (`programs.t3code.loupe.enable = true`), the
+Home Manager module (`programs.t3code-nix.loupe.enable = true`), directly as
+`t3code-nix.packages.${system}.loupe`, or through the overlay as
+`pkgs.t3code-nix.loupe` (not top-level `pkgs.loupe`, which stays GNOME's
+image viewer). Note that GNOME's default apps (`services.gnome.core-apps.enable`)
+also install `bin/loupe` (the image viewer); on NixOS `system-path` drops one
+of the two `bin/loupe` entries with a collision warning, while Loupe's
+`.desktop` entry uses an absolute store path so launching from an app
+launcher still starts T3 Code's Loupe.
+
+- **Launcher and desktop entry:** `bin/loupe` wraps `loupe-term` with
+  `--window` support (matching upstream's installer: focuses an existing
+  `TUI.loupe` window on Hyprland via `hyprctl` + `jq`, or opens in `foot`,
+  `xdg-terminal-exec`, or `$TERMINAL -e`), ships `loupe.desktop` and
+  `loupe.svg`, and appends `xdg-utils` to `PATH` so `Enter` can open
+  `t3code://` thread links.
+- **`T3CODE_HOME`:** if you run `programs.t3code.server` with a custom
+  `server.home`, pass `T3CODE_HOME=~/.t3-server loupe` or
+  `loupe --db ~/.t3-server/userdata/statev2.sqlite`.
+- **Known NixOS limitation (`f` / `M` hand-offs):** Loupe's `t3` CLI
+  hand-off (`t3 thread start` / `t3 thread send`) refuses to run any `t3`
+  whose canonical path has a group- or world-writable ancestor directory.
+  On NixOS, `/nix/store` is mode `1775` (`root:nixbld`), so `f` and `M`
+  report `t3 CLI not found in trusted PATH directories` for Nix-installed
+  `t3` binaries. All other features (live dashboard, `--demo`, `--status`,
+  `--once`, and `Enter` opening threads in T3 Code) are unaffected.
