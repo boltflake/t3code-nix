@@ -1,0 +1,29 @@
+{
+  "name": "loupe",
+  "version": "1.9.0",
+  "tag": "v1.9.0",
+  "assets": {
+    "x86_64-linux": {
+      "url": "https://github.com/0xBreadguy/loupe/releases/download/v1.9.0/loupe-1.9.0-x86_64-unknown-linux-gnu.tar.gz",
+      "hash": "sha256-oWFug7zR9D+st+flIAMnZyX3/1cu16DezUJsyCMXt5Q=",
+      "assetId": 808702538,
+      "digest": "sha256:a1616e83bcd1f43facb7e7e52003276725f7ff572ed7a0decd426cc82317b794"
+    },
+    "aarch64-linux": {
+      "url": "https://github.com/0xBreadguy/loupe/releases/download/v1.9.0/loupe-1.9.0-aarch64-unknown-linux-gnu.tar.gz",
+      "hash": "sha256-cLnzMB5hSSzr/yDBg7IZQZFO03GbsKzq1QSki3LmEm4=",
+      "assetId": 808702546,
+      "digest": "sha256:70b9f3301e61492cebff20c183b21941914ed3719bb0acead504a48b72e6126e"
+    }
+  },
+  "licenses": {
+    "LICENSE": {
+      "url": "https://raw.githubusercontent.com/0xBreadguy/loupe/dfa0f983c6e06130ed9144b8813a6afef1ee1454/LICENSE",
+      "hash": "sha256-Jjeji5PVX7UQppPEIgO1oCUElADPfsfXMFQmYfa0ZN0="
+    }
+  },
+  "released": {
+    "at": "2026-11-29T14:40:09.000Z",
+    "kind": "published"
+  }
+}
