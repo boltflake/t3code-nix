@@ -4685,6 +4685,11 @@ let
     [
       packages.codex
       "codex"
+      "--env exec update"
+    ]
+    [
+      packages.codex
+      "codex"
       "-i a.png b.png -c x=y update"
     ]
     [
@@ -5972,9 +5977,13 @@ let
   # home. Plain `codex remote-control` starts the daemon (an install into
   # ~/.codex/packages) unless its auto-start is off, as the wrapper sets. The
   # TUI's /daemon menu runs the vendor binary itself (libexec/codex/bin/codex),
-  # so no guard sees it (openai/codex#41188); without a daemon package already
-  # selected (the doctor warns about one) it installs nothing, and `says` shows
-  # it took that path rather than failing offline.
+  # so no guard sees it (openai/codex#41188). Plain `update` requires a daemon
+  # package already selected (the doctor warns about one); since 0.174.0
+  # (openai/codex#65046) `update --from-cli --yes` no longer requires one, and
+  # stops when copying the package tree because `codex-path/rg` links into the
+  # Nix store outside the package root (leaving only the lock file and empty
+  # directories). `says` shows each took the expected path rather than failing
+  # offline.
   installsNothing = [
     { args = "remote-control"; }
     { args = "x remote-control"; }
@@ -5987,7 +5996,12 @@ let
     {
       exe = "libexec/codex/bin/codex";
       args = "app-server daemon update --from-cli --yes";
-      says = "no daemon package is selected";
+      says =
+        if lib.versionAtLeast packages.codex.version "0.174.0" then
+          "package link escapes its root"
+        else
+          "no daemon package is selected";
+      allowLockOnly = lib.versionAtLeast packages.codex.version "0.174.0";
     }
   ];
   # Every option of `t3`, `t3 connect` and `t3 service` that takes a separate
@@ -7644,6 +7658,7 @@ let
           exe ? "bin/codex",
           args,
           says ? null,
+          allowLockOnly ? false,
         }:
         run "${packages.codex}/${exe}" args
         + ''
@@ -7652,7 +7667,17 @@ let
             grep -qF ${lib.escapeShellArg says} $home.out \
               || { echo "${exe} ${args}: expected: ${says}"; cat $home.out; exit 1; }
           ''}
-          [ ! -e $home/.codex/packages ] || { echo "${exe} ${args}: installed a package"; find $home/.codex/packages | head; exit 1; }
+          ${
+            if allowLockOnly then
+              ''
+                left=$(find "$home" \( -path "$home/.codex/packages" -o -path "$home/.codex/packages/*" \) ! -type d ! -path "$home/.codex/packages/app-server-daemon/install.lock")
+                [ -z "$left" ] || { echo "${exe} ${args}: installed a package"; head <<< "$left"; exit 1; }
+              ''
+            else
+              ''
+                [ ! -e $home/.codex/packages ] || { echo "${exe} ${args}: installed a package"; find $home/.codex/packages | head; exit 1; }
+              ''
+          }
           echo "installs nothing: ${exe} ${args}"
         ''
       ) installsNothing
