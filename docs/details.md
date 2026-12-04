@@ -212,10 +212,12 @@ Two exceptions to be aware of:
 - **Codex's daemon updater.** In Codex's TUI, `/daemon` menu options can
   invoke the daemon updater directly inside
   `~/.codex/packages/app-server-daemon`
-  ([openai/codex#41188](https://github.com/openai/codex/issues/41188)) if a
-  daemon package already exists there. `t3code-nix doctor` warns about that
-  folder and any running daemon/update loop and tells you how to stop and
-  remove them.
+  ([openai/codex#41188](https://github.com/openai/codex/issues/41188)):
+  plain `update` installs only if a daemon package already exists there,
+  while `update --from-cli --yes` (from 0.174.0 onward) fails when copying
+  this package's store-linked `rg` (leaving only a lock file and empty
+  directories). `t3code-nix doctor` warns about that folder and any running
+  daemon/update loop and tells you how to stop and remove them.
 
 ## The overlay
 

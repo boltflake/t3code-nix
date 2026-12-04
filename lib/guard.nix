@@ -603,6 +603,7 @@ let
     "--config"
     "--disable"
     "--enable"
+    "--env"
     "--listen"
     "--local-provider"
     "--model"

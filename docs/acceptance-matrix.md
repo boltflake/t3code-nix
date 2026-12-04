@@ -138,11 +138,17 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
   Known gap ([openai/codex#41188](https://github.com/openai/codex/issues/41188)):
   the TUI's `/daemon` menu runs the vendor binary's own `app-server daemon
   update` (or `… --from-cli --yes`) from its own executable, past the
-  guard; neither `--no-daemon` nor any config key hides it. It installs
-  only when a daemon package is already selected in
+  guard; neither `--no-daemon` nor any config key hides it. Plain `update`
+  installs only when a daemon package is already selected in
   `$CODEX_HOME/packages/app-server-daemon` (by default `~/.codex`), left
-  by a codex with auto-start on or a copied `~/.codex`.
-  - `update-guards`: both commands install nothing in a fresh home.
+  by a codex with auto-start on or a copied `~/.codex`. Since 0.174.0
+  ([openai/codex#65046](https://github.com/openai/codex/pull/65046)),
+  `update --from-cli --yes` no longer requires a prior selection, and
+  stops when copying this package's tree because `codex-path/rg` links
+  into the Nix store outside the package root (leaving only the lock
+  file and empty directories).
+  - `update-guards`: neither command installs a daemon package in a fresh
+    home.
   - `doctor-scenarios`: the doctor warns about that folder, and about its
     server (`daemon.pid`; `daemon stop` ends it) and update loop
     (`daemon-updater.pid`; `daemon stop` leaves it, a kill ends it) when
