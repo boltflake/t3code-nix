@@ -3,13 +3,13 @@
     "aarch64-linux": {
       "bundled": "44.10.1",
       "choice": "nixpkgs",
-      "rev": "58d0d3e9d527ca7263be6a45d1f86eacdc700dab",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "version": "44.11.5"
     },
     "x86_64-linux": {
       "bundled": "44.10.1",
       "choice": "nixpkgs",
-      "rev": "58d0d3e9d527ca7263be6a45d1f86eacdc700dab",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "version": "44.11.5"
     }
   },
@@ -17,13 +17,13 @@
     "aarch64-linux": {
       "bundled": "44.10.1",
       "choice": "nixpkgs",
-      "rev": "58d0d3e9d527ca7263be6a45d1f86eacdc700dab",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "version": "44.11.5"
     },
     "x86_64-linux": {
       "bundled": "44.10.1",
       "choice": "nixpkgs",
-      "rev": "58d0d3e9d527ca7263be6a45d1f86eacdc700dab",
+      "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
       "version": "44.11.5"
     }
   }
