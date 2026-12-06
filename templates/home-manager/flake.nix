@@ -56,8 +56,8 @@
 
               # Optional: uncomment what you need. All the options are
               # under "The Home Manager module" in t3code-nix's README.
-              # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all ten)
-              # excludeProviders = [ "grok" ];                  # or leave some out
+              # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all nine)
+              # excludeProviders = [ "muse" ];                  # or leave some out
               # channel = "nightly";                            # T3 Code nightly (built on your machine)
               # cli.enable = true;                              # the headless `t3` CLI too
               # server.enable = true;                           # T3 Code in the background, as your systemd user service

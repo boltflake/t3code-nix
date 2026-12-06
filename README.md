@@ -7,12 +7,12 @@
   <a href="https://boltflake.github.io/t3code-nix/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fboltflake.github.io%2Ft3code-nix%2Fbadges%2Ft3code-nightly.json&query=%24.message&label=nightly&color=6e5494&style=flat-square" alt="T3 Code on the nightly channel: the version this flake ships now"></a>
 </p>
 
-<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, with all ten supported agent providers. Community project, not affiliated with T3 Code or any provider vendor.
+<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, with all nine supported agent providers. Community project, not affiliated with T3 Code or any provider vendor.
 
 <img src="docs/how-updates-reach-you.svg" width="100%" alt="How an update reaches you: an upstream release, checked for every minute, then built and tested on x86_64 and aarch64, this flake updated on GitHub only if both pass, then free packages cached. On your system: update your flake input and rebuild">
 
 - **<ins>Always up to date</ins>.** Latest and nightly releases are detected, tested on `x86_64` and `aarch64`, and published automatically within minutes of upstream.
-- **All ten agent providers:** Codex, Claude, Cursor, Grok, fx, OpenCode, Antigravity, Kiro, Muse, and pi.
+- **All nine agent providers:** Codex, Claude, Cursor, fx, OpenCode, Antigravity, Kiro, Muse, and pi.
 - **One line to install:** `programs.t3code.enable = true;` installs the app and every provider.
 - **Binary cache:** free packages on the latest channel are cached ready to download.
 - **Nix in charge of updates:** built-in self-updaters are disabled; the app's update icon notifies you when `t3code-nix` has a newer T3 Code or bundled providers.
@@ -37,7 +37,7 @@
 Try **t3code-nix** without touching your config:
 
 ```sh
-nix run github:boltflake/t3code-nix              # downloads and opens the T3 Code app, with all 10 agent providers
+nix run github:boltflake/t3code-nix              # downloads and opens the T3 Code app, with all 9 agent providers
 nix run github:boltflake/t3code-nix#t3 -- serve  # starts a T3 Code server
 nix run github:boltflake/t3code-nix#codex        # runs one agent (Codex) in the terminal
 ```
@@ -65,8 +65,8 @@ Add `t3code-nix` and its NixOS module:
             enable = true;
 
             # Optional: uncomment what you need
-            # providers = [ "antigravity" "claude" "codex" ]; # install only these providers (default: all ten)
-            # excludeProviders = [ "grok" ];                  # or leave some out
+            # providers = [ "antigravity" "claude" "codex" ]; # install only these providers (default: all nine)
+            # excludeProviders = [ "muse" ];                  # or leave some out
             # channel = "nightly";                            # T3 Code nightly (default: latest)
             # nixpkgs = "stable";                             # NixOS stable's libraries (default: unstable)
             # cli.enable = true;                              # install the `t3` CLI on PATH for terminal use and T3 Code over SSH (included automatically with `server.enable`)
@@ -95,7 +95,7 @@ For a **headless server** (no desktop app), replace the inline module above with
     server.openFirewall = true;                       # open its port (3773) in the firewall
 
     # Optional:
-    # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all ten)
+    # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all nine from the module; standalone t3 0.1.13 bundles ten)
   };
 
   # Start the server at boot, without anyone logging in:
@@ -127,7 +127,7 @@ Then pair your devices with `t3 pair` (see [Running the server](#running-the-ser
             enable = true;
 
             # Optional: uncomment what you need
-            # providers = [ "antigravity" "claude" "codex" ]; # install only these providers (default: all ten)
+            # providers = [ "antigravity" "claude" "codex" ]; # install only these providers (default: all nine)
             # cli.enable = true;                              # install the `t3` CLI on PATH for terminal use and T3 Code over SSH (included automatically with `server.enable`)
             # server.enable = true;                           # keep T3 Code running in the background, as your systemd user service
             # server.home = "%h/.t3-server";                  # its own T3 home, beside the app's ~/.t3
@@ -202,32 +202,34 @@ in **GitHub Releases** (one per latest T3 Code release), in
 
 | Package | What it is |
 | --- | --- |
-| `t3code` (default) | Desktop app (latest channel) with all ten providers and the preview browser; free parts come from the [binary cache](#binary-cache), unfree ones are fetched from their vendors |
+| `t3code` (default) | Desktop app (latest channel) with all nine providers and the preview browser; free parts come from the [binary cache](#binary-cache), unfree ones are fetched from their vendors |
 | `t3code-nightly` | Desktop app (nightly channel; the app itself isn't cached), with its release's providers |
-| `t3` / `t3-nightly` | Headless CLI and server, with all ten providers (nine on nightlies without `grok`, see [Agent providers](#agent-providers)) |
+| `t3` / `t3-nightly` | Headless CLI and server, with its release's providers (ten including `grok` on `t3` 0.1.13; nine on 0.1.14+ and `t3-nightly`, see [Agent providers](#agent-providers)) |
 | `t3code-free`, `t3-free` | Latest app and CLI with only the four free providers (`codex`, `fx`, `opencode`, `pi`) and no preview browser, served ready-made from the binary cache |
 | `t3code-unwrapped`, `t3-unwrapped` (+ `-nightly`) | App and CLI without providers or the preview browser |
 | `chrome-headless-shell` (+ `-nightly`) | Pinned headless Chrome used for HTML previews, patched for NixOS (unfree) |
 
 ### Agent providers
 
-`t3code` and `t3` bundle all ten providers by default. Pick or exclude them
-by name (or pass packages directly, e.g. `[ pkgs.codex "opencode" ]`):
+`t3code` (0.1.14) and `t3-nightly` bundle nine providers by default;
+standalone `t3` (0.1.13) bundles ten (including `grok`). Pick or exclude
+them by name (or pass packages directly, e.g. `[ pkgs.codex "opencode" ]`):
 
 ```nix
 t3code.override { providers = [ "antigravity" "claude" "codex" ]; }
-t3code.override { excludeProviders = [ "grok" "muse" ]; }
+t3code.override { excludeProviders = [ "kiro" "muse" ]; }
 ```
 
 Provider names: `codex`, `claudeAgent` (`claude`, `claude-code`), `cursor`
-(`cursor-agent`), `grok`, `fx`, `opencode`, `antigravity`, `kiro`
+(`cursor-agent`), `fx`, `opencode`, `antigravity`, `kiro`
 (`kiro-cli`), `muse`, `pi`. Sign-in is handled per provider (via each CLI's
 login command or from T3 Code).
 
-Nightlies from 0.1.14-nightly.20261201.5530 on bundle nine: T3 Code dropped
-its `grok` driver there (Grok Build runs through the `cursor` provider). With
-such a package, `excludeProviders = [ "grok" ]` does nothing and
-`providers = [ "grok" ]` is an error. The `grok` package itself is still here.
+T3 Code dropped its `grok` driver in `0.1.14` (and nightlies from
+`0.1.14-nightly.20261201.5530` on; Grok Build runs through the `cursor`
+provider). On those releases, `excludeProviders = [ "grok" ]` does nothing
+and `providers = [ "grok" ]` is an error. The `grok` package itself is still
+here.
 
 | Package | What it is |
 | --- | --- |
@@ -270,7 +272,7 @@ with Home Manager):
 | `enable` | `false` | installs `package` for every user |
 | `channel` | `"latest"` | `"latest"` or `"nightly"` T3 Code release channel |
 | `nixpkgs` | `"unstable"` | `"unstable"` or `"stable"` library set ([NixOS stable](#nixos-stable)); `"stable"` cannot be combined with `"nightly"` |
-| `providers` | `null` (all ten) | providers to bundle, by name ([Agent providers](#agent-providers)) |
+| `providers` | `null` (all nine) | providers to bundle, by name ([Agent providers](#agent-providers)) |
 | `excludeProviders` | `[ ]` | providers to leave out, by name |
 | `providersOnPath` | `true` | also puts bundled providers on `PATH` at low priority |
 | `electron` | `null` (`"auto"`) | `"auto"`, `"bundled"`, `"nixpkgs"`, or an Electron package ([The desktop app's Electron](docs/details.md#the-desktop-apps-electron)) |
@@ -354,9 +356,9 @@ packages (`t3code-unwrapped`, `t3-unwrapped`, `codex`, `fx`, `opencode`,
 
 | Package | From cache | Fetched from vendor & patched locally (seconds) |
 | --- | --- | --- |
-| `t3code` / `t3` | app/CLI + `codex`, `fx`, `opencode`, `pi` | 6 unfree providers + preview browser (+ small wrapper) |
+| `t3code` / `t3` | app/CLI + `codex`, `fx`, `opencode`, `pi` | 5 unfree providers on 0.1.14+ (6 on standalone `t3` 0.1.13 with `grok`) + preview browser (+ small wrapper) |
 | `t3code-free` / `t3-free` | everything | nothing |
-| `t3code-nightly` / `t3-nightly` | `codex`, `fx`, `opencode`, `pi` | nightly app/CLI, 6 unfree providers, preview browser |
+| `t3code-nightly` / `t3-nightly` | `codex`, `fx`, `opencode`, `pi` | nightly app/CLI, 5 unfree providers, preview browser |
 
 Nothing is compiled when the cache hits (an uncached OpenCode build compiles
 `wrap-buddy`, taking a few seconds).
@@ -379,8 +381,10 @@ cache and rebuilds locally.
 
 ## Unfree packages
 
-Seven bundled packages are unfree: `claude-code`, `cursor-agent`, `grok`,
-`antigravity`, `kiro-cli`, `muse`, and `chrome-headless-shell`.
+Six bundled packages on 0.1.14+ are unfree: `claude-code`, `cursor-agent`,
+`antigravity`, `kiro-cli`, `muse`, and `chrome-headless-shell`; `grok` is
+also unfree (still bundled in standalone `t3` 0.1.13 and available as a
+standalone package).
 
 The flake's own packages and modules allow only these unfree packages—you
 don't need to set `allowUnfree` globally. Through the overlay, your own

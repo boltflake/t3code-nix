@@ -10,7 +10,13 @@
 # Add a driver here when a channel's smoke test reports it `gone`; drop it
 # from providers.nix (and provider-names.json) once no channel has it.
 {
-  latest = { };
+  latest = {
+    # pingdotgg/t3code#46363.
+    grok = {
+      since = "0.1.14";
+      why = "T3 Code removed it; Grok Build now runs through the cursor provider";
+    };
+  };
   nightly = {
     # pingdotgg/t3code#46363.
     grok = {

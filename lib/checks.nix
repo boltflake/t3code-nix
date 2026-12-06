@@ -717,6 +717,7 @@ let
   provider-selection =
     let
       pick = args: map lib.getName (packages.t3.override args).providers;
+      t3Drivers = packages.t3.availableProviders;
       inherit
         (import ../pkgs/t3code/select-providers.nix {
           inherit lib;
@@ -761,7 +762,8 @@ let
           ]
         );
       "every provider by default" =
-        pick { } == map lib.getName (builtins.attrValues drivers) && builtins.length (pick { }) == 10;
+        pick { } == map lib.getName (builtins.attrValues t3Drivers)
+        && builtins.length (builtins.attrNames drivers) == 10;
       "by driver name, in the order given" =
         pick {
           providers = [
@@ -785,7 +787,7 @@ let
           "claude-code"
         ];
       "every driver name and every package name is a provider" =
-        pick { providers = builtins.attrNames drivers; } == pick { }
+        pick { providers = builtins.attrNames t3Drivers; } == pick { }
         && pick { providers = pick { }; } == pick { };
       "packages still work, mixed with names" =
         pick {
@@ -810,10 +812,10 @@ let
       "excludeProviders" =
         pick {
           excludeProviders = [
-            "grok"
+            "muse"
             "kiro-cli"
           ];
-        } == lib.subtractLists [ "grok" "kiro-cli" ] (pick { });
+        } == lib.subtractLists [ "muse" "kiro-cli" ] (pick { });
       "excludeProviders also removes a provider given as a package" =
         pick {
           providers = [
@@ -868,7 +870,7 @@ let
             (packages.t3code-nightly or null)
           ]
         )
-        && packages.t3.availableProviders ? grok;
+        && !(packages.t3code.availableProviders ? grok);
       "excluding a gone driver does nothing; asking for one is an error that says why" =
         let
           helper = import ../pkgs/t3code/select-providers.nix {
@@ -1104,8 +1106,9 @@ let
         channel = "nightly";
         cli.enable = true;
       };
-      # Its CLI bundles the app's providers: t3-nightly's own, unless the two
-      # nightly pins differ in a driver gone-providers.nix lists.
+      # Its CLI bundles the app's providers: t3's own, unless the two channel
+      # pins differ in a driver gone-providers.nix lists.
+      latestCli = packages.t3.override { inherit (packages.t3code) providers; };
       nightlyCli =
         if packages ? t3-nightly then
           packages.t3-nightly.override { inherit (packages.t3code-nightly) providers; }
@@ -1258,7 +1261,7 @@ let
       names = map lib.getName;
       # The providers among the installed packages, as sorted derivations, so
       # another build of the same name doesn't pass.
-      allProviders = names packages.t3code.providers;
+      allProviders = names (builtins.attrValues drivers);
       providersInstalled =
         c: builtins.filter (p: builtins.elem (lib.getName p) allProviders) c.environment.systemPackages;
       sortedDrvs = ps: lib.sort lib.lessThan (map (p: p.drvPath) ps);
@@ -1600,7 +1603,7 @@ let
         telemetryOf real "t3code" == [ true ] && telemetryOf srvDefault "t3" == [ true ];
       "a server-only host's t3 has it, and the server runs that t3" =
         telemetryOf telServer "t3" == [ false ]
-        && lib.hasPrefix "${(packages.t3.override { telemetry = false; })}/bin/" (exec telServer);
+        && lib.hasPrefix "${(latestCli.override { telemetry = false; })}/bin/" (exec telServer);
       "it goes with providers and acpRuntimes" =
         telemetryOf telPicked "t3code" == [ false ]
         && telemetryOf telPicked "t3" == [ false ]
@@ -1765,7 +1768,7 @@ let
         onPath picked == sortedDrvs (lib.concatMap (p: p.providers) (installed picked "t3code"))
         && names (providersInstalled picked) == [ "codex" ];
       "a server-only host puts its server's providers on PATH, also when the app's package has none" =
-        onPath serverOnly == sortedDrvs packages.t3.providers
+        onPath serverOnly == sortedDrvs latestCli.providers
         && onPath otherPackage == sortedDrvs packages.t3.providers;
       "with an app package that has no providers, cli.enable's t3 puts its providers on PATH and gets claude's policy" =
         onPath otherCli == sortedDrvs packages.t3.providers && policy otherCli != null;
@@ -1902,7 +1905,7 @@ let
       "it applies to t3code-free too" =
         acpOf acpFree "t3code-free" == [ [ "uv" ] ] && !failedAssertion acpFree;
       "the server's t3 gets it" =
-        lib.hasPrefix "${(packages.t3.override { acpRuntimes = [ "nodejs" ]; })}/bin/" (exec acpServer);
+        lib.hasPrefix "${(latestCli.override { acpRuntimes = [ "nodejs" ]; })}/bin/" (exec acpServer);
       "a package that can't take it fails an assertion" = failedAssertion acpOther;
       "so does a wrapper from before it, rather than an evaluation error" =
         failedAssertion acpOlder
@@ -2013,8 +2016,8 @@ let
       "no server unless server.enable" =
         !(real.systemd.user.services ? t3code-server) && !(off.systemd.user.services ? t3code-server);
       "the server runs this flake's t3 serve, installs that t3 and not the app" =
-        exec srvDefault == "${lib.getExe packages.t3} serve"
-        && map (p: p.drvPath) (installed srvDefault "t3") == [ packages.t3.drvPath ]
+        exec srvDefault == "${lib.getExe latestCli} serve"
+        && map (p: p.drvPath) (installed srvDefault "t3") == [ latestCli.drvPath ]
         && installed srvDefault "t3code" == [ ]
         && !failedAssertion srvDefault;
       "it isn't t3code.service, which upstream's own unit in ~/.config would shadow" =
@@ -2077,8 +2080,8 @@ let
         );
       "cli.allowUpstreamService gives a t3 without the guard" =
         (builtins.head (installed srvAllowed "t3")).drvPath
-        == (packages.t3.override { allowUpstreamService = true; }).drvPath
-        && packages.t3.drvPath != (packages.t3.override { allowUpstreamService = true; }).drvPath;
+        == (latestCli.override { allowUpstreamService = true; }).drvPath
+        && latestCli.drvPath != (latestCli.override { allowUpstreamService = true; }).drvPath;
     } "";
 
   # The module's server unit, as far as the sandbox can run it: the

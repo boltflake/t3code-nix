@@ -80,10 +80,13 @@ let
     nixpkgs = "stable";
     loupe.enable = true;
   };
+  # The module's default CLI: set.t3's own, unless the two stable pins differ
+  # in a driver gone-providers.nix lists (matching latestCli in lib/checks.nix).
+  stableCli = set.t3.override { inherit (set.t3code) providers; };
   tests = {
     "nixpkgs = stable installs the stable set's app and CLI" =
       drvs (installed onStable "t3code") == [ set.t3code.drvPath ]
-      && drvs (installed onStable "t3") == [ set.t3.drvPath ]
+      && drvs (installed onStable "t3") == [ stableCli.drvPath ]
       && !failedAssertion onStable;
     "the stable set's providers go on PATH" =
       let
@@ -94,15 +97,15 @@ let
       ) == lib.sort lib.lessThan (drvs set.t3code.providers);
     "telemetry.enable = false gives the stable set's app and CLI, off" =
       drvs (installed telemetryOff "t3code") == [ (set.t3code.override { telemetry = false; }).drvPath ]
-      && drvs (installed telemetryOff "t3") == [ (set.t3.override { telemetry = false; }).drvPath ]
+      && drvs (installed telemetryOff "t3") == [ (stableCli.override { telemetry = false; }).drvPath ]
       && !failedAssertion telemetryOff;
     "openFirewall pins the stable set's app and opens its port" =
       drvs (installed firewall "t3code") == [ (set.t3code.override { port = 3773; }).drvPath ]
-      && drvs (installed firewall "t3") == [ set.t3.drvPath ]
+      && drvs (installed firewall "t3") == [ stableCli.drvPath ]
       && firewall.networking.firewall.allowedTCPPorts == [ 3773 ]
       && !failedAssertion firewall;
     "the server runs the stable set's t3" =
-      lib.hasPrefix "${set.t3}/bin/" server.systemd.user.services.t3code-server.serviceConfig.ExecStart;
+      lib.hasPrefix "${stableCli}/bin/" server.systemd.user.services.t3code-server.serviceConfig.ExecStart;
     "an explicit package wins; the CLI stays stable, with the app's providers" =
       drvs (installed explicit "t3code") == [ explicit.programs.t3code.package.drvPath ]
       && map (p: p.passthru.unwrapped.drvPath) (installed explicit "t3") == [ set.t3-unwrapped.drvPath ]

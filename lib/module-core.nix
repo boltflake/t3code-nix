@@ -86,13 +86,14 @@ in
         ];
         description = ''
           The providers to bundle, by t3code's driver name (`codex`,
-          `claudeAgent` or `claude`, `cursor`, `fx`, `grok`, `kiro`, `muse`,
+          `claudeAgent` or `claude`, `cursor`, `fx`, `kiro`, `muse`,
           `opencode`, `antigravity`, `pi`) or this flake's package name
           (`claude-code`, `cursor-agent`, `kiro-cli`). `null` keeps the
-          package's own set: all ten for `t3code`, the four free ones for
+          package's own set: all nine for `t3code`, the four free ones for
           `t3code-free`. A misspelt name fails the build with the nearest
-          match. Nightlies from 0.1.14-nightly.20261201.5530 on have no
-          `grok` (asking for it is an error; excluding it does nothing). Applies as an override of
+          match. T3 Code dropped `grok` in 0.1.14 (and nightlies from
+          0.1.14-nightly.20261201.5530 on); asking for it there is an error
+          and excluding it does nothing. Applies as an override of
           `package` (and of the CLI), so
           `package` must be one of this flake's `t3code*` or `t3*` packages
           with providers.
@@ -102,7 +103,7 @@ in
       excludeProviders = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
-        example = [ "grok" ];
+        example = [ "muse" ];
         description = ''
           Providers to leave out, named as for `providers`. Applies the same
           way, after `providers`.
