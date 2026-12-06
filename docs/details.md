@@ -122,7 +122,7 @@ shows only when there is an update:
 - **An upstream update** (a remote T3 server that self-updates, or a
   provider installed outside Nix): behaves as upstream does.
 
-Only bundled providers from `t3code-nix` are tracked (all ten by default, or
+Only bundled providers from `t3code-nix` are tracked (all nine by default, or
 the subset from `providers`/`excludeProviders`). A provider you installed
 yourself earlier on `PATH` isn't tracked here.
 
@@ -163,15 +163,18 @@ Or without the module: `t3code.override { updateCheck = false; }` (also
 
 ## How T3 Code finds its providers
 
-`t3code` and `t3` bundle all ten supported providers. Two behaviors to note:
+`t3code` (0.1.14) and `t3-nightly` bundle nine supported providers;
+standalone `t3` (0.1.13) bundles ten (including `grok`). Two behaviors to
+note:
 
 - **Your own installs win.** T3 Code reads `PATH` from your login shell and
   searches it *before* bundled providers, so your own install of a provider
   takes precedence. (Exception: Cursor runs via T3 Code's built-in SDK, so
   the bundled `cursor-agent` is for terminal use only.)
 - **Only Codex and Claude are enabled by default in T3 Code.** The other
-  eight (`Cursor`, `Grok`, `fx`, `OpenCode`, `Antigravity`, `Kiro`, `Muse`,
-  `pi`) are installed, and you enable each once in T3 Code's settings.
+  seven (`Cursor`, `fx`, `OpenCode`, `Antigravity`, `Kiro`, `Muse`,
+  `pi`; plus `Grok` on standalone `t3` 0.1.13) are installed, and you enable
+  each once in T3 Code's settings.
 
 The module also exposes bundled providers on `PATH` at low priority
 (`providersOnPath`, on by default), so your own packages win. Avoid

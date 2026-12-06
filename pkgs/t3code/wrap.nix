@@ -7,7 +7,7 @@
 # (providers.nix; "claude" and our package names work too) or as packages:
 #
 #   t3code.override { providers = [ "codex" "claude" ]; }
-#   t3code.override { excludeProviders = [ "grok" "muse" ]; }
+#   t3code.override { excludeProviders = [ "kiro" "muse" ]; }
 #   t3code.override { providers = [ pkgs.codex "opencode" ]; }
 #
 # A name that isn't a provider is an error that suggests the nearest one.
