@@ -77,6 +77,7 @@ let
     "--bootstrap-fd"
     "--completions"
     "--dev-url"
+    "--for"
     "--host"
     "--log-level"
     "--mode"
@@ -103,8 +104,8 @@ let
   # `connect` subcommands reviewed and refused (none yet): one that installs
   # upstream's service, as plain `connect` does, goes here.
   t3ConnectRefused = [ ];
-  # `t3 connect`'s subcommands it lets through: T3 Connect's sign-in and link
-  # only.
+  # `t3 connect`'s subcommands it lets through: T3 Connect's sign-in, link,
+  # and request inspection/cancellation only.
   t3ConnectSubcommands = [
     "login"
     "link"
@@ -112,6 +113,7 @@ let
     "status"
     "unlink"
     "logout"
+    "request"
   ];
   # Every command `t3` lists in its help, at any depth (`auth pairing create`),
   # reviewed. The t3-guard-flags check walks the help and notes one upstream
@@ -122,19 +124,21 @@ let
   # the bundle for them. One that only one channel lists is fine here.
   # Before adding one, read what it does in the bundle; if it installs, refuse
   # it in refuseT3 too (a `connect` one: list it in t3ConnectRefused).
-  # Refused: update, up, connect (plain), service install (and its hidden
-  # alias `service update`). `install` refuses itself from the Nix store
-  # (only a t3 under ~/.t3/runtime/versions installs itself); `browser
-  # setup` only allows Chrome's sandbox and installs libraries with apt;
-  # `uninstall` and `service uninstall` remove upstream's own copy;
+  # Refused: update, up, connect (plain, including --for), service install
+  # (and its hidden alias `service update`). `install` refuses itself from
+  # the Nix store (only a t3 under ~/.t3/runtime/versions installs itself);
+  # `browser setup` only allows Chrome's sandbox and installs libraries with
+  # apt; `uninstall` and `service uninstall` remove upstream's own copy;
+  # `environment name` reads or writes `environmentName` in settings.json;
   # `environment link` links another machine's T3 Code (see "T3 Code over
-  # SSH"); `feedback` sends a report to the T3 team through the running
-  # server (only with Agent feedback set to Automatic in Settings > Labs),
-  # and `feedback list` reads the reports saved on this machine; `workflow`
-  # starts and steers the running server's workflow runs, lists their hook
-  # paths and changes what they keep (`workflow store`); the rest handle
-  # pairing, sessions, T3 Connect devices, projects, threads, themes, traces
-  # and policies.
+  # SSH"); `connect request status` and `connect request cancel` read or
+  # cancel a pending `connect --for` request; `feedback` sends a report to
+  # the T3 team through the running server (only with Agent feedback set to
+  # Automatic in Settings > Labs), and `feedback list` reads the reports
+  # saved on this machine; `workflow` starts and steers the running server's
+  # workflow runs, lists their hook paths and changes what they keep
+  # (`workflow store`); the rest handle pairing, sessions, T3 Connect
+  # devices, projects, threads, themes, traces and policies.
   t3Commands = [
     "help"
     "serve"
@@ -154,6 +158,7 @@ let
     "auth connect-device approve"
     "auth connect-device revoke"
     "environment"
+    "environment name"
     "environment link"
     "environment list"
     "environment unlink"
@@ -210,8 +215,13 @@ let
     "workflow store delete"
     "connect"
   ]
-  # `connect`'s: the ones let through and any refused.
-  ++ map (c: "connect ${c}") (t3ConnectSubcommands ++ t3ConnectRefused);
+  # `connect`'s: the ones let through and any refused, plus subcommands
+  # nested under `connect request`.
+  ++ map (c: "connect ${c}") (t3ConnectSubcommands ++ t3ConnectRefused)
+  ++ [
+    "connect request status"
+    "connect request cancel"
+  ];
 
   # Each provider's top-level commands, as its help lists them, reviewed for
   # anything that installs or updates the provider (refused in its package
