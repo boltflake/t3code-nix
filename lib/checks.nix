@@ -5590,6 +5590,23 @@ let
       "t3"
       "connect --headless --base-dir /x"
     ]
+    # `t3 connect --for <email>` installs upstream's service too; `--for` takes
+    # a value, so a value matching a subcommand name is skipped.
+    [
+      packages.t3
+      "t3"
+      "connect --for you@example.com"
+    ]
+    [
+      packages.t3
+      "t3"
+      "connect --for login"
+    ]
+    [
+      packages.t3
+      "t3"
+      "--for work update"
+    ]
     # A boolean option's value is never the subcommand.
     [
       packages.t3
@@ -5894,6 +5911,21 @@ let
       packages.t3
       "t3"
       "connect --base-dir /x link --help"
+    ]
+    [
+      (packages.t3-nightly or null)
+      "t3"
+      "connect request status"
+    ]
+    [
+      (packages.t3-nightly or null)
+      "t3"
+      "connect request cancel"
+    ]
+    [
+      (packages.t3-nightly or null)
+      "t3"
+      "environment name"
     ]
     # The guard turned off.
     [
