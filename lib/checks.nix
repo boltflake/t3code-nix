@@ -246,7 +246,8 @@ let
           };
         in
         ''
-          grep -qaF '"${b.version}"' ${file} || { echo "${file} doesn't pin browser ${b.version}"; exit 1; }
+          grep -qaF -e '"${b.version}"' -e "'${b.version}'" -e '`${b.version}`' ${file} \
+            || { echo "${file} doesn't pin browser ${b.version}"; exit 1; }
           grep -qaF '${hex}' ${file} || { echo "${file} doesn't pin the archive ${hex}"; exit 1; }
         '';
     in
@@ -6624,14 +6625,22 @@ let
         +
           lib.concatMapStrings
             (pkg: ''
-              min=$(grep -aoE 'CLOUDFLARED_MIN_VERSION = "[0-9.]+"' ${pkg.passthru.unwrapped}/libexec/t3/t3 | grep -oE '[0-9.]+' | head -1)
-              [ -n "$min" ] || { echo "${pkg.name}: no CLOUDFLARED_MIN_VERSION in its bundle"; exit 1; }
+              # What t3 itself picks: nixpkgs' cloudflared when the variable is unset,
+              # empty or blank (t3 takes those as unset), the user's when it names one,
+              # and nothing when an override is older than t3's minimum (whose refusal
+              # also states the minimum, without relying on unminified bundle names).
+              export HOME=$(mktemp -d)
+              printf '#!${stdenv.shell}\necho "cloudflared version 2000.1.0"\n' > $HOME/old
+              chmod +x $HOME/old
+              refusal=$(T3CODE_CLOUDFLARED_PATH=$HOME/old ${pkg}/bin/t3 connect status --json 2>&1)
+              status=$(sed -n '/^{/,/^}/p' <<< "$refusal" | jq -r '.relayClient.status' 2>/dev/null || true)
+              [ "$status" = missing ] \
+                || { echo "${pkg.name}: expected status=missing for old cloudflared (2000.1.0), got '$status':"; echo "$refusal"; exit 1; }
+              min=$(grep -oE 'must point to cloudflared [0-9]+\.[0-9]+\.[0-9]+ or newer' <<< "$refusal" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+              [ -n "$min" ] || { echo "${pkg.name}: no minimum cloudflared version in its refusal:"; echo "$refusal"; exit 1; }
               [ "$(printf '%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] \
                 || { echo "${pkg.name}: cloudflared $have is older than t3's minimum, $min"; exit 1; }
               echo "${pkg.name}: cloudflared $have, t3 asks for $min or newer"
-              # What t3 itself picks: nixpkgs' cloudflared when the variable is unset,
-              # empty or blank (t3 takes those as unset), the user's when it names one.
-              export HOME=$(mktemp -d)
               mkdir $HOME/mine && ln -s ${pkgs.cloudflared}/bin/cloudflared $HOME/mine/cloudflared
               for value in unset "" " " $HOME/mine/cloudflared; do
                 if [ "$value" = unset ]; then unset T3CODE_CLOUDFLARED_PATH; else export T3CODE_CLOUDFLARED_PATH="$value"; fi
