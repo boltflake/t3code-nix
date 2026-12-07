@@ -382,15 +382,6 @@ function summary(pkg: string, version: string | null, detail: string, lead: (at:
     : `${lead(at)}\n\n${bullets(texts.map(oneLine))}`;
 }
 
-/** Reopened for something new. */
-export const reopened = (pkg: string, version: string | null, detail: string) => summary(pkg, version, detail, () => "Reopened:");
-
-/** Reopened for what it closed with. */
-export function reopenedSame(pkg: string, version: string | null, detail: string): string {
-  const at = atOf(pkg, version);
-  return `Reopened: still not checked in ${at}: ${allNamed(blocksOf(detail).map((b) => textOf(b, at, pkg)))}`;
-}
-
 /** Changed while open. */
 export const changed = (pkg: string, version: string | null, detail: string) =>
   summary(pkg, version, detail, () => "Now to check:");

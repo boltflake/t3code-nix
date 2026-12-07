@@ -15,6 +15,7 @@ export interface Issue {
   title: string;
   body: string;
   state: "open" | "closed";
+  closed_at?: string | null;
   comments?: string[];
 }
 
@@ -261,9 +262,15 @@ export class GitHub implements Client {
     return items.filter((i) => !i.pull_request && i.state === "open")
       .map((i) => ({ number: i.number, title: i.title, body: i.body ?? "", state: "open" as const }));
   }
-  async issues() {
+  async issues(): Promise<Issue[]> {
     const items = await this.all(`issues?labels=${LABEL}&state=all`);
-    return items.filter((i) => !i.pull_request).map((i) => ({ number: i.number, title: i.title, body: i.body ?? "", state: i.state }));
+    return items.filter((i) => !i.pull_request).map((i) => ({
+      number: i.number,
+      title: i.title,
+      body: i.body ?? "",
+      state: i.state,
+      closed_at: typeof i.closed_at === "string" ? i.closed_at : null,
+    }));
   }
   async createIssue(title: string, body: string) {
     const i = await this.api("POST", "issues", { title, body, labels: [LABEL] });
@@ -349,7 +356,7 @@ export class DryRun implements Client {
   private record(action: string, args: Record<string, unknown>) {
     this.actions.push({ action, ...args });
   }
-  async issues() { return this.reader ? this.reader.issues() : []; }
+  async issues(): Promise<Issue[]> { return this.reader ? this.reader.issues() : []; }
   async workflowState(workflow: string) { return this.reader ? this.reader.workflowState(workflow) : "active"; }
   async runCompleted(id: string) { return this.reader ? this.reader.runCompleted(id) : false; }
   async updateRuns() { return this.reader ? this.reader.updateRuns() : []; }

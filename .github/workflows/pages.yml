@@ -9,7 +9,7 @@
 # after each publish, by the update run's resolve job once its candidate
 # is uploaded, and by GitHub whenever an update run on main is requested,
 # starts or completes (workflow_run, with main's copy of this file,
-# building main's checkout; not for update runs health dispatches, as
+# building main's checkout; not for update runs health or landed dispatches, as
 # GitHub starts nothing from GITHUB_TOKEN's events other than dispatches).
 # Reconcile re-enables it after GitHub's 60-day disable. It deploys only
 # when the built site's digest differs from the live one (or, by hand, with

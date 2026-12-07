@@ -1,8 +1,9 @@
 # Update, test, publish. Run by the watcher (workflow_dispatch), by
-# health.yml every hour, or by hand. One real run at a time; a dispatch
-# arriving during a run waits, and GitHub keeps only the newest waiting run,
-# which is enough because every run reads upstream and main afresh. A run
-# with nothing new but held versions retries them (scripts/update.ts).
+# health.yml every hour, by landed.yml when a change lands on main, or by hand.
+# One real run at a time; a dispatch arriving during a run waits, and GitHub
+# keeps only the newest waiting run, which is enough because every run reads
+# upstream and main afresh. A run with nothing new but held versions retries
+# them (scripts/update.ts).
 #
 # Only jobs that never run vendor binaries outside the Nix sandbox get write
 # permissions or secrets. Values from upstream reach scripts through files
@@ -19,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       attempt:
-        description: Re-dispatch count after main moved during publishing
+        description: Re-dispatch count after main moved during a run
         default: "0"
       dry_run:
         description: Record every write instead of doing it (runs this ref's scripts)
@@ -292,6 +293,7 @@ jobs:
       failed: ${{ steps.plan.outputs.failed }}
       sets: ${{ steps.plan.outputs.sets }}
       stable-sets: ${{ steps.plan.outputs.stable-sets || '[]' }}
+      moved: ${{ steps.moved.outputs.moved }}
       obs-artifact: ${{ steps.obs-artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -320,6 +322,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/obs"
           node scripts/ci/narrow.ts plan "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/results" \
             "$RUNNER_TEMP/obs/observations-narrow-plan.json" >> "$GITHUB_OUTPUT"
+      # If main moved while the candidate was testing, skip narrowing on the
+      # stale base; reconcile re-dispatches on the new main.
+      - id: moved
+        if: steps.plan.outputs.failed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.resolve.outputs.head }}
+        run: node scripts/ci/moved.ts "$BASE" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: obs-artifact
         if: always()
@@ -332,8 +342,9 @@ jobs:
   narrow:
     needs: [resolve, narrow-plan]
     # No sets: the candidate failed only on the nixpkgs Electron runtime, so
-    # the final is every input with the fallback (narrow.ts plan).
-    if: always() && needs.narrow-plan.outputs.failed == 'true' && needs.narrow-plan.outputs.sets != '[]'
+    # the final is every input with the fallback (narrow.ts plan). Skipped when
+    # main moved past this run's base (narrow-plan's moved step).
+    if: always() && needs.narrow-plan.outputs.failed == 'true' && needs.narrow-plan.outputs.sets != '[]' && needs.narrow-plan.outputs.moved != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -403,7 +414,7 @@ jobs:
   # alone, and it gets the full suite again.
   decide:
     needs: [resolve, narrow-plan, narrow]
-    if: always() && needs.narrow-plan.outputs.failed == 'true'
+    if: always() && needs.narrow-plan.outputs.failed == 'true' && needs.narrow-plan.outputs.moved != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -725,8 +736,10 @@ jobs:
           retention-days: 7
 
   # Repairs every run (re-enabling a workflow needs actions: write, which
-  # the test jobs never get). Runs the dispatched revision's script against
-  # main's history, so a branch's dry run exercises its own reconcile.
+  # the test jobs never get), and re-dispatches when main moved under a
+  # non-publishing run so stale base failures are dropped and retried on the
+  # new main. Runs the dispatched revision's script against main's history, so
+  # a branch's dry run exercises its own reconcile.
   # Never two at once: the release step reads "latest" and then moves it,
   # and two tag repairs would race. Only this workflow runs reconcile, and
   # its real runs on main sit in one run-level group (update), with one
@@ -747,6 +760,7 @@ jobs:
       actions: write
     outputs:
       obs-artifact: ${{ steps.obs-artifact.outputs.artifact-id }}
+      moved: ${{ steps.moved.outputs.moved }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -763,6 +777,24 @@ jobs:
           mkdir -p "$RUNNER_TEMP/obs"
           node scripts/ci/reconcile.ts origin/main > "$RUNNER_TEMP/obs/observations-reconcile.json"
           cat "$RUNNER_TEMP/obs/observations-reconcile.json"
+      # After reconcile's repairs, if this run had inputs and didn't publish,
+      # check whether main moved past its base. If publish didn't already
+      # handle a moved push (ok != true) and the run wasn't cancelled,
+      # re-dispatch on the new main so issues drops stale base verdicts.
+      - name: Check whether main moved
+        id: moved
+        if: ${{ !cancelled() && needs.resolve.outputs.inputs != '' && needs.publish.outputs.published == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.resolve.outputs.head }}
+          DISPATCH: ${{ needs.publish.outputs.ok != 'true' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/obs"
+          if [ "$DISPATCH" = true ]; then
+            node scripts/ci/moved.ts "$BASE" "$RUNNER_TEMP/obs/observations-moved.json" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/ci/moved.ts "$BASE" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: obs-artifact
         if: always()
@@ -851,6 +883,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          MOVED: ${{ needs.narrow-plan.outputs.moved == 'true' || needs.reconcile.outputs.moved == 'true' }}
           # When this run read upstream (empty if it never did: then now).
           SEEN_AT: ${{ needs.resolve.outputs.seen-at }}
         run: |
@@ -861,6 +894,9 @@ jobs:
             # (the issue and its comments link the run).
             jq -n '{observations: [{kind: "update-failed", package: null, channel: null,
               version: null, detail: "a job failed or was cancelled"}]}' > "$RUNNER_TEMP/obs/observations-run.json"
+          fi
+          if [ "$MOVED" = true ]; then
+            flags+=(--moved)
           fi
           shopt -s nullglob
           # Numbered names, so a forged file can't replace a trusted one.
@@ -887,11 +923,10 @@ jobs:
             echo "[{\"action\": \"upsert_issue\", \"key\": \"$key\"}]" > "$RUNNER_TEMP/dry-run/fallback.json"
             exit 0
           fi
-          # Every issue of ours, not only the newest page.
-          existing=$(gh issue list --label t3code-nix --state all --limit 100000 --json number,body \
+          # Only an open issue: closed ones stay closed as history.
+          existing=$(gh issue list --label t3code-nix --state open --limit 100000 --json number,body \
             --jq "[.[] | select(.body | contains(\"$key\"))][0].number // empty")
           if [ -n "$existing" ]; then
-            gh issue reopen "$existing" 2>/dev/null || true
             gh issue comment "$existing" --body "The issues job failed again: $RUN_URL"
           else
             gh issue create --label t3code-nix --title "update-failed: issues job" --body \

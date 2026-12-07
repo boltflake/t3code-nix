@@ -2,7 +2,7 @@
 # ruleset requires the `tested` status, so a change reaches main like this:
 #   1. push one commit on a branch, on top of main
 #   2. this workflow runs the full suite on both systems and posts `tested`
-#   3. fast-forward main to that commit
+#   3. fast-forward main to that commit (landed.yml then dispatches update.yml)
 # A branch more than one commit ahead of main is refused, so no untested
 # commit in the middle reaches main. The default suite runs in three parts
 # and NixOS stable in two, each on a runner of its own (scripts/lib/parts.ts),

@@ -3,6 +3,7 @@ import type { Client, Issue, Release, UpdateRun } from "../scripts/ci/gh.ts";
 
 export class Fake implements Client {
   issueList: Issue[] = [];
+  clock: (() => Date) | null = null;
   statuses: [string, string, string][] = [];
   dispatches: [string, string, Record<string, string>][] = [];
   workflows: Record<string, string> = {};
@@ -18,7 +19,10 @@ export class Fake implements Client {
   }
   async comment(number: number, body: string) { this.find(number).comments!.push(body); }
   async editIssue(number: number, change: { title?: string; body?: string; state?: "open" | "closed" }) {
-    Object.assign(this.find(number), Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)));
+    const issue = this.find(number);
+    Object.assign(issue, Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)));
+    if (change.state === "closed") issue.closed_at = this.clock ? this.clock().toISOString() : null;
+    else if (change.state === "open") issue.closed_at = null;
   }
   statusUrls: string[] = [];
   async createStatus(sha: string, state: string, _d: string, url: string, context = "tested") { this.statuses.push([sha, context, state]); this.statusUrls.push(url); }
