@@ -2,27 +2,25 @@
 // writer of issues besides health.yml's issue step and tooling.yml; they
 // share a concurrency group).
 //
-//   node issues.ts OBSERVATIONS_JSON... [--run-ok]
+//   node issues.ts OBSERVATIONS_JSON... [--run-ok] [--moved]
 //
-// Each problem has one issue, found by label and by the key hidden in its
-// body (kind/package/channel), never by search. The body also records the
-// version and detail it's about, and for watcher issues a count of healthy
-// checks.
+// Each problem has at most one open issue, found by label and by the key
+// hidden in its body (kind/package/channel), never by search. Closed issues
+// stay closed as history. The body also records the version and detail it's
+// about, and for watcher issues a count of healthy checks.
 //   new problem      open an issue
 //   same again       nothing, except one reminder comment a day
 //   changed problem  a comment (new version or different detail)
 //   recovery         close with a comment, only on positive evidence that
 //                    proves the fix; errors and skipped checks are "unknown"
-//   recurrence       reopen: "It's back." when the detail holds nothing
-//                    new, or "Reopened, with a different detail than it
-//                    closed with:" when it does (a downgrade: a different
-//                    move), such as a guard-review for commands added after
-//                    the last ones were reviewed; either names a new version
-//                    (not a downgrade's)
+//   recurrence       open a new issue, unless this run read upstream before
+//                    the previous one was closed (meta.seen or closed_at)
 // A guard-review's title, body and comments say what the guard checks found
 // in plain words (guard-issue.ts), and its title follows what it lists.
 //
 // --run-ok: the run had no infrastructure failure (closes update-failed).
+// --moved: main moved past the checkout this run tested; drop stale base
+//   verdicts (BASE_VERDICTS) and skip the dropped-package sweep.
 // Environment: RUN_URL, DRY_RUN, SEEN_AT, GITHUB_RUN_ATTEMPT.
 //
 // Update runs go one at a time, so their news arrives in the order they read
@@ -146,6 +144,22 @@ interface Meta {
  * propose again (an unverified integrity change keeps the old pin anyway). */
 export const HOLD_KINDS = new Set(["test-failed", "combination-failed"]);
 
+/** Problem kinds that only judge the base checkout a run tested (narrow.ts).
+ * Dropped when main moved past that checkout during the run (--moved). */
+export const BASE_VERDICTS = new Set(["test-failed", "combination-failed", "env-broken", "stable-broken"]);
+
+/** Drop observations that only judge a superseded base checkout. */
+export function dropStaleVerdicts(observations: Observation[], warn = console.warn): Observation[] {
+  const kept: Observation[] = [];
+  const dropped: string[] = [];
+  for (const o of observations) {
+    if (BASE_VERDICTS.has(o.kind)) dropped.push(keyOf(o));
+    else kept.push(o);
+  }
+  if (dropped.length) warn(`issues: main moved; dropped stale base verdicts: ${dropped.join(", ")}`);
+  return kept;
+}
+
 /** The versions held by open issues, as the updater reads them (HELD_JSON). */
 export function heldVersions(issues: Issue[]): { package: string; version: string }[] {
   const held: { package: string; version: string }[] = [];
@@ -261,15 +275,24 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
   const cut = (o: Observation, text: string, max: number) =>
     (o.kind === "guard-review" ? guard.clip(guard.canonical(text), max) : text.slice(0, max));
   observations = observations.map((o) => ({ ...o, detail: cut(o, o.detail ?? "", DETAIL_MAX) }));
-  // One issue per key. Should two share one (a hand-edited body fixed after
-  // a replacement was opened), the open one counts, else the newest; an
-  // older open one is closed as a duplicate, so it holds nothing.
+  // At most one open issue per key; closed ones stay closed as history (the
+  // newest closed one still guards against stale runs). Should two open ones
+  // share a key (a hand-edited body fixed after a replacement was opened), the
+  // newer open one counts and the older open one is closed as a duplicate.
   const byKey = new Map<string, { issue: Issue; meta: Meta }>();
+  // Latest closed_at seen across every closed issue for a key (so even if an
+  // older closed issue was reopened and closed again later, a run that read
+  // upstream before that close won't file a new issue).
+  const latestClosed = new Map<string, number>();
   const duplicates: Issue[] = [];
   const better = (a: Issue, b: Issue) => (a.state === "open") !== (b.state === "open") ? a.state === "open" : a.number > b.number;
   for (const issue of await gh.issues()) {
     const meta = metaOf(issue);
     if (!meta) continue;
+    if (issue.state === "closed" && Number.isFinite(Date.parse(issue.closed_at ?? ""))) {
+      const ts = Date.parse(issue.closed_at!);
+      latestClosed.set(meta.key, Math.max(latestClosed.get(meta.key) ?? -Infinity, ts));
+    }
     const had = byKey.get(meta.key);
     if (!had || better(issue, had.issue)) {
       if (had) duplicates.push(had.issue);
@@ -278,6 +301,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       duplicates.push(issue);
     }
   }
+  const closedSince = (key: string) => seen !== null && Date.parse(seen) < (latestClosed.get(key) ?? -Infinity);
   for (const issue of duplicates) {
     if (issue.state !== "open") continue;
     const kept = byKey.get(metaOf(issue)!.key)!.issue;
@@ -291,7 +315,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
   const close = async (key: string, reason: string, text = `Closing: ${reason}.`) => {
     const { issue, meta } = byKey.get(key)!;
     // The closing reading is recorded too, so an earlier run's late report
-    // can't reopen it.
+    // can't open a new issue for it.
     const closed = { ...meta, seen: newest(meta) };
     const body = withMeta(issue.body, closed);
     await gh.comment(issue.number, say(text));
@@ -339,19 +363,23 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       ? { key, version: o.from ?? o.version, detail: o.detail, clean: 0, reminded: stamp, seen, ...(o.from ? { from: o.from } : {}), ...(to ? { to } : {}) }
       : { key, version: o.version, detail: o.detail, clean: 0, reminded: stamp, seen };
     const found = byKey.get(key);
-    if (!found) {
-      const body = review ? render(o, fresh, runUrl) : render(o, fresh) + (runUrl ? `\n\nFirst seen in ${runUrl}` : "");
-      const created = await gh.createIssue(title(o, fresh), body);
-      byKey.set(key, { issue: { ...created, state: "open", body }, meta: fresh });
+    // An earlier reading: nothing changes. A run's own failure (no channel)
+    // ignores reading order (see the top); the cache job's verdicts (a system
+    // as channel) are about the published tree at that reading, so a re-run's
+    // replay can't file a new issue after a newer fix.
+    const own = RUN_SCOPED.has(o.kind) && o.channel === null;
+    if (found && !own && !counts(found.meta)) continue;
+    if (!found || found.issue.state === "closed") {
+      if (found && !own && closedSince(key)) continue;
+      // Carry the latest known reading forward so an earlier run's late
+      // recovery can't close the newly opened issue.
+      const meta = found ? { ...fresh, seen: newest(found.meta) } : fresh;
+      const body = review ? render(o, meta, runUrl) : render(o, meta) + (runUrl ? `\n\nFirst seen in ${runUrl}` : "");
+      const created = await gh.createIssue(title(o, meta), body);
+      byKey.set(key, { issue: { ...created, state: "open", body }, meta });
       continue;
     }
     const { issue, meta: old } = found;
-    // An earlier reading: nothing changes, not even a reopen. A run's own
-    // failure always counts (see the top).
-    // Only the run's own failure (no channel) ignores reading order; the
-    // cache job's verdicts (a system as channel) are about the published
-    // tree at that reading, so a re-run's replay can't reopen a newer fix.
-    if (!(RUN_SCOPED.has(o.kind) && o.channel === null) && !counts(old)) continue;
     // A downgrade changes only with a different move (its detail follows
     // the move); then it keeps the higher pulled version.
     // A guard-review changes with its items, however its lines group them.
@@ -362,30 +390,8 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     const changed = down ? old.from !== fresh.from || old.to !== fresh.to
       : old.version !== o.version || (review ? !sameItems(old.detail ?? "", o.detail) : old.detail !== o.detail);
     let meta: Meta | null = null;
-    let state: "open" | undefined;
     let note: string | null = null;
-    if (issue.state === "closed") {
-      // One issue per key, so a closed one can come back for something else
-      // (new commands to review): saying "It's back" then reads as the
-      // earlier fix failing. It's back when every line of the detail was in
-      // the one it closed with (part of a joined detail, or none). The detail
-      // alone can't say it's the same problem (a fixed text at a new
-      // version), so a new version is named.
-      // A guard-review's items, each on its own (one line can list several).
-      const before = review ? guard.items(old.detail ?? "") : new Set((old.detail ?? "").split("\n"));
-      const same = down
-        ? old.from === fresh.from && old.to === fresh.to
-        // Nothing to compare (a cut-only detail) is never the same.
-        // Items hidden by a cut the old detail didn't have may be new.
-        : review ? guard.items(o.detail).size > 0 && [...guard.items(o.detail)].every((i) => before.has(i))
-          && (!guard.cutShort(o.detail) || guard.cutShort(old.detail ?? ""))
-        : o.detail.split("\n").every((line) => !line.trim() || before.has(line));
-      const at = !down && o.version && o.version !== old.version ? ` at ${inline(o.version)}` : "";
-      const lead = same ? `It's back${at}` : `Reopened${at}, with a different detail than it closed with`;
-      const text = review ? (same ? guard.reopenedSame : guard.reopened)(pkg, o.version, o.detail)
-        : o.detail ? `${lead}${same ? "." : ":"}\n\n${shown(o.detail)}` : `${lead}.`;
-      [meta, state, note] = [fresh, "open", text];
-    } else if (changed) {
+    if (changed) {
       [meta, note] = [down ? { ...fresh, version: tracked(old.version, fresh.version!) } : fresh,
         review ? guard.changed(pkg, o.version, o.detail) : `Changed:\n\n${shown(o.detail || o.version || "")}`];
     } else if (now.getTime() - Date.parse(old.reminded ?? stamp) >= REMIND_AFTER_MS) {
@@ -399,14 +405,14 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     if (meta) {
       // Re-rendered when what it's about changed; otherwise only its hidden
       // metadata moves.
-      const body = state || changed ? render(o, meta, runUrl) : withMeta(issue.body, meta);
+      const body = changed ? render(o, meta, runUrl) : withMeta(issue.body, meta);
       // A downgrade's title names the version it tracks; a guard-review's,
       // what it lists.
-      const retitle = (down && meta.version !== old.version) || (review && (state || changed) && title(o, meta) !== issue.title)
+      const retitle = (down && meta.version !== old.version) || (review && changed && title(o, meta) !== issue.title)
         ? { title: title(o, meta) } : {};
-      await gh.editIssue(issue.number, { ...retitle, body, ...(state ? { state } : {}) });
+      await gh.editIssue(issue.number, { ...retitle, body });
       if (note) await gh.comment(issue.number, say(note));
-      byKey.set(key, { issue: { ...issue, ...retitle, body, state: state ?? issue.state }, meta });
+      byKey.set(key, { issue: { ...issue, ...retitle, body }, meta });
     }
   }
   const seenProblems = new Set(problems.keys());
@@ -477,8 +483,8 @@ export const seenAt = (env: NodeJS.ProcessEnv, now: Date) => {
  * (SEEN_AT), and never in a re-run (GITHUB_RUN_ATTEMPT above 1, not the
  * `attempt` input): either may have checked out a main from before a
  * package was added. */
-export function packagesFor(env: NodeJS.ProcessEnv, dir = "versions", known: string[] = ALL): Set<string> | null {
-  if (!env.SEEN_AT || Number(env.GITHUB_RUN_ATTEMPT ?? "1") > 1 || !existsSync(dir)) return null;
+export function packagesFor(env: NodeJS.ProcessEnv, dir = "versions", known: string[] = ALL, moved = false): Set<string> | null {
+  if (moved || !env.SEEN_AT || Number(env.GITHUB_RUN_ATTEMPT ?? "1") > 1 || !existsSync(dir)) return null;
   return new Set([...readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)), ...known]);
 }
 
@@ -499,12 +505,18 @@ export function readObservations(files: string[], warn = console.warn): Observat
   return observations;
 }
 
+export async function runCli(argv: string[], gh: Client, env: NodeJS.ProcessEnv = process.env, at = new Date(),
+  dir = "versions", known: string[] = ALL, warn = console.warn) {
+  const moved = argv.includes("--moved");
+  const files = argv.filter((a) => !a.startsWith("--"));
+  let observations = readObservations(files, warn);
+  if (moved) observations = dropStaleVerdicts(observations, warn);
+  if (argv.includes("--run-ok")) observations.push({ kind: "run-ok", package: null, channel: null, version: null, detail: "" });
+  await apply(observations, gh, at, env.RUN_URL ?? "", packagesFor(env, dir, known, moved), seenAt(env, at));
+}
+
 if (import.meta.main) {
-  const files = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const observations = readObservations(files);
-  if (process.argv.includes("--run-ok")) observations.push({ kind: "run-ok", package: null, channel: null, version: null, detail: "" });
   const gh = client();
-  const at = new Date();
-  await apply(observations, gh, at, process.env.RUN_URL ?? "", packagesFor(process.env), seenAt(process.env, at));
+  await runCli(process.argv.slice(2), gh, process.env, new Date());
   console.log(JSON.stringify({ dryRun: gh.actions ?? null }, null, 2));
 }

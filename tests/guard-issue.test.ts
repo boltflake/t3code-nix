@@ -24,8 +24,6 @@ test("guard-issue: a new t3 command, as worded", () => {
     "This issue closes when the bot next publishes an update and t3-nightly has no unchecked commands.",
     `Found by [this run](${URL}).`,
   ].join("\n\n"));
-  assert.equal(guard.reopened("t3-nightly", "5230", d), "Reopened: t3-nightly 5230 has a command that t3code-nix hasn't checked: `t3 workflow withdraw`");
-  assert.equal(guard.reopenedSame("t3-nightly", "5230", d), "Reopened: still not checked in t3-nightly 5230: `t3 workflow withdraw`");
   assert.equal(guard.reminder("t3-nightly", "5230", d), "Still not checked: `t3 workflow withdraw`");
   assert.equal(guard.closed("t3-nightly", "5231"), "Closed: everything in t3-nightly 5231 has been checked.");
 });
@@ -163,7 +161,6 @@ test("guard-issue: a context that isn't ours, an empty detail, a cut list", () =
 
 test("guard-issue: comments name what the head holds, and a cut-only detail", () => {
   assert.equal(guard.reminder("codex", "1", line("codex-hidden-gone", "", "debug-x")), "Still not checked: `codex debug-x`");
-  assert.equal(guard.reopenedSame("codex", "1", line("codex-short-value", "", "y")), "Reopened: still not checked in codex 1: `-y`");
   // Nothing but the cut: not shown as a finding called "cut".
   assert.match(guard.body("t3", "1", "cut\t", ""), /- `\(too long to show here\)`[\s\S]*This list was cut short/);
   // A line that starts like an item but isn't one (its context isn't ours)

@@ -1,0 +1,28 @@
+# Dispatch an update run whenever a human change lands on main, so the next
+# update run starts right away instead of waiting for the hourly run (retrying
+# held updates when nothing else is new upstream). Bot publishes use
+# GITHUB_TOKEN and do not trigger on: push, so this never loops.
+name: landed
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: landed
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: vars.UPDATES == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -16,6 +16,7 @@ import { DryRun } from "../scripts/ci/gh.ts";
 import { Fake } from "./fake-gh.ts";
 import type { Release } from "../scripts/ci/gh.ts";
 import * as issues from "../scripts/ci/issues.ts";
+import * as movedCheck from "../scripts/ci/moved.ts";
 import * as narrow from "../scripts/ci/narrow.ts";
 import { publish, latestChannelTag } from "../scripts/ci/publish.ts";
 import { moved } from "../scripts/lib/snapshot.ts";
@@ -208,27 +209,32 @@ test("issues: guard-review opens per package and closes on guard-reviewed", asyn
   await issues.apply([obs("guard-reviewed", "codex", "4", "")], gh, hours(1));
   assert.deepEqual(gh.issueList.map((i) => i.state), ["closed", "open"]);
   assert.equal(gh.issueList[0].comments!.at(-1)!, "Closed: everything in codex 4 has been checked.");
-  // A later release adds another option: the same issue reopens, naming it,
-  // and its title and body follow.
+  // A later release adds another option: a new issue opens, leaving the closed
+  // one untouched, with title and body matching the new items.
   await issues.apply([obs("guard-review", "codex", "5", opt("--a", "--b"))], gh, hours(2));
-  assert.equal(gh.issueList[0].state, "open");
-  assert.equal(gh.issueList[0].comments!.at(-1)!,
-    "Reopened: codex 5 has 2 options that take a value, and the guard doesn't know them yet: `--a`, `--b`");
-  assert.equal(gh.issueList[0].title, "codex: new options not checked yet");
-  assert.match(gh.issueList[0].body, /^- `--b`$/m);
-  // Closed again, then the same items back: still not checked.
+  assert.equal(gh.issueList[0].state, "closed");
+  assert.equal(gh.issueList[0].comments!.length, 1);
+  const second = gh.issueList[2];
+  assert.equal(second.state, "open");
+  assert.equal(second.title, "codex: new options not checked yet");
+  assert.match(second.body, /^- `--b`$/m);
+  assert.equal(second.comments!.length, 0);
+  // Closed again, then back with an item: another new issue opens.
   await issues.apply([obs("guard-reviewed", "codex", "5", "")], gh, hours(3));
+  assert.equal(second.state, "closed");
   await issues.apply([obs("guard-review", "codex", "6", opt("--b"))], gh, hours(4));
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "Reopened: still not checked in codex 6: `--b`");
+  const third = gh.issueList[3];
+  assert.equal(third.state, "open");
+  assert.equal(third.title, "codex: new option not checked yet");
   // Changed while open: a second kind, so two things to check.
   await issues.apply([obs("guard-review", "codex", "7", `${opt("--b")}\ncodex-short-flag\t\tq`)], gh, hours(4.5));
-  assert.equal(gh.issueList[0].title, "codex: 2 things to check");
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "Now to check:\n\n"
+  assert.equal(third.title, "codex: 2 things to check");
+  assert.equal(third.comments!.at(-1)!, "Now to check:\n\n"
     + "- codex 7 has an option that takes a value, and the guard doesn't know it yet: `--b`\n"
     + "- codex 7 has a short flag that the guard doesn't know: `-q`");
   // A day on: the reminder names them.
   await issues.apply([obs("guard-review", "codex", "7", `${opt("--b")}\ncodex-short-flag\t\tq`)], gh, hours(29));
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "Still not checked: `--b`, `-q`");
+  assert.equal(third.comments!.at(-1)!, "Still not checked: `--b`, `-q`");
 });
 
 test("issues: a guard check's items become the issue's words, end to end", async () => {
@@ -259,44 +265,28 @@ test("issues: a guard check's items become the issue's words, end to end", async
   await issues.apply([obs("guard-review", "codex", "3", "codex-short-flag\t\tq\tr\ncut\t")], gh, hours(3));
   assert.equal(gh.issueList[0].comments!.length, comments + 1);
   assert.match(gh.issueList[0].body, /This list was cut short/);
-  // Closed, then back with nothing that fits (cut only): reopened as new,
-  // never as "still not checked".
+  // Closed, then back with a cut-only detail: opens a fresh issue.
   await issues.apply([obs("guard-reviewed", "codex", "3", "")], gh, hours(4));
   await issues.apply([obs("guard-review", "codex", "4", "cut\t")], gh, hours(5));
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^Reopened: /);
-  assert.doesNotMatch(gh.issueList[0].comments!.at(-1)!, /still not checked/);
-  // Closed with every name shown, back cut short with those names visible:
-  // the hidden ones may be new, so not "still not checked".
-  const shortFlags = (n: number) => ["codex-short-flag", "", ...Array.from({ length: n }, (_, i) => `f${String(i).padStart(3, "0")}`)].join("\t");
-  await issues.apply([obs("guard-review", "codex", "5", shortFlags(10))], gh, hours(6));
-  await issues.apply([obs("guard-reviewed", "codex", "5", "")], gh, hours(7));
-  await issues.apply([obs("guard-review", "codex", "6", shortFlags(10) + "\ncut\t")], gh, hours(8));
-  assert.doesNotMatch(gh.issueList[0].comments!.at(-1)!, /still not checked/);
+  assert.equal(gh.issueList.length, 2);
+  assert.equal(gh.issueList[0].state, "closed");
+  assert.equal(gh.issueList[1].state, "open");
+  assert.match(gh.issueList[1].body, /This list was cut short/);
 });
 
-test("issues: a reopen is \"It's back\" for part of the detail it closed with, or none", async () => {
+test("issues: a recurrence opens a new issue and leaves the closed one untouched", async () => {
   const gh = new Fake();
-  // Two jobs' details, joined; it closes, then one of them comes back.
-  await issues.apply([obs("resolve-failed", "grok", null, "a\nb"), obs("resolve-failed", "grok", null, "c")], gh, now);
+  await issues.apply([obs("resolve-failed", "grok", null, "a\nb"), obs("resolve-failed", "grok", null, "c")], gh, now, "https://run/1");
   await issues.apply([obs("pass", "grok", "4")], gh, hours(1));
-  await issues.apply([obs("resolve-failed", "grok", null, "c")], gh, hours(2));
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^It's back\./);
-  // No detail at all is nothing new either.
+  const closedComments = gh.issueList[0].comments!.length;
+  await issues.apply([obs("resolve-failed", "grok", null, "c")], gh, hours(2), "https://run/2");
+  assert.deepEqual(await states(gh), ["closed", "open"]);
+  assert.equal(gh.issueList[0].comments!.length, closedComments, "closed issue gets no comment");
+  assert.match(gh.issueList[1].body, /\n```\nc\n```\n[\s\S]*First seen in https:\/\/run\/2$/);
   await issues.apply([obs("pass", "grok", "4")], gh, hours(3));
-  await issues.apply([obs("resolve-failed", "grok", null, "")], gh, hours(4));
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "It's back.");
-  // A line it didn't have is a different detail.
-  await issues.apply([obs("pass", "grok", "4")], gh, hours(5));
-  await issues.apply([obs("resolve-failed", "grok", null, "cc\nd")], gh, hours(6));
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "Reopened, with a different detail than it closed with:\n\n```\ncc\nd\n```");
-  // One line it had and one it didn't: a different detail.
-  await issues.apply([obs("pass", "grok", "4")], gh, hours(6.5));
-  await issues.apply([obs("resolve-failed", "grok", null, "cc\nx")], gh, hours(6.7));
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^Reopened, with a different detail/);
-  // Lines match whole: part of a line is still a different detail.
-  await issues.apply([obs("pass", "grok", "4")], gh, hours(7));
-  await issues.apply([obs("resolve-failed", "grok", null, "c")], gh, hours(8));
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^Reopened, with a different detail/);
+  await issues.apply([obs("resolve-failed", "grok", null, "cc\nd")], gh, hours(4), "https://run/4");
+  assert.deepEqual(await states(gh), ["closed", "closed", "open"]);
+  assert.match(gh.issueList[2].body, /\n```\ncc\nd\n```\n/);
 });
 
 /** A downgrade as the updater reports it: upstream moved `pkg` back. */
@@ -396,22 +386,21 @@ test("issues: one pull on the latest channel opens an issue per pin it moved, ea
   assert.deepEqual(await states(gh), ["closed", "closed"]);
 });
 
-test("issues: a downgrade reopens on a new move, starting over; a hand-closed one with the move standing reopens", async () => {
+test("issues: a downgrade opens a new issue on a later move or after a hand close", async () => {
   const gh = new Fake();
   await issues.apply([down("grok", "2.0.0", "1.9.0")], gh, now);
   await issues.apply([obs("pass", "grok", "2.1.0")], gh, hours(1));
   assert.equal(gh.issueList[0].state, "closed");
-  // Pulled again later, from a lower version: it starts over with that move.
+  // Pulled again later, from a lower version: a new issue starts over with that move.
   await issues.apply([down("grok", "1.9.5", "1.9.0")], gh, hours(2));
-  assert.equal(gh.issueList[0].state, "open");
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^Reopened, with a different detail than it closed with:\n/);
-  assert.equal(issues.metaOf(gh.issueList[0])!.version, "1.9.5");
-  assert.equal(gh.issueList[0].title, "downgrade: grok (1.9.5 pulled)");
-  // Closed by hand while the move still stands: the next report reopens it.
-  gh.issueList[0].state = "closed";
+  assert.deepEqual(await states(gh), ["closed", "open"]);
+  assert.equal(issues.metaOf(gh.issueList[1])!.version, "1.9.5");
+  assert.equal(gh.issueList[1].title, "downgrade: grok (1.9.5 pulled)");
+  // Closed by hand while the move still stands: the next report opens a new issue.
+  gh.issueList[1].state = "closed";
   await issues.apply([down("grok", "1.9.5", "1.9.0")], gh, hours(3));
-  assert.equal(gh.issueList[0].state, "open");
-  assert.match(gh.issueList[0].comments!.at(-1)!, /^It's back\./, "the same move");
+  assert.deepEqual(await states(gh), ["closed", "closed", "open"]);
+  assert.equal(gh.issueList[2].title, "downgrade: grok (1.9.5 pulled)");
 });
 
 test("issues: a downgrade from an earlier reading changes nothing; its package gone closes it", async () => {
@@ -1610,7 +1599,7 @@ test("issues: upstream text can't break the metadata, ping anyone or run long", 
   const nasty = "GraphQL: {\"a\":1} --> <b>hi</b> ```x``` @someone " + "y".repeat(5000);
   const o = obs("resolve-failed", "grok", null, nasty);
   for (let i = 0; i < 3; i++) await issues.apply([o], gh, hours(i * 30), "https://run");
-  // One issue, found again each run (a reminder and a reopen), never a new one.
+  // One open issue while active (with daily reminders), never a duplicate.
   assert.equal(gh.issueList.length, 1);
   const issue = gh.issueList[0];
   const meta = issues.metaOf(issue)!;
@@ -1620,9 +1609,9 @@ test("issues: upstream text can't break the metadata, ping anyone or run long", 
   // Shown in a code block longer than any backtick run inside it.
   assert.match(issue.body, /\n````\nGraphQL: .*@someone y+\n````\n/);
   await issues.apply([obs("pass", "grok", "4")], gh, hours(100));
-  await issues.apply([o], gh, hours(101), "https://run"); // back: the comment quotes it too
-  const back = gh.issueList[0].comments!.at(-1)!;
-  assert.match(back, /^It's back\.\n\n````\n[\s\S]*\n````\n\nhttps:\/\/run$/);
+  await issues.apply([o], gh, hours(101), "https://run"); // back: a new issue quotes it safely too
+  assert.deepEqual(await states(gh), ["closed", "open"]);
+  assert.match(gh.issueList[1].body, /\n````\nGraphQL: .*@someone y+\n````\n[\s\S]*First seen in https:\/\/run$/);
 });
 
 test("issues: a detail with $& survives a metadata update", async () => {
@@ -1669,11 +1658,11 @@ test("issues: lifecycle", async () => {
   await issues.apply([obs("pass", "grok", "4")], gh, hours(28)); // pass for a newer version: superseded
   assert.equal(gh.issueList[0].state, "closed");
   assert.match(gh.issueList[0].comments!.at(-1)!, /superseded/);
-  await issues.apply([obs("test-failed", "grok", "5", "d")], gh, hours(29)); // recurrence reopens
-  assert.deepEqual(gh.issueList.filter((i) => i.title.startsWith("test-failed")).map((i) => i.state), ["open"]);
+  await issues.apply([obs("test-failed", "grok", "5", "d")], gh, hours(29)); // recurrence opens a new issue
+  assert.deepEqual(gh.issueList.filter((i) => i.title.startsWith("test-failed")).map((i) => i.state), ["closed", "open"]);
 });
 
-test("issues: an earlier reading of upstream never moves, closes or reopens a problem", async () => {
+test("issues: an earlier reading of upstream never moves, closes or resurrects a problem", async () => {
   // A re-run of an old run's failed jobs keeps its reading, so its issues job
   // can come after a newer run's; run IDs follow dispatch order, and upstream
   // can roll back: only when each run read upstream orders their news.
@@ -1698,17 +1687,17 @@ test("issues: an earlier reading of upstream never moves, closes or reopens a pr
   assert.equal(gh.issueList[0].state, "closed");
   await issues.apply([obs("test-failed", "grok", "2.0.0", "fails")], gh, hours(2), "", null, t(30));
   assert.deepEqual(held(gh), [{ package: "grok", version: "2.0.0" }]);
-  // A late failure from an earlier reading doesn't reopen what a later one
-  // closed, even about a newer version.
+  // A late failure from an earlier reading doesn't open a new issue after a
+  // later one closed it, even about a newer version.
   gh = new Fake();
   await issues.apply([obs("test-failed", "fx", "1.0.0", "fails")], gh, now, "", null, t(10));
   await issues.apply([obs("pass", "fx", "2.0.0")], gh, hours(1), "", null, t(20));
   assert.equal(gh.issueList[0].state, "closed");
   assert.equal(issues.metaOf(gh.issueList[0])!.seen, t(20), "the close is recorded");
   await issues.apply([obs("test-failed", "fx", "2.0.0", "fails")], gh, hours(2), "", null, t(15));
-  assert.equal(gh.issueList[0].state, "closed");
+  assert.deepEqual(await states(gh), ["closed"]);
   await issues.apply([obs("test-failed", "fx", "2.0.0", "fails")], gh, hours(3), "", null, t(25));
-  assert.equal(gh.issueList[0].state, "open", "a later reading does");
+  assert.deepEqual(await states(gh), ["closed", "open"], "a later reading opens a new issue");
   // The same version: an earlier reading changes nothing; a later one is
   // recorded even with nothing else new.
   gh = new Fake();
@@ -1783,16 +1772,174 @@ test("issues: a run's own failure counts whenever it arrives", async () => {
   await issues.apply([ok], gh, hours(1), "", null, t(20));
   assert.equal(gh.issueList[0].state, "closed");
   await issues.apply([failed], gh, hours(2), "", null, t(10));
-  assert.equal(gh.issueList[0].state, "open");
+  assert.deepEqual(await states(gh), ["closed", "open"]);
   // The same reading time (a re-run of the issues job) counts.
   await issues.apply([ok], gh, hours(3), "", null, t(20));
-  assert.equal(gh.issueList[0].state, "closed");
-  // An earlier reading's own failure reopens it, but doesn't drag its
+  assert.deepEqual(await states(gh), ["closed", "closed"]);
+  // An earlier reading's own failure opens a new issue, but doesn't drag its
   // recorded reading back: a still-earlier success arriving late can't close it.
   await issues.apply([failed], gh, hours(4), "", null, t(12));
-  assert.deepEqual([gh.issueList[0].state, issues.metaOf(gh.issueList[0])!.seen], ["open", t(20)]);
+  assert.deepEqual([await states(gh), issues.metaOf(gh.issueList[2])!.seen], [["closed", "closed", "open"], t(20)]);
   await issues.apply([ok], gh, hours(5), "", null, t(15));
-  assert.equal(gh.issueList[0].state, "open");
+  assert.equal(gh.issueList[2].state, "open");
+});
+
+test("issues: a hand or PR close blocks stale runs read before closed_at, but not later readings", async () => {
+  const t = (m: number) => new Date(now.getTime() + m * 60_000).toISOString();
+  const gh = new Fake();
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], gh, now, "", null, t(10));
+  // Closed by a PR merge at t(20): meta.seen is still t(10), closed_at is t(20).
+  gh.issueList[0].state = "closed";
+  gh.issueList[0].closed_at = t(20);
+  // A run that read upstream at t(15) (after t(10), before t(20)) does not file a new issue.
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], gh, hours(1), "", null, t(15));
+  assert.deepEqual(await states(gh), ["closed"]);
+  // A run that read upstream at or after t(20) does open a fresh issue.
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], gh, hours(2), "", null, t(20));
+  assert.deepEqual(await states(gh), ["closed", "open"]);
+  // Missing closed_at falls back to meta.seen ordering.
+  const noClosedAt = new Fake();
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], noClosedAt, now, "", null, t(10));
+  noClosedAt.issueList[0].state = "closed";
+  noClosedAt.issueList[0].closed_at = null;
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], noClosedAt, hours(1), "", null, t(5));
+  assert.deepEqual(await states(noClosedAt), ["closed"]);
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], noClosedAt, hours(2), "", null, t(15));
+  assert.deepEqual(await states(noClosedAt), ["closed", "open"]);
+  // Bot-closed issue with Fake.clock: both meta.seen and closed_at are set,
+  // and an older closed issue re-closed later also guards against stale runs.
+  const timed = new Fake();
+  let clock = now;
+  timed.clock = () => clock;
+  await issues.apply([obs("test-failed", "t3-nightly", "1.0", "fails")], timed, now, "", null, t(10));
+  clock = new Date(now.getTime() + 30 * 60_000);
+  await issues.apply([obs("pass", "t3-nightly", "1.0")], timed, clock, "", null, t(20));
+  assert.equal(timed.issueList[0].closed_at, t(30));
+  // Seen at t(25): newer than meta.seen (t(20)) but earlier than closed_at (t(30)).
+  await issues.apply([obs("test-failed", "t3-nightly", "1.1", "fails")], timed, hours(1), "", null, t(25));
+  assert.deepEqual(await states(timed), ["closed"]);
+  // Newer than both meta.seen and closed_at opens a new issue.
+  await issues.apply([obs("test-failed", "t3-nightly", "1.1", "fails")], timed, hours(2), "", null, t(35));
+  assert.deepEqual(await states(timed), ["closed", "open"]);
+});
+
+test("issues: --moved drops base verdicts and disables the dropped-package sweep end to end", async () => {
+  const all = [
+    obs("test-failed", "t3-nightly", "1", "d"),
+    obs("combination-failed", "t3-nightly", "1", "d"),
+    obs("env-broken", null, null, "d"),
+    obs("stable-broken", null, null, "d"),
+    obs("test-passed", "t3-nightly", "1"),
+    obs("env-ok", null, null),
+    obs("stable-ok", null, null),
+    obs("resolve-failed", "grok", null, "net"),
+    obs("redispatched", null, null, "main moved"),
+    obs("update-failed", null, null, "cap"),
+    obs("tag-mismatch", null, "1", "tag"),
+  ];
+  const warned: string[] = [];
+  const kept = issues.dropStaleVerdicts(all, (m) => warned.push(m));
+  assert.deepEqual(kept.map((o) => o.kind), ["test-passed", "env-ok", "stable-ok", "resolve-failed", "redispatched", "update-failed", "tag-mismatch"]);
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /test-failed\/t3-nightly\/-/);
+  assert.match(warned[0], /stable-broken\/-\/-/);
+  assert.equal(issues.packagesFor({ SEEN_AT: now.toISOString() }, join(import.meta.dirname, "..", "versions"), ["grok"], true), null);
+  // End-to-end runCli check: --moved drops test-failed, keeps resolve-failed,
+  // and skips the dropped-package sweep so a newer package's issue stays open.
+  const gh = new Fake();
+  await issues.apply([obs("resolve-failed", "newer-pkg", null, "net")], gh, now, "", new Set(["newer-pkg"]), now.toISOString());
+  const obsPath = join(tmp, "obs.json");
+  writeFileSync(obsPath, JSON.stringify({ observations: [obs("test-failed", "t3-nightly", "1", "d"), obs("resolve-failed", "grok", null, "net")] }));
+  const cliWarned: string[] = [];
+  await issues.runCli([obsPath, "--moved"], gh, { SEEN_AT: hours(1).toISOString() }, hours(1),
+    join(import.meta.dirname, "..", "versions"), ["grok"], (m) => cliWarned.push(m));
+  assert.deepEqual(gh.issueList.map((i) => [i.title, i.state]), [
+    ["resolve-failed: newer-pkg", "open"],
+    ["resolve-failed: grok", "open"],
+  ]);
+  assert.equal(cliWarned.length, 1);
+  assert.match(cliWarned[0], /test-failed\/t3-nightly\/-/);
+});
+
+test("moved: detects ref movement, dispatches retries up to the cap, and handles errors", async () => {
+  const base = "a".repeat(40);
+  const next = "b".repeat(40);
+  const gh = new Fake();
+  gh.refMap["refs/heads/main"] = base;
+  assert.deepEqual(await movedCheck.checkMoved(base, gh, {}, true), { moved: false, observations: [] });
+  assert.deepEqual(gh.dispatches, []);
+
+  gh.refMap["refs/heads/main"] = next;
+  // Check-only mode (narrow-plan / post-publish reconcile): no dispatch.
+  assert.deepEqual(await movedCheck.checkMoved(base, gh, {}, false), { moved: true, observations: [] });
+  assert.deepEqual(gh.dispatches, []);
+
+  // Dispatch mode: starts attempt 1 on main.
+  const r1 = await movedCheck.checkMoved(base, gh, { ATTEMPT: "0" }, true);
+  assert.equal(r1.moved, true);
+  assert.deepEqual(r1.observations.map((o) => o.kind), ["redispatched"]);
+  assert.deepEqual(gh.dispatches, [["update.yml", "main", { attempt: "1" }]]);
+
+  // Dry run on a branch carries dry_run and the branch name.
+  gh.refMap["refs/heads/fix/x"] = next;
+  const dry = await movedCheck.checkMoved(base, gh, { GITHUB_REF: "refs/heads/fix/x", GITHUB_REF_NAME: "fix/x", DRY_RUN: "true" }, true);
+  assert.equal(dry.moved, true);
+  assert.deepEqual(gh.dispatches.at(-1), ["update.yml", "fix/x", { attempt: "1", dry_run: "true" }]);
+
+  // Cap reached: update-failed, no further dispatch.
+  const before = gh.dispatches.length;
+  const capped = await movedCheck.checkMoved(base, gh, { ATTEMPT: String(movedCheck.MAX_ATTEMPTS - 1) }, true);
+  assert.equal(capped.moved, true);
+  assert.deepEqual(capped.observations.map((o) => o.kind), ["update-failed"]);
+  assert.equal(gh.dispatches.length, before);
+
+  // Missing ref or API error warns and returns moved=false.
+  const warnings: string[] = [];
+  const empty = new Fake();
+  assert.equal(await movedCheck.hasMoved(base, empty, {}, (m) => warnings.push(m)), false);
+  const broken = { refs: async () => { throw new Error("502"); } };
+  assert.equal(await movedCheck.hasMoved(base, broken, {}, (m) => warnings.push(m)), false);
+  assert.equal(warnings.length, 2);
+
+  // Movement is reported before dispatch runs, so a dispatch failure still tells
+  // issues to drop stale base verdicts.
+  const emitted: boolean[] = [];
+  const failingDispatch = {
+    refs: async () => ({ "refs/heads/main": next }),
+    dispatch: async () => { throw new Error("503"); },
+  };
+  await assert.rejects(movedCheck.checkMoved(base, failingDispatch, {}, true, () => {}, (m) => emitted.push(m)), /503/);
+  assert.deepEqual(emitted, [true]);
+});
+
+test("workflows: stale-run bailout, fallback never reopens, and landed.yml dispatches on main push", () => {
+  const update = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  assert.ok(!update.includes("gh issue reopen"), "fallback never reopens closed issues");
+  assert.ok(update.includes("gh issue list --label t3code-nix --state open"), "fallback looks up open issues only");
+  // narrow-plan exposes `moved`, narrow & decide bail out on it.
+  assert.ok(update.includes("moved: ${{ steps.moved.outputs.moved }}"));
+  assert.ok(update.includes("&& needs.narrow-plan.outputs.moved != 'true'"));
+  // reconcile runs its repairs before checking moved (so a failed dispatch
+  // cannot skip repairs), guards dispatch with !cancelled(), and wires MOVED into issues.
+  const rec = update.slice(update.indexOf("\n  reconcile:\n"), update.indexOf("\n  issues:\n"));
+  assert.ok(rec.indexOf("scripts/ci/reconcile.ts") > 0 && rec.indexOf("scripts/ci/reconcile.ts") < rec.indexOf("scripts/ci/moved.ts"));
+  assert.ok(rec.indexOf("scripts/ci/moved.ts") < rec.indexOf("actions/upload-artifact"));
+  assert.ok(rec.includes("if: ${{ !cancelled() && needs.resolve.outputs.inputs != '' && needs.publish.outputs.published == '' }}"));
+  const iss = update.slice(update.indexOf("\n  issues:\n"));
+  assert.ok(iss.includes("MOVED: ${{ needs.narrow-plan.outputs.moved == 'true' || needs.reconcile.outputs.moved == 'true' }}"));
+  assert.ok(iss.includes("flags+=(--moved)"));
+
+  const landedEntry = workflows().find(([f]) => f === "landed.yml");
+  assert.ok(landedEntry, "landed.yml exists");
+  const landed = landedEntry[1];
+  assert.deepEqual(landed.on.push, { branches: ["main"] });
+  assert.equal(landed.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(landed.permissions, { contents: "read" });
+  assert.equal(landed.jobs.dispatch.if, "vars.UPDATES == 'true'");
+  assert.deepEqual(landed.jobs.dispatch.permissions, { actions: "write" });
+  assert.equal(landed.jobs.dispatch.steps.length, 1);
+  assert.ok(!landed.jobs.dispatch.steps[0].uses, "no checkout needed");
+  assert.equal(landed.jobs.dispatch.steps[0].run.trim(), 'gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main');
 });
 
 test("issues: the daily reminder comes at exactly a day", async () => {
@@ -2572,7 +2719,7 @@ test("issues: a bump-waiting opened before the pin existed (no version) closes o
   assert.deepEqual(await states(gh), ["closed"]);
 });
 
-test("issues: a re-run's replayed cache verdict doesn't reopen what a newer publish fixed; the run's own failure still counts", async () => {
+test("issues: a re-run's replayed cache verdict doesn't open a new issue after a newer publish fixed it; the run's own failure still counts", async () => {
   const gh = new Fake();
   const at = (h: number) => new Date(Date.UTC(2026, 10, 14, h)).toISOString();
   const licence = obs("update-failed", null, null, "on the cache allowlist but not free: fx; nothing pushed", "x86_64-linux");

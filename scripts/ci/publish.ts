@@ -48,9 +48,8 @@ import { differing, moved, SNAPSHOT } from "../lib/snapshot.ts";
 import { obs, type Observation } from "../update.ts";
 import { load, tree, type Input } from "./candidate.ts";
 import { client, type Client } from "./gh.ts";
+import { restart } from "./moved.ts";
 import { parseChannels, type Channel } from "../lib/electron-fallback.ts";
-
-export const MAX_ATTEMPTS = 3;
 /** Pushes to main per run when the ruleset doesn't see `tested` yet. */
 export const PUSH_TRIES = 4;
 /** The wait between those pushes: this, then twice it, and so on. */
@@ -95,7 +94,6 @@ export async function publish(dir: string, final: string[], expectedTree: string
   const c = load(dir);
   const dry = env.DRY_RUN === "true";
   const runId = env.RUN_ID ?? "local";
-  const attempt = Number(env.ATTEMPT || 0);
 
   if (!dry && env.GITHUB_REF && env.GITHUB_REF !== "refs/heads/main") throw new Failed(`a real run publishes only from main, not ${env.GITHUB_REF}`);
   if (git("rev-parse", "HEAD") !== c.base) throw new Failed(`checkout is not the candidate's base ${c.base}`);
@@ -157,11 +155,7 @@ export async function publish(dir: string, final: string[], expectedTree: string
 
   git("fetch", "-q", remote, "main");
   if (git("rev-parse", "FETCH_HEAD") === c.base) throw new Failed(`push rejected although main didn't move:\n${result.stderr}`);
-  if (attempt + 1 >= MAX_ATTEMPTS) {
-    return [obs("update-failed", null, null, `main kept moving during ${MAX_ATTEMPTS} runs in a row; giving up until the next trigger`)];
-  }
-  await gh.dispatch("update.yml", "main", { attempt: String(attempt + 1) });
-  return [obs("redispatched", null, null, `main moved during the run; attempt ${attempt + 1}`)];
+  return [await restart(gh, env)];
 }
 
 if (import.meta.main) {

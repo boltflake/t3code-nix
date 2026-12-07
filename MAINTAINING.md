@@ -66,7 +66,8 @@ unit check, already lints the workflows and fails the change.
 
 The update runs, the hourly health check and the weekly tooling check
 (`tooling.yml`) open issues and close them by themselves; every kind is
-listed in `PROBLEMS` in `scripts/ci/issues.ts`. These seven need explaining:
+listed in `PROBLEMS` in `scripts/ci/issues.ts`. Closed issues stay closed as
+history — a recurrence opens a new issue. These seven need explaining:
 
 | Issue | What it means | What to do | It closes when |
 | --- | --- | --- | --- |
@@ -172,6 +173,13 @@ Unticking it on the wrong release doesn't work: GitHub keeps the marker
 there.
 
 ## Making changes
+
+Merging a change to `main` dispatches `update.yml` immediately (`landed.yml`)
+instead of waiting for the hourly run (queuing behind any active run in the
+`update` concurrency group, and retrying held updates when nothing else is new
+upstream). If `main` moves before `narrow-plan` checks a failing run, that run
+skips narrowing; later movement still drops stale base verdicts and retries on
+the new `main` in `reconcile`.
 
 ### Rules for providers
 

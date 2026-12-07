@@ -656,6 +656,37 @@ test("GitHub client: a run whose publish re-dispatched a retry isn't done; the r
   }
 });
 
+test("GitHub client: a failing run whose reconcile re-dispatched a retry isn't done either", async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith("/workflows/update.yml/runs")) {
+      return Response.json({ workflow_runs: [
+        // Reconcile found main moved after narrow-plan skipped publish, and re-dispatched.
+        { id: 2, run_attempt: 1, display_title: "update (retry 1)", created_at: "2026-11-13T01:12:00Z", status: "queued", conclusion: null },
+        { id: 1, run_attempt: 1, display_title: "update", created_at: "2026-11-13T01:00:00Z", run_started_at: "2026-11-13T01:00:00Z",
+          status: "completed", conclusion: "success", updated_at: "2026-11-13T01:14:00Z" },
+      ] });
+    }
+    return Response.json({ total_count: 4, jobs: [
+      { name: "resolve", run_attempt: 1, conclusion: "success", started_at: "2026-11-13T01:01:00Z" },
+      { name: "publish", run_attempt: 1, conclusion: "skipped" },
+      { name: "reconcile", run_attempt: 1, conclusion: "success" },
+      { name: "issues", run_attempt: 1, conclusion: "success" },
+    ] });
+  }) as typeof fetch;
+  try {
+    const runs = await new GitHub("o/r", "tok").updateRuns(new Date("2026-11-13T01:20:00Z"));
+    assert.deepEqual(runs.map((r) => [r.waiting, r.done, r.ran ?? false]), [[true, false, false], [false, false, true]]);
+    const key = { written: "2026-11-13T01:15:00Z", entries: { codex: { version: "2.0", firstSeen: "2026-11-13T00:20:00Z" } }, sources: {} };
+    const keys = Object.fromEntries(CRON_KEYS.map((k) => [k, key]));
+    const out = assess({ keys }, null, { codex: "1.0" }, [], new Date("2026-11-13T01:20:00Z"), runs);
+    assert.ok(!out.some((o) => o.kind === "update-lag"), JSON.stringify(out));
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test("GitHub client: a gate re-dispatch hands over too, so a chained retry waiting in the queue isn't a lag", async () => {
   const real = globalThis.fetch;
   const run = (id: number, title: string, created: string, extra: object) => ({ id, run_attempt: 1, display_title: title, created_at: created, ...extra });
