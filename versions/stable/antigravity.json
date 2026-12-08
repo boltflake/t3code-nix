@@ -1,20 +1,20 @@
 {
   "name": "antigravity",
-  "version": "1.5.25",
+  "version": "1.5.26",
   "assets": {
     "x86_64-linux": {
-      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz",
-      "hash": "sha512-sUrra+hrpBEe0yfhjGt7YkuxfTTb+dcrnjq7d698rxEIpF/m9IB2Tx6VretoS8QRJkK8DOTVp2N6bu907fheCg==",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.26-5842117080252416/linux-x64/cli_linux_x64.tar.gz",
+      "hash": "sha512-Mp5gdYJrEwR3FAzFPRnFHckjNtQXKDkC0zQUoL704/vJxQTJPYwxdO1eJEnZN47f/vuurKDAocQKSy+3T7f+gQ==",
       "checksumSource": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
     },
     "aarch64-linux": {
-      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-arm/cli_linux_arm64.tar.gz",
-      "hash": "sha512-3AuXSv/eliOxWe7DTXL9SPDSIFOKf6YMaP94YV5ltzKj4CBp8MRsPH0lSToZ+abab+YN1x013D6x3FcYt0fURg==",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.26-5842117080252416/linux-arm/cli_linux_arm64.tar.gz",
+      "hash": "sha512-5MIaufLU4gH5h+rBOlephIdNWsW66o+K7XqXa9IY8aaRxstqxnqpMW8WU8Tag7wd8tRHSNALR0jP5QfuXwx/Sg==",
       "checksumSource": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
     }
   },
   "released": {
-    "at": "2026-12-05T02:05:42.000Z",
+    "at": "2026-12-07T19:49:27.000Z",
     "kind": "uploaded"
   }
 }
