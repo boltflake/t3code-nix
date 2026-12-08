@@ -1,29 +1,29 @@
 {
   "name": "fx",
-  "version": "0.0.18",
-  "tag": "v0.0.18",
+  "version": "0.0.19",
+  "tag": "v0.0.19",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/vercel-labs/fx/releases/download/v0.0.18/fx-linux-x86_64.tar.gz",
-      "hash": "sha256-5JEgQMH7KhzaQWL9j0D8ZqqAoaCjBq9jMrVCa9ysmbY=",
-      "assetId": 792334773,
-      "digest": "sha256:e4912040c1fb2a1cda4162fd8f40fc66aa80a1a0a306af6332b5426bdcac99b6"
+      "url": "https://github.com/vercel-labs/fx/releases/download/v0.0.19/fx-linux-x86_64.tar.gz",
+      "hash": "sha256-3VgdmzWRUIQzUUKKQ/tpvXg3/JRZgFnDtIeKY4omTMY=",
+      "assetId": 851748220,
+      "digest": "sha256:dd581d9b359150843351428a43fb69bd7837fc94598059c3b4878a638a264cc6"
     },
     "aarch64-linux": {
-      "url": "https://github.com/vercel-labs/fx/releases/download/v0.0.18/fx-linux-aarch64.tar.gz",
-      "hash": "sha256-Qyo0O30PsV3ORUqx4QBAHfHuTwH7HmiaZFV+a5pX7OU=",
-      "assetId": 792334791,
-      "digest": "sha256:432a343b7d0fb15dce454ab1e100401df1ee4f01fb1e689a64557e6b9a57ece5"
+      "url": "https://github.com/vercel-labs/fx/releases/download/v0.0.19/fx-linux-aarch64.tar.gz",
+      "hash": "sha256-B4HKP/XjQ9qooZ0PTmCNzNsW80vRB0ROywauIihJgdc=",
+      "assetId": 851748301,
+      "digest": "sha256:0781ca3ff5e343daa8a19d0f4e608dccdb16f34bd107444ecb06ae22284981d7"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/vercel-labs/fx/6196071b3c1b8bca22614164a5597e4a11c1b2e7/LICENSE",
+      "url": "https://raw.githubusercontent.com/vercel-labs/fx/8f46e26e1d69e1843ed7f0c77c114f24ff48b0a9/LICENSE",
       "hash": "sha256-8ZMtq7SFbrb2y6aDvoZDOOZUASSSZCrrWeXkhIP4NsQ="
     }
   },
   "released": {
-    "at": "2026-11-25T16:50:38.000Z",
+    "at": "2026-12-08T18:32:23.000Z",
     "kind": "published"
   }
 }
