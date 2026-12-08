@@ -54,7 +54,15 @@ Pages source set to "GitHub Actions".
 
 **The binary cache.** The update run's cache job runs only once the
 variable `CACHIX_CACHE` (the cache's name) is set, and needs the secret
-`CACHIX_AUTH_TOKEN` to push.
+`CACHIX_AUTH_TOKEN` to push. When `t3code-unwrapped` runs on nixpkgs'
+Electron, its split `t3code-electron-<version>` runtime
+(`pkgs/t3code/electron.nix`, exposed only as `passthru.electronRuntime` and not
+as a top-level package) is pushed automatically through `t3code-unwrapped`'s
+closure and verified in `manifest-*.json` alongside the allowlisted packages.
+Because its derivation name tracks nixpkgs' Electron version rather than a
+pin in `versions/`, `OWN_BUILDS` in `scripts/lib/nixcache.ts` recognizes
+`t3code-electron-X.Y.Z` as one of our own builds during nixpkgs bumps (while
+still checking that its `electron_N-bin` input is on `cache.nixos.org`).
 
 **Security settings.** Turn on, in the repository's Settings under "Advanced
 Security": secret scanning with push protection, private vulnerability

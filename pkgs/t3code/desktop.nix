@@ -13,10 +13,13 @@
 #   t3code.override { electron = "nixpkgs"; }   # nixpkgs', or an evaluation error
 #   t3code.override { electron = pkgs.electron_44-bin; }  # same major, same nixpkgs
 #
-# With nixpkgs' Electron the app folder is nixpkgs' Electron folder, copied,
-# its program renamed t3code, with upstream's resources/ in place of
-# Electron's own: a real copy with that name, so the app runs packaged
-# (app.isPackaged), exactly as upstream's own build does.
+# With nixpkgs' Electron, the slimmed runtime lives in its own derivation
+# (electron.nix: nixpkgs' Electron copied, renamed t3code, extra RPATH cleared,
+# with a tiny resources/app bootstrapper) so T3 Code bumps reuse it without
+# re-downloading Electron. This package holds only upstream's resources/, and
+# its wrapper hands that folder to the runtime via T3CODE_NIX_RESOURCES so the
+# app still runs packaged (app.isPackaged) with process.resourcesPath set to
+# its own resources/.
 {
   lib,
   stdenv,
@@ -98,7 +101,6 @@ let
     else
       chosen;
   swapped = chosenOk.package != null;
-  electronDir = "${chosenOk.package}/libexec/electron";
   # The pin's bundled version, checked against the .deb's program (its
   # compiled-in user-agent string) without running it.
   bundledCheck = lib.optionalString (builtins.isString (pin.electron or null)) ''
@@ -147,23 +149,10 @@ let
     libpulseaudio
     pipewire
   ];
-in
-stdenv.mkDerivation {
-  pname = "t3code-unwrapped${ch.suffix}";
-  inherit (pin) version;
 
-  src = fetchurl (versions.asset pin stdenv.hostPlatform.system);
-  # nixpkgs' dpkg hook unpacks the .deb into root/.
-  sourceRoot = "root";
-
-  nativeBuildInputs = [
-    dpkg
-    autoPatchelfHook
-    makeWrapper
-    nodejs
-  ]
-  ++ lib.optional swapped patchelf;
-  buildInputs = [
+  # Shared between this package (native add-ons / bundled Electron) and the
+  # split slimmed Electron runtime (electron.nix).
+  desktopBuildInputs = [
     stdenv.cc.cc.lib
     alsa-lib
     at-spi2-atk
@@ -191,6 +180,35 @@ stdenv.mkDerivation {
     libxshmfence
   ]
   ++ runtimeLibs;
+
+  # Only evaluated when `swapped` is true.
+  slimElectron = import ./electron.nix {
+    inherit
+      lib
+      stdenv
+      autoPatchelfHook
+      patchelf
+      runtimeLibs
+      ;
+    electron = chosenOk.package;
+    buildInputs = desktopBuildInputs;
+  };
+in
+stdenv.mkDerivation {
+  pname = "t3code-unwrapped${ch.suffix}";
+  inherit (pin) version;
+
+  src = fetchurl (versions.asset pin stdenv.hostPlatform.system);
+  # nixpkgs' dpkg hook unpacks the .deb into root/.
+  sourceRoot = "root";
+
+  nativeBuildInputs = [
+    dpkg
+    autoPatchelfHook
+    makeWrapper
+    nodejs
+  ];
+  buildInputs = desktopBuildInputs;
   # Put in front of the RUNPATH of the app's executables.
   runtimeDependencies = map lib.getLib runtimeLibs;
   # The musl variants of the native add-ons are never loaded on glibc.
@@ -213,6 +231,10 @@ stdenv.mkDerivation {
   #   the app is built without it, as before the notice, and
   #   share/t3code-nix/${binName}/update-notice (each channel's own, so
   #   both can share a profile) says why; the build doesn't fail.
+  # - T3CODE_NIX_RESOURCES (only with nixpkgs' Electron): points the shared
+  #   t3code-electron runtime's bootstrapper (electron-app/main.cjs) at this
+  #   release's resources/ folder; stripped from process.env before upstream's
+  #   main runs and restored only on app.relaunch().
   # - T3CODE_DESKTOP_LAUNCHER_PATH: the t3code:// handler the app registers
   #   runs `${binName}` through the user's profile, not a store path, so it
   #   survives upgrades and garbage collection.
@@ -226,26 +248,10 @@ stdenv.mkDerivation {
     ${
       if swapped then
         ''
-          # nixpkgs' Electron, renamed, with upstream's resources/.
+          # Only upstream's resources/: the slimmed nixpkgs Electron runtime
+          # lives in its own store path (slimElectron, electron.nix).
           mkdir -p $out/libexec/${binName}
-          cp -r ${electronDir}/. $out/libexec/${binName}/
-          chmod -R u+w $out/libexec/${binName}
-          rm -rf $out/libexec/${binName}/resources
-          mv $out/libexec/${binName}/electron $out/libexec/${binName}/t3code
           cp -r "''${app[0]}/resources" $out/libexec/${binName}/resources
-          # Linked like the bundled app: nixpkgs builds electron_N-bin's
-          # RPATH for every optional feature (GTK 4, GStreamer, speech…),
-          # which the app doesn't use and which would add ~200 MB to its
-          # closure. Cleared here; autoPatchelf then links each file against
-          # this package's own libraries, as it does upstream's Electron.
-          for f in $out/libexec/${binName}/*; do
-            [ -f "$f" ] && [ ! -L "$f" ] && patchelf --print-rpath "$f" >/dev/null 2>&1 || continue
-            patchelf --set-rpath '$ORIGIN' "$f"
-          done
-          if grep -rlF ${chosenOk.package} $out/libexec/${binName}; then
-            echo "these files still refer to ${chosenOk.package}"
-            exit 1
-          fi
         ''
       else
         ''
@@ -278,11 +284,15 @@ stdenv.mkDerivation {
     # GTK's GSettings schemas, as wrapGAppsHook adds them: without a portal
     # file chooser, Electron opens GTK's own dialog, and GLib aborts the app
     # when it finds no schemas ("No GSettings schemas are installed").
-    makeWrapper $out/libexec/${binName}/t3code $out/bin/${binName} \
+    runtimeFlags=(${lib.optionalString swapped "--set T3CODE_NIX_RESOURCES $out/libexec/${binName}/resources"})
+    makeWrapper ${
+      if swapped then "${slimElectron}/libexec/electron/t3code" else "$out/libexec/${binName}/t3code"
+    } $out/bin/${binName} \
       --prefix XDG_DATA_DIRS : ${glib.getSchemaDataDirPath gtk3}:${glib.getSchemaDataDirPath gsettings-desktop-schemas} \
       --set T3CODE_DISABLE_AUTO_UPDATE 1 \
       "''${noticeFlags[@]}" \
-      --set T3CODE_DESKTOP_LAUNCHER_PATH ${binName}
+      --set T3CODE_DESKTOP_LAUNCHER_PATH ${binName} \
+      "''${runtimeFlags[@]}"
 
     # Our own entry: profile-stable Exec, the t3code:// handler, and the
     # window class the app really reports (setDesktopName: X11 WM_CLASS and
@@ -309,6 +319,8 @@ stdenv.mkDerivation {
   passthru.updateUrl = updateUrl;
   # For the update-notice check: the snippet above, given a notice file.
   passthru.noticeFlags = noticeFlags;
+  # The split slimmed Electron runtime when swapped, else null.
+  passthru.electronRuntime = if swapped then slimElectron else null;
 
   passthru.electron = {
     inherit (chosenOk)

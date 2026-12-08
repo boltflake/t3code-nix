@@ -7807,10 +7807,12 @@ let
     cp -r ${../watcher} $out/watcher
     cp -r ${../ci} $out/ci
     mkdir $out/pkgs && cp ${../pkgs/unfree.nix} $out/pkgs/unfree.nix
-    # The update notice's shim (feeds.ts and the tests load it) and the
-    # bundled providers' names (status.ts reads them).
+    # The update notice's shim (feeds.ts and the tests load it), the split
+    # Electron runtime's bootstrapper (electron-boot.test.ts loads it), and
+    # the bundled providers' names (status.ts reads them).
     mkdir $out/pkgs/t3code
     cp ${../pkgs/t3code/update-notice.cjs} $out/pkgs/t3code/update-notice.cjs
+    cp -r ${../pkgs/t3code/electron-app} $out/pkgs/t3code/electron-app
     cp ${../pkgs/t3code/provider-names.json} $out/pkgs/t3code/provider-names.json
     # The status page's package list is checked against these, and the
     # workflows' and actions' wiring that tests read.
@@ -8286,48 +8288,103 @@ let
               passthru.electronNotApplicable = true;
             } "echo 'no usable nixpkgs Electron of the bundled major' > $out";
       };
-  # The swapped app folder against the bundled one (the latest channel): the
-  # same app.asar (upstream's, with the desktop build's one sentence) and
-  # non-native files, no default_app.asar, the program linked against the
-  # same libraries as upstream's Electron, and every top-level file upstream
-  # ships there.
+  # The swapped app and its split Electron runtime against the bundled app
+  # (the latest channel): the same app.asar (upstream's, with the desktop
+  # build's one sentence) and non-native files, only resources/ in the app
+  # folder, the tiny bootstrapper in the runtime's resources/app/ (no
+  # default_app.asar), the program linked against the same libraries as
+  # upstream's Electron, every top-level file upstream ships, the wrapper
+  # pointing at the runtime with T3CODE_NIX_RESOURCES, upstream's main still
+  # CJS, and nightly sharing the same runtime derivation when on the same
+  # nixpkgs Electron.
   electron-swap =
     let
       swapped = packages.t3code-unwrapped or null;
       applicable = swapped != null && swapped.passthru.electron.choice == "nixpkgs";
       bundled = swapped.override { electron = "bundled"; };
+      runtime = swapped.passthru.electronRuntime;
       nixElectron = pkgs.${swapped.passthru.electron.name};
+      nightly = packages.t3code-unwrapped-nightly or null;
+      sameNightly =
+        nightly != null
+        && nightly.passthru.electron.choice == "nixpkgs"
+        && nightly.passthru.electron.name == swapped.passthru.electron.name
+        && nightly.passthru.electron.version == swapped.passthru.electron.version;
     in
-    runCommand "electron-swap" { nativeBuildInputs = [ pkgs.patchelf ]; } (
-      if !applicable then
-        "touch $out"
-      else
-        ''
-          s=${swapped}/libexec/t3code b=${bundled}/libexec/t3code e=${nixElectron}/libexec/electron
-          cmp $s/resources/app.asar $b/resources/app.asar
-          [ ! -e $s/resources/default_app.asar ]
-          # Every non-ELF file of resources/ is the bundled app's.
-          (cd $b/resources && find . -type f) | while read -r f; do
-            head -c4 "$b/resources/$f" | grep -q ELF && continue
-            cmp "$s/resources/$f" "$b/resources/$f"
-          done
-          # Linked like upstream's Electron: the bundled app's RPATH (only
-          # this package's libraries), not nixpkgs' every-feature one.
-          rpath() { patchelf --print-rpath "$1/t3code" | tr : '\n' | sed "s|^$1\$|SELF|" | grep -v '^\$ORIGIN$' | sort; }
-          [ "$(rpath $s)" = "$(rpath $b)" ] \
-            || { echo "t3code's RPATH isn't the bundled app's"; exit 1; }
-          cmp $s/resources.pak $e/resources.pak
-          # Nothing upstream ships beside Electron's own files is lost (only
-          # resources/ comes from the .deb): every top-level entry of the
-          # bundled folder is in the swapped one, but for Electron's license,
-          # which nixpkgs names LICENSE.
-          for f in $(cd $b && ls -A); do
-            [ "$f" = LICENSE.electron.txt ] && f=LICENSE
-            [ -e "$s/$f" ] || { echo "the swapped app lacks $f, which upstream's has"; exit 1; }
-          done
-          touch $out
-        ''
-    );
+    runCommand "electron-swap"
+      {
+        nativeBuildInputs = [
+          pkgs.patchelf
+          pkgs.asar
+          pkgs.jq
+        ];
+      }
+      (
+        if !applicable then
+          "touch $out"
+        else
+          ''
+            s=${swapped}/libexec/t3code b=${bundled}/libexec/t3code r=${runtime}/libexec/electron e=${nixElectron}/libexec/electron
+            [ "$(ls -A $s)" = "resources" ] || { echo "swapped app folder holds more than resources/: $(ls -A $s)"; exit 1; }
+            cmp $s/resources/app.asar $b/resources/app.asar
+            [ ! -e $s/resources/default_app.asar ]
+            [ ! -e $r/resources/default_app.asar ]
+            # The runtime's resources/ holds only the packaged-mode bootstrapper.
+            got=$(cd $r/resources && find . -mindepth 1 | sort)
+            want=$(printf './app\n./app/main.cjs\n./app/package.json')
+            [ "$got" = "$want" ] || { echo "unexpected runtime resources/: $got"; exit 1; }
+            cmp $r/resources/app/main.cjs ${../pkgs/t3code/electron-app/main.cjs}
+            cmp $r/resources/app/package.json ${../pkgs/t3code/electron-app/package.json}
+            # Every non-ELF file of resources/ is the bundled app's.
+            (cd $b/resources && find . -type f) | while read -r f; do
+              head -c4 "$b/resources/$f" | grep -q ELF && continue
+              cmp "$s/resources/$f" "$b/resources/$f"
+            done
+            # Wrapper hands resources/ to the split runtime via T3CODE_NIX_RESOURCES;
+            # the bundled twin has no separate runtime and doesn't set it.
+            grep -qF "export T3CODE_NIX_RESOURCES='$s/resources'" ${swapped}/bin/t3code \
+              || { echo "swapped wrapper doesn't export T3CODE_NIX_RESOURCES"; exit 1; }
+            [ "${target swapped "t3code"}" = "$r/t3code" ] \
+              || { echo "swapped wrapper doesn't exec the split runtime"; exit 1; }
+            ${lib.optionalString (bundled.passthru.electronRuntime != null) ''
+              echo "bundled app unexpectedly has passthru.electronRuntime"
+              exit 1
+            ''}
+            ! grep -qF T3CODE_NIX_RESOURCES ${bundled}/bin/t3code \
+              || { echo "bundled wrapper unexpectedly mentions T3CODE_NIX_RESOURCES"; exit 1; }
+            # Nightly shares the exact same Electron runtime derivation when on the
+            # same nixpkgs Electron.
+            ${lib.optionalString sameNightly (
+              if nightly.passthru.electronRuntime.drvPath == runtime.drvPath then
+                ""
+              else
+                ''
+                  echo "nightly runtime ${nightly.passthru.electronRuntime.drvPath} != latest ${runtime.drvPath}"
+                  exit 1
+                ''
+            )}
+            # Linked like upstream's Electron: the bundled app's RPATH (only
+            # this package's libraries), not nixpkgs' every-feature one.
+            rpath() { patchelf --print-rpath "$1/t3code" | tr : '\n' | sed "s|^$1\$|SELF|" | grep -v '^\$ORIGIN$' | sort; }
+            [ "$(rpath $r)" = "$(rpath $b)" ] \
+              || { echo "t3code's RPATH isn't the bundled app's"; exit 1; }
+            cmp $r/resources.pak $e/resources.pak
+            # Nothing upstream ships beside Electron's own files is lost (only
+            # resources/ comes from the .deb): every top-level entry of the
+            # bundled folder is in the runtime, but for Electron's license,
+            # which nixpkgs names LICENSE.
+            for f in $(cd $b && ls -A); do
+              [ "$f" = LICENSE.electron.txt ] && f=LICENSE
+              [ -e "$r/$f" ] || { echo "the swapped runtime lacks $f, which upstream's has"; exit 1; }
+            done
+            # Upstream's entrypoint must stay CJS so the bootstrapper loads it
+            # synchronously before Electron's ready event.
+            mkdir pkg && (cd pkg && asar extract-file "$s/resources/app.asar" package.json)
+            jq -e '((.main // "index.js") | test("\\.mjs$"; "i") | not) and ((.type // "commonjs") != "module" or ((.main // "index.js") | test("\\.cjs$"; "i")))' pkg/package.json > /dev/null \
+              || { echo "upstream app.asar switched to an ESM entrypoint:"; cat pkg/package.json; exit 1; }
+            touch $out
+          ''
+      );
   latestChannelElectron = electronVariants (packages.t3code or null) (packages.t3code-unwrapped
     or null
   ) "t3code";
@@ -8338,7 +8395,7 @@ let
   # its program's RUNPATH (desktop.nix's runtimeLibs), with no LD_LIBRARY_PATH
   # for everything it starts to inherit. For a channel's app and its
   # bundled-Electron twin, through the wrapper: the program in Node mode sees
-  # no LD_LIBRARY_PATH and opens each of those libraries by name; the app
+  # no LD_LIBRARY_PATH and opens each of those libraries by name; the runtime
   # folder's libvulkan.so.1 is nixpkgs' loader, and each transcription add-on
   # found links it; and no unexpected library sits beside the program, since
   # runtimeDependencies reach executables only (Electron 44 links ANGLE in;
@@ -8403,21 +8460,24 @@ let
       check =
         app:
         let
-          dir = "${app.passthru.unwrapped}/libexec/${app.passthru.unwrapped.meta.mainProgram}";
+          unwrapped = app.passthru.unwrapped;
+          resDir = "${unwrapped}/libexec/${unwrapped.meta.mainProgram}";
+          rt = unwrapped.passthru.electronRuntime or null;
+          binDir = if rt != null then "${rt}/libexec/electron" else resDir;
         in
         ''
           echo "${app.name} (${app.passthru.electron.choice} Electron)"
           env -u LD_LIBRARY_PATH ELECTRON_RUN_AS_NODE=1 ${lib.getExe app} ${probe} ${sonames}
-          [ "$(readlink -f ${dir}/libvulkan.so.1)" = "$(readlink -f ${loader})" ] \
-            || { echo "${dir}/libvulkan.so.1 isn't nixpkgs' Vulkan loader"; exit 1; }
-          find ${dir} -name libggml-vulkan.so | while read -r f; do
+          [ "$(readlink -f ${binDir}/libvulkan.so.1)" = "$(readlink -f ${loader})" ] \
+            || { echo "${binDir}/libvulkan.so.1 isn't nixpkgs' Vulkan loader"; exit 1; }
+          find ${resDir} -name libggml-vulkan.so | while read -r f; do
             deps=$(${lib.getBin stdenv.cc.libc}/bin/ldd "$f") || { echo "$f: $deps"; exit 1; }
             got=$(awk '$1 == "libvulkan.so.1"' <<< "$deps")
             got=''${got:-no libvulkan.so.1}
             [ "$(awk '{ print $3 }' <<< "$got" | xargs -r readlink -f)" = "$(readlink -f ${loader})" ] \
               || { echo "$f: $got, not nixpkgs' Vulkan loader"; exit 1; }
           done
-          for f in ${dir}/*.so*; do
+          for f in ${binDir}/*.so*; do
             case "''${f##*/}" in
               libffmpeg.so | libvk_swiftshader.so | libvulkan.so.1) ;;
               *)

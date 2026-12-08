@@ -6,9 +6,9 @@
 // Runs in a checkout of the published tree, with Cachix configured. For
 // every package in ci/cache-allowlist.json it builds the package (vendor
 // code runs only inside the Nix build sandbox, in install checks) and
-// compares the store path and narHash with the test job's manifest. One
-// `nix eval` gives every package's details, its .drv included, and the
-// build uses the .drv paths, so the flake is evaluated once. Every input is
+// compares the store path and narHash (including any split `electronRuntime`)
+// with the test job's manifest. One `nix eval` gives every package's details,
+// its .drv included, and the build uses the .drv paths, so the flake is evaluated once. Every input is
 // pinned and fixed-output, so they should be identical; if one isn't,
 // nothing is pushed and `nondeterministic` is observed. Otherwise the paths
 // are pushed (`cachix push`) and `cache-ok` is observed. With DRY_RUN=true,
@@ -33,16 +33,19 @@ export function unfreeNames(text: string): string[] {
 
 export type Runner = (cmd: string, args: string[]) => string;
 
-interface Info { free: boolean; out: string; drv: string; srcs: string[] }
+interface Info { free: boolean; out: string; drv: string; srcs: string[]; runtime?: string | null }
 
 /** One evaluation for every package involved: is it free, its output, its
- * downloads. Evaluating unfree packages is fine (nothing is built). */
+ * split Electron runtime (if any), and its downloads. Evaluating unfree
+ * packages is fine (nothing is built). */
 const apply = (names: string[]) => `ps: builtins.mapAttrs (_: p: let
   l = p.meta.license or [ ]; ls = if builtins.isList l then l else [ l ];
+  r = p.electronRuntime or null;
 in {
   free = ls != [ ] && builtins.all (x: x.free or false) ls;
   out = p.outPath;
   drv = p.drvPath;
+  runtime = if builtins.isAttrs r && r ? outPath then r.outPath else null;
   srcs = (if p ? src then [ p.src.outPath ] else [ ]) ++ map (s: s.outPath) (p.srcs or [ ]);
 }) (builtins.intersectAttrs (builtins.listToAttrs (map (name: { inherit name; value = null; }) ${JSON.stringify(names).replaceAll(",", " ")})) ps)`;
 
@@ -71,12 +74,15 @@ export function plan(manifest: Record<string, { path: string; narHash: string }>
 
   sh("nix", ["build", "--no-link", ...allowlist.map((p) => `${info[p].drv}^*`)]);
   const paths = allowlist.map((p) => info[p].out);
-  const narHash = narHashes(sh("nix", ["path-info", "--json", ...paths]));
-  for (const pkg of allowlist) {
-    const built = info[pkg].out;
-    const tested = manifest[pkg];
+  const checked: [string, string, string][] = allowlist.flatMap((p) => [
+    [p, p, info[p].out],
+    ...(info[p].runtime ? [[`${p}.electronRuntime`, p, info[p].runtime] as [string, string, string]] : []),
+  ]);
+  const narHash = narHashes(sh("nix", ["path-info", "--json", ...new Set(checked.map(([, , path]) => path))]));
+  for (const [key, pkg, built] of checked) {
+    const tested = manifest[key];
     if (!tested || tested.path !== built || tested.narHash !== narHash.get(built)) {
-      observations.push(obs("nondeterministic", pkg, null, `built ${built} (${narHash.get(built)}), tested ${JSON.stringify(tested)}; nothing pushed`, system));
+      observations.push(obs("nondeterministic", pkg, null, `${key}: built ${built} (${narHash.get(built)}), tested ${JSON.stringify(tested)}; nothing pushed`, system));
     }
   }
   if (observations.length) return { paths: [], observations };

@@ -352,13 +352,17 @@ and <a id="upstreams-own-service"></a>[upstream's own service](docs/server.md#up
 
 A public [Cachix](https://www.cachix.org) cache holds the free latest-channel
 packages (`t3code-unwrapped`, `t3-unwrapped`, `codex`, `fx`, `opencode`,
-`pi`, `loupe`, `t3code-free`, and `t3-free`).
+`pi`, `loupe`, `t3code-free`, and `t3-free`), along with the slimmed nixpkgs
+Electron runtime (`t3code-electron`) whenever `t3code-unwrapped` runs on
+nixpkgs' Electron. Because that runtime lives in its own store path, T3 Code
+updates on the same Electron and nixpkgs revision reuse it without
+re-downloading Electron.
 
 | Package | From cache | Fetched from vendor & patched locally (seconds) |
 | --- | --- | --- |
-| `t3code` / `t3` | app/CLI + `codex`, `fx`, `opencode`, `pi` | 5 unfree providers on 0.1.14+ (6 on standalone `t3` 0.1.13 with `grok`) + preview browser (+ small wrapper) |
+| `t3code` / `t3` | app/CLI (plus shared Electron runtime) + `codex`, `fx`, `opencode`, `pi` | 5 unfree providers on 0.1.14+ (6 on standalone `t3` 0.1.13 with `grok`) + preview browser (+ small wrapper) |
 | `t3code-free` / `t3-free` | everything | nothing |
-| `t3code-nightly` / `t3-nightly` | `codex`, `fx`, `opencode`, `pi` | nightly app/CLI, 5 unfree providers, preview browser |
+| `t3code-nightly` / `t3-nightly` | `codex`, `fx`, `opencode`, `pi` (plus the Electron runtime when shared with latest) | nightly app/CLI, 5 unfree providers, preview browser |
 
 Nothing is compiled when the cache hits (an uncached OpenCode build compiles
 `wrap-buddy`, taking a few seconds).
