@@ -268,3 +268,32 @@ test("compare: a check's uncached nixpkgs harness tool is reported missing, and 
     g.show, cache(new Set(outs(nodeOld, nodeNew))));
   assert.deepEqual(cached, { missing: [], unknown: [] });
 });
+
+test("compare: t3code-electron is our own build across patch bumps and bundled->nixpkgs flips, but its electron input must be cached", async () => {
+  const g = new Graph();
+  const hook = g.add("auto-patchelf-hook");
+  const eOld = g.add("electron-44.11.5", [], { tag: "a" });
+  const eNew = g.add("electron-44.11.6", [], { tag: "b" });
+  const rtOld = g.add("t3code-electron-44.11.5", [[eOld, ["out"]], [hook, ["out"]]], { tag: "a" });
+  const rtNew = g.add("t3code-electron-44.11.6", [[eNew, ["out"]], [hook, ["out"]]], { tag: "b" });
+  const src = g.add("T3-Code-0.1.15.deb", [], { fixed: true });
+  const appOld = g.add("t3code-unwrapped-0.1.15", [[src, ["out"]], [rtOld, ["out"]], [hook, ["out"]]], { tag: "a" });
+  const appNew = g.add("t3code-unwrapped-0.1.15", [[src, ["out"]], [rtNew, ["out"]], [hook, ["out"]]], { tag: "b" });
+  const appBundled = g.add("t3code-unwrapped-0.1.15", [[src, ["out"]], [hook, ["out"]]], { tag: "c" });
+
+  // 1. Electron patch bump renames t3code-electron-44.11.5 -> 44.11.6: passes when electron-44.11.6 is cached.
+  assert.deepEqual(
+    await compare({ x: [appOld.path] }, { x: [appNew.path] }, g.show, cache(new Set(outs(hook, eOld, eNew)))),
+    { missing: [], unknown: [] },
+  );
+  // 2. Flip from bundled -> nixpkgs introduces t3code-electron-44.11.6 for the first time: passes when electron-44.11.6 is cached.
+  assert.deepEqual(
+    await compare({ x: [appBundled.path] }, { x: [appNew.path] }, g.show, cache(new Set(outs(hook, eNew)))),
+    { missing: [], unknown: [] },
+  );
+  // 3. Its nixpkgs input (electron-44.11.6) is still checked and reported missing when uncached.
+  assert.deepEqual(
+    await compare({ x: [appOld.path] }, { x: [appNew.path] }, g.show, cache(new Set(outs(hook, eOld)))),
+    { missing: ["x: electron-44.11.6"], unknown: [] },
+  );
+});

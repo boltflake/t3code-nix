@@ -25,7 +25,8 @@
 // `notes`, narrow.ts and failedOnNotes; and nixCalls, every Nix call it made,
 // util.ts's NixCall) and
 // OUT_DIR/manifest-SET-SYSTEM.json (store path and narHash of every package in
-// ci/cache-allowlist.json, which the cache job compares before uploading).
+// ci/cache-allowlist.json, plus any split `electronRuntime` it carries, which
+// the cache job compares before uploading).
 // Exits 0 whatever the tests say; only a broken runner or Nix fails it.
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,8 +41,9 @@ function valid(path: string): boolean {
 }
 
 /** A check's output and .drv; for the desktop apps also their Electron
- * choice, and whether a forced variant is "not applicable". */
-export interface Check { out: string; drv: string; electron?: string | null; na?: boolean }
+ * choice, split Electron runtime output (when swapped), and whether a forced
+ * variant is "not applicable". */
+export interface Check { out: string; drv: string; electron?: string | null; runtime?: string | null; na?: boolean }
 
 export interface Note { package: string; detail: string }
 
@@ -402,10 +404,12 @@ export function homeManagerLazyFailures(system: string, copy = () => unpack(work
   }
 }
 
-/** The checks' outputs and .drvs, plus the desktop apps' Electron choice
- * and the forced variants' "not applicable" marker. */
+/** The checks' outputs and .drvs, plus the desktop apps' Electron choice,
+ * split Electron runtime output (when swapped), and the forced variants'
+ * "not applicable" marker. */
 export const CHECKS_APPLY = `builtins.mapAttrs (_: c: { out = c.outPath; drv = c.drvPath;
   na = c.electronNotApplicable or false;
+  runtime = let r = c.electronRuntime or null; in if builtins.isAttrs r && r ? outPath then r.outPath else null;
   electron = let e = c.electron or null; in if builtins.isAttrs e then e.choice or null else null; })`;
 
 /** branchElectronReported against the parent commit (HEAD~1): its checks
@@ -495,14 +499,19 @@ export async function main(argv: string[]): Promise<void> {
   }
 
   // Packages are checks too, so their store paths are already known; the
-  // built ones (not failed) get their narHash in one call.
+  // built ones (not failed) and any split Electron runtime they carry get
+  // their narHash in one call.
   const allowlist = readJson<string[]>(join(ROOT, "ci", "cache-allowlist.json"));
   const built = allowlist.filter((p) => checks[p] && names.includes(p) && !failed.includes(p));
+  const entries: [string, string][] = built.flatMap((p) => [
+    [p, checks[p].out],
+    ...(checks[p].runtime ? [[`${p}.electronRuntime`, checks[p].runtime] as [string, string]] : []),
+  ]);
   const manifest: Record<string, { path: string; narHash: string }> = {};
-  const info = built.length ? tryRun("nix", ["path-info", "--json", ...built.map((p) => checks[p].out)]) : null;
+  const info = entries.length ? tryRun("nix", ["path-info", "--json", ...new Set(entries.map(([, path]) => path))]) : null;
   if (info?.status === 0) {
     const hashes = narHashes(info.stdout);
-    for (const p of built) if (hashes.has(checks[p].out)) manifest[p] = { path: checks[p].out, narHash: hashes.get(checks[p].out)! };
+    for (const [key, path] of entries) if (hashes.has(path)) manifest[key] = { path, narHash: hashes.get(path)! };
   }
   const { checked, notes } = notesOf(names.filter((n) => !failed.includes(n)).map((n) => checks[n].out));
   const updateNotice = noticeOf(Object.fromEntries(names.filter((n) => !failed.includes(n)).map((n) => [n, checks[n].out])));

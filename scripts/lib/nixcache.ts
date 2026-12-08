@@ -14,9 +14,11 @@
 // build. At the baseline, what must be built is the flake's own work
 // (vendor downloads, patching, wrappers), plus anything nixpkgs never
 // cached there. At the new revision, a derivation that must be built and
-// isn't one of those names is a nixpkgs build that isn't cached yet: a new
-// version, a missing nested output (stdenv.cc.cc.lib), a build hook, or a
-// rebuild that kept its name (cached at the baseline, so not in its list).
+// isn't one of those names (or OWN_BUILDS, for our own derivations whose
+// version tracks nixpkgs, like `t3code-electron-X.Y.Z`) is a nixpkgs build
+// that isn't cached yet: a new version, a missing nested output
+// (stdenv.cc.cc.lib), a build hook, or a rebuild that kept its name (cached
+// at the baseline, so not in its list).
 // The outputs found cached are then followed through their narinfo
 // references, so a library missing further down is caught too.
 //
@@ -204,6 +206,12 @@ export interface Walk {
   cached: Set<string>;
 }
 
+/** Our own derivations whose version tracks a nixpkgs package rather than a
+ * pin in versions/, so a nixpkgs bump can change their name or introduce them
+ * (when auto switches from bundled to nixpkgs). Their inputs (such as
+ * electron_N-bin) are still walked and must be cached on cache.nixos.org. */
+export const OWN_BUILDS = [/^t3code-electron-\d+\.\d+\.\d+$/];
+
 /** Walk from the top derivations the way Nix would decide what to build.
  * With `ours`, a derivation to build whose name isn't in it is reported
  * missing and not walked further (its own inputs are nixpkgs' business).
@@ -262,6 +270,7 @@ export async function walk(tops: string[], show: Show, narinfo: FetchNarinfo, ou
     return onPins.get(p)!;
   };
   const isOurs = async (p: string, d: Drv) => !own || own.names.has(d.name)
+    || OWN_BUILDS.some((re) => re.test(d.name))
     || (!!own.pinHashes && (topSet.has(p) || !!d.local || (!!d.fixed && !!d.hash && own.pinHashes.has(d.hash)) || await builtOnPins(p)));
   await load(tops);
   const top = await Promise.all(tops.map((t) => needed(drvs.get(t)!, Object.keys(drvs.get(t)!.outputs))));

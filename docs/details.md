@@ -153,7 +153,9 @@ Or without the module: `t3code.override { updateCheck = false; }` (also
 - **Environment variables:** `T3CODE_NIX_UPDATE_URL` (HTTPS; plain HTTP only
   for `127.0.0.1` in tests) and `T3CODE_NIX_PROVIDERS` (JSON file path) can
   override the defaults; a blank URL disables the check. Opting out blanks
-  both over inherited values, and the app strips both from child processes.
+  both over inherited values, and the app strips both (along with the internal
+  `T3CODE_NIX_RESOURCES` variable used to point the shared Electron runtime at
+  the app's `resources/`) from child processes.
 - **Managed policy:** `/etc/t3code/policy.json` limiting updates (or
   unreadable) disables the check.
 - **Upstream changes:** update notices patch upstream's built app during
@@ -291,6 +293,16 @@ t3code-nix.packages.${system}.t3code.override { electron = "bundled"; }
   flake's nixpkgs updates. If nixpkgs' Electron fails tests while upstream's
   passes, the release ships on upstream's Electron until a future update
   passes again (shown on the status page and release notes).
+- **Separate cached runtime:** When running on nixpkgs' Electron (or a custom
+  Electron package), the slimmed Electron runtime (`t3code-electron`) is built
+  as its own store path rather than copied into `t3code-unwrapped`, and a tiny
+  packaged-mode bootstrapper redirects it to the app's `resources/` via
+  `T3CODE_NIX_RESOURCES` (stripped from child environments and restored on
+  relaunch). T3 Code updates that stay on the same Electron and nixpkgs
+  revision reuse that runtime across generations, `t3code` and
+  `t3code-nightly`, and Cachix downloads (~112 MiB smaller `.nar.zst` per bump
+  and ~283 MiB less disk per generation). Under `electron = "bundled"`, the
+  upstream `.deb` folder is kept self-contained as shipped.
 - `t3code-nix doctor` shows which Electron you're running and why. Before
   filing an upstream bug, check whether it reproduces with `"bundled"`.
 - The `t3` CLI is unaffected (its Node runtime is built in).

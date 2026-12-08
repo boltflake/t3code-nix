@@ -22,13 +22,19 @@ const SYS = "x86_64-linux";
 const store = (n: string) => `/nix/store/${n}`;
 
 /** A fake `nix`: one evaluation, builds, narHashes, and the closure. */
-function fakeNix(opts: { unfreeLicense?: string[]; closure?: string[]; narHash?: Record<string, string> } = {}) {
+function fakeNix(opts: { unfreeLicense?: string[]; closure?: string[]; narHash?: Record<string, string>; runtime?: Record<string, string> } = {}) {
   const calls: string[][] = [];
   const sh = (cmd: string, args: string[]) => {
     calls.push([cmd, ...args]);
     if (args[0] === "eval") {
       const names = ["codex", "fx", "grok", "muse"];
-      return JSON.stringify(Object.fromEntries(names.map((n) => [n, { free: !opts.unfreeLicense?.includes(n), out: store(n), drv: store(`${n}.drv`), srcs: [store(`${n}-src`)] }])));
+      return JSON.stringify(Object.fromEntries(names.map((n) => [n, {
+        free: !opts.unfreeLicense?.includes(n),
+        out: store(n),
+        drv: store(`${n}.drv`),
+        runtime: opts.runtime?.[n] ?? null,
+        srcs: [store(`${n}-src`)],
+      }])));
     }
     if (args[0] === "build") return "";
     if (args[0] === "path-info" && args[1] === "--json") return JSON.stringify(args.slice(2).map((p) => ({ path: p, narHash: opts.narHash?.[p] ?? "h" })));
@@ -54,6 +60,18 @@ test("cache: a different narHash pushes nothing", () => {
   const { sh } = fakeNix({ narHash: { [store("fx")]: "other" } });
   const r = plan(manifest, ["codex", "fx"], ["grok"], SYS, sh);
   assert.deepEqual([r.paths, r.observations.map((o) => [o.kind, o.package])], [[], [["nondeterministic", "fx"]]]);
+});
+
+test("cache: a split electronRuntime is verified in the manifest, and a mismatch pushes nothing", () => {
+  const rt = store("t3code-electron-44.11.5");
+  const withRt = { ...manifest, "fx.electronRuntime": { path: rt, narHash: "rt-h" } };
+  const ok = plan(withRt, ["codex", "fx"], ["grok"], SYS, fakeNix({ runtime: { fx: rt }, narHash: { [rt]: "rt-h" } }).sh);
+  assert.deepEqual(ok, { paths: [store("codex"), store("fx")], observations: [] });
+  const bad = plan(withRt, ["codex", "fx"], ["grok"], SYS, fakeNix({ runtime: { fx: rt }, narHash: { [rt]: "other" } }).sh);
+  assert.deepEqual([bad.paths, bad.observations.map((o) => [o.kind, o.package])], [[], [["nondeterministic", "fx"]]]);
+  assert.match(bad.observations[0].detail, /fx\.electronRuntime/);
+  const missing = plan(manifest, ["codex", "fx"], ["grok"], SYS, fakeNix({ runtime: { fx: rt } }).sh);
+  assert.deepEqual([missing.paths, missing.observations.map((o) => [o.kind, o.package])], [[], [["nondeterministic", "fx"]]]);
 });
 
 test("cache: an unfree package on the allowlist pushes nothing and nothing is built", () => {
