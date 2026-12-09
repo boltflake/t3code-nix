@@ -305,6 +305,9 @@ let
       "credits"
       "doctor"
       "help"
+      "hook"
+      # `hooks` is a hidden alias of `hook` (not in `fx --help`).
+      "hooks"
       "issue"
       "login"
       "logout"
@@ -319,6 +322,7 @@ let
       "slack"
       "status"
       "teams"
+      "theme"
       "update"
       "upgrade"
       "usage"
@@ -587,7 +591,6 @@ let
   # Top-level commands codex's help leaves out (found in the binary), so a
   # word after one is never read as a command of codex's own.
   codexHiddenCommands = [
-    "cloud-tasks"
     "execpolicy"
     "git-credential"
     "responses-api-proxy"
@@ -636,12 +639,9 @@ let
     "--image"
   ];
   codexCommands = [
-    "a"
     "agents"
     "app-server"
-    "apply"
     "archive"
-    "cloud"
     "completion"
     "debug"
     "delete"
