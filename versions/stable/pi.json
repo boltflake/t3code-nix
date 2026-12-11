@@ -1,29 +1,29 @@
 {
   "name": "pi",
-  "version": "1.9.1",
-  "tag": "v1.9.1",
+  "version": "1.10.0",
+  "tag": "v1.10.0",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/earendil-works/pi/releases/download/v1.9.1/pi-linux-x64.tar.gz",
-      "hash": "sha256-FOyJigH20LerWnzk+Rcno09kOtQGG/HaM73zuaCyQqA=",
-      "assetId": 862390869,
-      "digest": "sha256:14ec898a01f6d0b7ab5a7ce4f91727a34f643ad4061bf1da33bdf3b9a0b242a0"
+      "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz",
+      "hash": "sha256-nTq2PIj5l0t0UmsgZZL1Cy725YWKUBbRdKAjSyimvYI=",
+      "assetId": 867551058,
+      "digest": "sha256:9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
     },
     "aarch64-linux": {
-      "url": "https://github.com/earendil-works/pi/releases/download/v1.9.1/pi-linux-arm64.tar.gz",
-      "hash": "sha256-t0ai8rLwux1sYhmuNwwjuRFwszZSQj1vE4/OcD8A8iU=",
-      "assetId": 862390870,
-      "digest": "sha256:b746a2f2b2f0bb1d6c6219ae370c23b91170b33652423d6f138fce703f00f225"
+      "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-arm64.tar.gz",
+      "hash": "sha256-ikgbOhZ/hEKBPiJjsfYCWplICsObHQL4QbRieosqqro=",
+      "assetId": 867551057,
+      "digest": "sha256:8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/earendil-works/pi/85d8aa1104042064da11f68c1f77cbd931dbb769/LICENSE",
+      "url": "https://raw.githubusercontent.com/earendil-works/pi/23b38e60d3506a7fefc2b31db65e680f4d7a8350/LICENSE",
       "hash": "sha256-R4Cm6dSyITeEAnCSuPMF1JBZcoSV+rHduT88b7iyg8c="
     }
   },
   "released": {
-    "at": "2026-12-10T21:52:39.000Z",
+    "at": "2026-12-11T22:48:19.000Z",
     "kind": "published"
   }
 }
