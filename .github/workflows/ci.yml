@@ -37,6 +37,17 @@ jobs:
           base=$(git merge-base origin/main HEAD)
           [ "$base" = "$(git rev-parse origin/main)" ] || { echo "rebase onto main first"; exit 1; }
           [ "$ahead" = 1 ] || { echo "squash to one commit (found $ahead)"; exit 1; }
+      # Exercise setup's non-Nix path (actions/setup-node) in branch CI too, so
+      # bumps to actions/setup-node are actually run before `tested` passes.
+      - uses: ./.github/actions/setup
+        with:
+          nix: false
+      - name: Node major matches setup-node
+        run: |
+          want=$(sed -nE "s/^[[:space:]]*node-version:[[:space:]]*(['\"]?)([0-9]+)\1[[:space:]]*(#.*)?$/\2/p" .github/actions/setup/action.yml)
+          [ -n "$want" ] || { echo "couldn't read node-version from .github/actions/setup/action.yml"; exit 1; }
+          got=$(node -p 'process.versions.node.split(".")[0]')
+          [ "$got" = "$want" ] || { echo "expected Node $want from setup-node, got $got"; exit 1; }
 
   test:
     needs: one-commit

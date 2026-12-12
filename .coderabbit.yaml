@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 # CodeRabbit reviews pull requests to main. The update bot pushes straight to
 # main, so its version bumps never reach it; Dependabot's action bumps are
-# read by hand from each compare diff (.github/dependabot.yml), so they're
-# skipped too.
+# either auto-merged by automerge.yml (tested minor/patch bumps) or read by hand
+# from each compare diff (.github/dependabot.yml), so they're skipped too.
 reviews:
   profile: chill
   in_progress_fortune: false

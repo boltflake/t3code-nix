@@ -545,7 +545,8 @@ test("workflow: resolve records the Electron each tree runs, after make and befo
   assert.match(src, /budgetMs = 10 \* 60e3/);
 });
 
-test("dependabot: one entry and one group cover the workflows and every composite action", () => {
+test("dependabot: one entry and two groups (tested allowlist + manual catch-all) cover every workflow and composite action", async () => {
+  const { ALLOWED_ACTIONS } = await import("../scripts/ci/automerge.ts");
   const root = join(import.meta.dirname, "..");
   const cfg = readFileSync(join(root, ".github", "dependabot.yml"), "utf8").replace(/^\s*#.*$/gm, "");
   // Entries are the `updates:` list items, whatever key comes first.
@@ -567,10 +568,45 @@ test("dependabot: one entry and one group cover the workflows and every composit
   assert.ok(actions.length > 0, "composite actions found");
   assert.deepEqual(listed, ["/", ...actions].sort());
   assert.match(cfg, /\n    cooldown:\n      default-days: 7\n/);
-  // The whole groups block, to its end: one group matching everything, with no
-  // exclusions (an excluded action would get PRs of its own).
-  const groups = cfg.match(/\n    groups:\n((?: {6,}.*\n|\s*\n)*)/);
-  assert.equal(groups?.[1].replace(/^\s*\n/gm, ""), '      actions:\n        patterns: ["*"]\n', "one group, matching *");
+  // Two groups in order: `tested` (minor/patch of ALLOWED_ACTIONS) before the
+  // `actions` catch-all so automergeable bumps aren't mixed with manual ones.
+  const parsed = JSON.parse(execFileSync("yq", ["-o=json", ".", join(root, ".github", "dependabot.yml")], { encoding: "utf8" }));
+  const groups = parsed.updates[0].groups;
+  assert.deepEqual(Object.keys(groups), ["tested", "actions"]);
+  assert.deepEqual(groups.tested, { patterns: [...ALLOWED_ACTIONS], "update-types": ["minor", "patch"] });
+  assert.deepEqual(groups.actions, { patterns: ["*"] });
+  // Every allowlisted action is actually exercised by ci.yml (directly, or in
+  // ./.github/actions/setup on its nix: false path, which one-commit runs),
+  // and every workflow/composite action pins each allowlisted action to that
+  // exact same SHA (parsed as YAML so quoted and unquoted `uses:` both count).
+  const ci = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8");
+  const oneCommit = ci.slice(ci.indexOf("\n  one-commit:\n") + 1).split(/\n\n  (?=[#a-z])/)[0];
+  assert.match(oneCommit, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+nix: false\n/, "one-commit exercises setup's non-Nix path");
+  assert.match(oneCommit, /node-version:/, "one-commit verifies setup-node's Node major");
+  const usesInYaml = (rel: string): string[] => {
+    const doc = JSON.parse(execFileSync("yq", ["-o=json", ".", join(root, rel)], { encoding: "utf8" }));
+    const steps: any[] = [
+      ...Object.values(doc?.jobs ?? {}).flatMap((j: any) => (Array.isArray(j?.steps) ? j.steps : [])),
+      ...(Array.isArray(doc?.runs?.steps) ? doc.runs.steps : []),
+    ];
+    return steps.map((s) => s?.uses).filter((u): u is string => typeof u === "string");
+  };
+  const refsOf = (uses: string[], action: string) =>
+    uses.filter((u) => u.startsWith(`${action}@`)).map((u) => u.slice(action.length + 1));
+  const ciUses = usesInYaml(".github/workflows/ci.yml");
+  const setupUses = usesInYaml(".github/actions/setup/action.yml");
+  const allActionFiles = [
+    ...readdirSync(join(root, ".github", "workflows")).filter((f) => /\.ya?ml$/.test(f)).map((f) => join(".github", "workflows", f)),
+    ...actions.map((d) => join(d.slice(1), existsSync(join(root, d.slice(1), "action.yml")) ? "action.yml" : "action.yaml")),
+  ];
+  const fileUses = new Map(allActionFiles.map((rel) => [rel, usesInYaml(rel)]));
+  for (const action of ALLOWED_ACTIONS) {
+    const ciRefs = [...new Set(refsOf(action === "actions/setup-node" ? setupUses : ciUses, action))];
+    assert.equal(ciRefs.length, 1, `ci.yml exercises ${action} at one pinned SHA`);
+    for (const [rel, uses] of fileUses) {
+      for (const ref of refsOf(uses, action)) assert.equal(ref, ciRefs[0], `${rel}: ${action} matches ci.yml's SHA`);
+    }
+  }
 });
 
 // Each workflow as parsed YAML (yq, in the unit check's inputs), so a test

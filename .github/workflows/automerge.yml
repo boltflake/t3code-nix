@@ -1,0 +1,52 @@
+# Land scoped Dependabot GitHub Actions bumps automatically after branch CI
+# passes. Only minor and patch bumps of the actions ci.yml exercises (checked
+# from main's copy of scripts/ci/automerge.ts, never the PR's code) are merged;
+# major bumps, cachix/* and Pages actions stay manual.
+name: automerge
+
+on:
+  # zizmor: ignore[dangerous-triggers] GitHub runs main's copy of this workflow
+  # against main's checkout, never the PR branch's; no code from the branch is
+  # checked out or executed, and its commit is inspected only through the API.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: ["dependabot/github_actions/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automerge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: vars.AUTOMERGE == 'true' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      statuses: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          nix: false
+      - name: Merge the bump if it is one this workflow may land
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/ci/automerge.ts "$HEAD_BRANCH" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Start an update run, as landed.yml does
+        if: steps.merge.outputs.merged == 'true' && vars.UPDATES == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main
