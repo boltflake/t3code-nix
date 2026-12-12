@@ -1,19 +1,19 @@
 {
   "name": "t3code-nightly",
-  "version": "0.1.16-nightly.20261212.6091",
-  "tag": "v0.1.16-nightly.20261212.6091",
+  "version": "0.1.16-nightly.20261212.6093",
+  "tag": "v0.1.16-nightly.20261212.6093",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16-nightly.20261212.6091/T3-Code-0.1.16-nightly.20261212.6091-amd64.deb",
-      "hash": "sha256-wEgdTxHVwQjACkzT1TAP8NQjO0/qO5ufMD7mZ/SSGQg=",
-      "assetId": 868403453,
-      "digest": "sha256:c0481d4f11d5c108c00a4cd3d5300ff0d4233b4fea3b9b9f303ee667f4921908"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16-nightly.20261212.6093/T3-Code-0.1.16-nightly.20261212.6093-amd64.deb",
+      "hash": "sha256-UAiGnqwcW/J9xNGNVazAUNFQgh9Pq8/3V1PCpSKs9Cc=",
+      "assetId": 868430764,
+      "digest": "sha256:5008869eac1c5bf27dc4d18d55acc050d150821f4fabcff75753c2a522acf427"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16-nightly.20261212.6091/T3-Code-0.1.16-nightly.20261212.6091-arm64.deb",
-      "hash": "sha256-/HegqUBNG7rvGBMFdoHSby2v/4YBJhTqMtcbHdwwi+w=",
-      "assetId": 868403464,
-      "digest": "sha256:fc77a0a9404d1bbaef1813057681d26f2dafff86012614ea32d71b1ddc308bec"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16-nightly.20261212.6093/T3-Code-0.1.16-nightly.20261212.6093-arm64.deb",
+      "hash": "sha256-+YHzApNPFBaay7I9yH3/QBOdLLClemMT0V6TqyiaEZs=",
+      "assetId": 868430757,
+      "digest": "sha256:f981f302934f14169acbb23dc87dff40139d2cb0a57a6313d15e93ab289a119b"
     }
   },
   "licenses": {
@@ -49,7 +49,7 @@
   },
   "electron": "44.10.1",
   "released": {
-    "at": "2026-12-12T03:25:24.000Z",
+    "at": "2026-12-12T03:35:28.000Z",
     "kind": "published"
   }
 }
