@@ -1,10 +1,12 @@
-# Dependabot moves the pinned outside actions. Weekly, every update in one
-# PR of one commit, releases at least 7 days old. Each composite action under
-# .github/actions needs its own entry in `directories` (tests/ci.test.ts
-# checks it). A Dependabot PR lands like any change: `@dependabot rebase`
-# onto the current main, read each moved action's compare diff, wait for
-# `tested` with both test jobs passed, then fast-forward main. Actions branch
-# CI doesn't run are checked after landing.
+# Dependabot moves the pinned outside actions. Weekly, releases at least 7 days
+# old. Each composite action under .github/actions needs its own entry in
+# `directories` (tests/ci.test.ts checks it). Minor and patch bumps of the four
+# actions branch CI exercises (`tested`) are grouped separately so automerge.yml
+# can land them once `tested` passes; major bumps and all other actions
+# (`actions`: cachix/* and the Pages actions) stay in a manual PR — `@dependabot
+# rebase` onto current main, read each moved action's compare diff, wait for
+# `tested`, then fast-forward main. Actions branch CI doesn't run are checked
+# after landing.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -16,5 +18,14 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      tested:
+        patterns:
+          - actions/checkout
+          - actions/setup-node
+          - actions/upload-artifact
+          - actions/download-artifact
+        update-types:
+          - minor
+          - patch
       actions:
         patterns: ["*"]

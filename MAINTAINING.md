@@ -50,7 +50,10 @@ variable `UPDATES` is `true`; until then the hourly backstop dispatches
 nothing and opens no issues, and a dispatched run (the watcher's, say) stops
 before reading upstream. A dry run (`dry_run`) works either way. The status
 page deploys only once the variable `PAGES` is `true`, with the repository's
-Pages source set to "GitHub Actions".
+Pages source set to "GitHub Actions". Scoped Dependabot action bumps land
+automatically only once the variable `AUTOMERGE` is `true`, **Allow rebase
+merging** is enabled in the repository settings, and `main`'s ruleset enforces
+up-to-date `tested` checks (`strict_required_status_checks_policy: true`).
 
 **The binary cache.** The update run's cache job runs only once the
 variable `CACHIX_CACHE` (the cache's name) is set, and needs the secret
@@ -188,6 +191,23 @@ instead of waiting for the hourly run (queuing behind any active run in the
 upstream). If `main` moves before `narrow-plan` checks a failing run, that run
 skips narrowing; later movement still drops stale base verdicts and retries on
 the new `main` in `reconcile`.
+
+**Dependabot action bumps.** Dependabot groups minor and patch bumps of the
+four actions branch CI exercises (`actions/checkout`, `actions/setup-node`,
+`actions/upload-artifact`, `actions/download-artifact`) under `tested`, and
+leaves major bumps, `cachix/*`, and the GitHub Pages actions in `actions`.
+Once `ci` passes on a Dependabot branch and `AUTOMERGE` is `true`,
+`automerge.yml` runs `main`'s copy of `scripts/ci/automerge.ts` to verify the
+PR, verified Dependabot commit, passing `tested` status, `main`'s strict
+up-to-date `tested` branch rule, `main` still at the commit's parent, every
+incoming SHA actually exercised by `ci.yml` (and `.github/actions/setup` for
+`actions/setup-node`), line-by-line pinned minor/patch bumps, and upstream tag
+SHAs, then rebase-merges it onto the verified parent and,
+when `UPDATES` is `true`, dispatches `update.yml` (since a `GITHUB_TOKEN`
+merge does not trigger `landed.yml`). Anything else — major bumps, other
+actions, or a branch `main` moved past during CI — is left open for manual
+review (`@dependabot rebase`, inspect the compare diff, wait for `tested`,
+merge).
 
 ### Rules for providers
 
