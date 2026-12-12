@@ -255,7 +255,8 @@ test("a changed file without integrity gets none; an added one gets it", () => {
 
 const memoizedNightly = "0.1.14-nightly.20261202.5597";
 const dialogCheckNightly = "0.1.14-nightly.20261203.5651";
-for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly]) {
+const idleGuardNightly = "0.1.16-nightly.20261212.6091";
+for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly, idleGuardNightly]) {
   test(`${version}: the notice applies, every edit once, and only those files change`, () => {
     const files = fixture(version);
     const path = archive(files);
@@ -505,6 +506,82 @@ test("the memoized sidebar must return the button alongside the dialog", () => {
     assert.notEqual(sidebar, files[SIDEBAR]);
     skips({ ...files, [SIDEBAR]: sidebar }, /sidebar fragment: 0 matches/);
   }
+});
+
+test("the newer nightly sidebar gates the idle desktop button and fails closed on mismatched bindings", () => {
+  const files = fixture(idleGuardNightly);
+  const patched = patchSidebar(files[SIDEBAR]);
+  assert.doesNotThrow(() => new Script(patched));
+  assert.match(patched, /let ve=W,ye=Ma&&t!==null&&z9\(t,i,r\)===null,be=null;if\(__t3nix\|\|ye\|\|V\|\|z\)/);
+  assert.ok(patched.includes("if(I){f(!0),l(`dialog`);let n=!t?.nixManaged&&e&&O===`none`&&R9(t)?e.checkForUpdate():void 0;Promise.allSettled([n,N({quiet:!0})]).then(()=>l(null));return}"));
+  assert.match(patched, /B=__t3nix&&__t3nixIcon===`idle`\?`available`/);
+
+  // Evaluate the patched render guard and presentation under disabled Nix desktop state.
+  const bindings = patched.match(/ee=!__t3nix.*?,\[ie,ae\]/)![0].slice(0, -",[ie,ae]".length);
+  const renderCond = patched.match(/ye=(Ma&&t!==null&&z9\(t,i,r\)===null),be=null;if\((__t3nix\|\|ye\|\|V\|\|z)\)/)!;
+  const evalState = new Function(
+    "__t3nix", "P", "V", "z", "a", "R", "t", "Ma", "z9", "M", "A9", "R9", "B9", "BA", "M9",
+    `const i=null,r=null,n=()=>"Check";let ${bindings};const ye=${renderCond[1]};return {shown:Boolean(${renderCond[2]}),te,re,U};`,
+  );
+  const disabledReason = (s: { status?: string }) => (s.status === "disabled" ? "Managed by Nix" : null);
+  const notice = { summary: "T3 Code 0.1.17 is now available." };
+  // No Nix update, desktop disabled, no provider update: hidden.
+  assert.equal(evalState(null, false, false, false, false, false, { status: "disabled" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => false, () => null, () => false, () => "").shown, false);
+  // Nix update present while desktop disabled: shown, clickable, shows Nix summary.
+  assert.deepEqual(
+    evalState(notice, false, false, false, false, false, { status: "disabled" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => false, () => null, () => false, () => ""),
+    { shown: true, te: notice.summary, re: false, U: false },
+  );
+  // Provider update without Nix update while desktop disabled: shown via V (showUpdateDetails).
+  assert.deepEqual(
+    evalState(null, true, true, false, false, false, { status: "disabled" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => false, () => null, () => false, () => ""),
+    { shown: true, te: "Update 1 provider", re: false, U: false },
+  );
+  // Both Nix update and provider update: combines summaries.
+  assert.deepEqual(
+    evalState(notice, true, true, false, false, false, { status: "disabled" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => false, () => null, () => false, () => ""),
+    { shown: true, te: `Update 1 provider. ${notice.summary}`, re: false, U: false },
+  );
+  // Eligible unmanaged desktop updater with no notice: shown via ye (canShowIdleDesktopUpdate).
+  assert.equal(evalState(null, false, false, false, false, false, { status: "up-to-date" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => true, () => null, () => false, () => "").shown, true);
+  // Active update check animation with no notice: shown via z (showCheckIcon) and click-disabled.
+  assert.deepEqual(
+    evalState(null, false, false, true, false, false, { status: "disabled" }, true, disabledReason, { summary: "Update 1 provider" }, () => false, () => false, () => null, () => false, () => ""),
+    { shown: true, te: "Check", re: true, U: false },
+  );
+
+  // Fail closed when the idle guard, render condition, or driftRun disagrees with the bindings.
+  for (const [from, to, why] of [
+    ["if(ye||V||z)", "if(other||V||z)", /sidebar render: condition does not match bindings/],
+    ["if(ye||V||z)", "if(ye||P||z)", /sidebar render: condition does not match bindings/],
+    ["if(ye||V||z)", "if(ye||V||R)", /sidebar render: condition does not match bindings/],
+    ["z9(t,i,r)===null", "z9(t,other,r)===null", /sidebar render bindings: 0 matches/],
+    ["z9(t,i,r)===null", "B9(t,i,r)===null", /sidebar render: condition does not match bindings/],
+    ["ye=Ma&&t!==null", "ye=P&&t!==null", /sidebar render: condition does not match bindings/],
+    ["ye=Ma&&t!==null", "ye=B9&&t!==null", /sidebar render: condition does not match bindings/],
+    ["R=L!==null,", "R=other!==null,", /sidebar icon: 0 matches/],
+    ["R=L!==null,z=Vk(", "R=t!==null,z=Vk((()=>{let R=L!==null;return R})()&&", /sidebar icon: 0 matches/],
+    // Entire preamble + presentation nested in an IIFE arrow: `__t3nix` would be out of scope at render.
+    [
+      ",L=Aw(),",
+      ",_nested=(()=>{let _p=0,L=Aw(),",
+      /sidebar render: bindings not at component top level/,
+    ],
+  ] as const) {
+    const sidebar = from === ",L=Aw(),"
+      ? files[SIDEBAR].replace(",L=Aw(),", to).replace(",[ie,ae]=", ";return{B,V,H,ee,te,ne,re,U}})(),[ie,ae]=")
+      : files[SIDEBAR].replace(from, to);
+    assert.notEqual(sidebar, files[SIDEBAR], from);
+    skips({ ...files, [SIDEBAR]: sidebar }, why);
+  }
+  // When sidebar and tooltip helper live in one file, the idle guard's helper
+  // must match the tooltip helper's disabled-reason call.
+  const combined = `${files[LOGIC]}\n${files[SIDEBAR]}`;
+  assert.doesNotThrow(() => patchSidebar(combined));
+  assert.throws(
+    () => patchSidebar(combined.replace("z9(t,i,r)===null", "otherHelper(t,i,r)===null")),
+    /sidebar render: idle guard helper does not match tooltip helper/,
+  );
 });
 
 test("0.1.10's web UI doesn't fit: the notice is skipped whole", () => {
