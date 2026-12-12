@@ -90,25 +90,56 @@ const NOTICE = (v: string) => `${v}.nixUpdate.summary`;
 const SIDEBAR_HIDE = /if\(![\w$]+&&![\w$]+&&![\w$]+\)return null;let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=[\w$]+\?\.downloadPercent\?\?null/;
 const SIDEBAR_RENDER = /if\(([\w$]+)\|\|([\w$]+)\|\|([\w$]+)\)\{let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=([\w$]+)\?\.downloadPercent\?\?null/;
 
+/** Brace nesting depth at `upto`, skipping quoted/template string literals. */
+function braceDepth(code: string, upto: number): number {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < upto; i++) {
+    const ch = code[i];
+    if (quote !== null) {
+      if (ch === "\\") { i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+    else if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+  }
+  return depth;
+}
+
 /** The compiler-memoized sidebar renders the button and dialog separately. */
 function patchMemoizedSidebar(text: string): string {
   const render = only(text, SIDEBAR_RENDER, "sidebar render");
-  const [, , plan, driftRun, state] = render;
+  const [, renderA, renderB, renderC, state] = render;
   const start = text.lastIndexOf("function ", render.index!);
   const end = text.indexOf("function ", render.index!);
   if (start === -1) throw new Miss("sidebar render: not in a function");
   const component = text.slice(start, end === -1 ? text.length : end);
-  const bindings = only(
+  const esc = escapeRegExp;
+  // Anchor `run`, `driftRun`, `checking`, and the presentation destructuring
+  // contiguously at the component's top level so an inner closure cannot spoof
+  // `driftRun = run !== null` or scope `__t3nix` inside a nested block.
+  const preamble = only(
     component,
-    /,\{iconStatus:(?<icon>[\w$]+),showUpdateDetails:(?<details>[\w$]+),showUpdateIconState:(?<highlight>[\w$]+)\}=[\w$]+\(\{action:(?<action>[\w$]+),showsEverything:[\w$]+,run:[\w$]+,isDownloading:[\w$]+,showCheckIcon:(?<checking>[\w$]+)\}\),/,
+    new RegExp(
+      `,(?<run>${ID})=${ID}\\(\\),` +
+      `(?<driftRun>${ID})=\\k<run>!==null,` +
+      `(?<checking>${ID})=${ID}\\(\\{isAnimationLatched:${ID},isChecking:${esc(state)}\\?\\.status===\`checking\`\\|\\|${ID},prefersReducedMotion:${ID}\\}\\),` +
+      `(?<binding>\\{iconStatus:(?<icon>${ID}),showUpdateDetails:(?<details>${ID}),showUpdateIconState:(?<highlight>${ID})\\}=${ID}\\(\\{action:(?<action>${ID}),showsEverything:(?<plan>${ID}),run:\\k<run>,isDownloading:${ID},showCheckIcon:\\k<checking>\\}\\),)`,
+    ),
     "sidebar icon",
   );
-  const { icon, details, highlight, action, checking } = bindings.groups!;
-  const esc = escapeRegExp;
+  if (braceDepth(component, preamble.index!) !== 1 || braceDepth(component, render.index! - start) !== 1) {
+    throw new Miss("sidebar render: bindings not at component top level");
+  }
+  const { driftRun, checking, binding, icon, details, highlight, action, plan } = preamble.groups!;
+  const bindingStart = preamble.index! + preamble[0].length - binding.length - 1;
+  const bindingText = "," + binding;
   const ui = only(
-    component.slice(bindings.index! + bindings[0].length),
+    component.slice(preamble.index! + preamble[0].length),
     new RegExp(
-      `^(?<tip>${ID})=!${esc(details)}&&!${esc(checking)}\\?${ID}\\(${esc(state)},${ID},${ID}\\):null,` +
+      `^(?<tip>${ID})=!${esc(details)}&&!${esc(checking)}\\?(?<tipFn>${ID})\\(${esc(state)},(?<denial>${ID}),(?<messages>${ID})\\):null,` +
       `(?<title>${ID})=(?<titleValue>${esc(plan)}\\?(?<summary>${ID}\\.summary):.*?),` +
       `(?<disabled>${ID})=${esc(checking)}\\?!0:${esc(plan)}\\?!1:${esc(details)}\\?${ID}\\(${esc(state)}\\):!(?<canCheck>${ID})\\(${esc(state)}\\),` +
       `(?<blocked>${ID})=\\k<disabled>\\|\\|(?<busy>${ID})\\|\\|${esc(driftRun)},` +
@@ -116,7 +147,7 @@ function patchMemoizedSidebar(text: string): string {
     ),
     "sidebar tooltip and click guard",
   );
-  const { tip, title, titleValue, summary, disabled, canCheck, blocked, busy, notes } = ui.groups!;
+  const { tip, tipFn, denial, messages, title, titleValue, summary, disabled, canCheck, blocked, busy, notes } = ui.groups!;
   // Newer nightlies open the dialog for additional cases beyond the displayed plan,
   // and may also refresh desktop updates when the desktop updater itself can check.
   // Identify that branch by its action while preserving upstream's predicate.
@@ -131,18 +162,54 @@ function patchMemoizedSidebar(text: string): string {
   ), "sidebar click");
   only(component, new RegExp(`"aria-disabled":${esc(blocked)}\\|\\|void 0,.*?onClick:${esc(click[1])},`), "sidebar button");
   only(component, /\.checkForUpdate\(\)\.then\(/, "sidebar update check");
-  const at = start + bindings.index!;
+  const at = start + bindingStart;
   const renderAt = render.index!;
-  const afterBindings = at + bindings[0].length + ui[0].length;
+  const afterBindings = at + bindingText.length + ui[0].length;
   const clickAt = start + click.index!;
   if (afterBindings > renderAt || clickAt < afterBindings || clickAt + click[0].length > renderAt || component.includes("__t3nix")) {
     throw new Miss("sidebar render: unexpected component");
   }
-  const [, dialog, button] = only(
+  // Older nightlies render on `isElectron || plan || driftRun`; newer ones
+  // gate the idle desktop button on `canShowIdleDesktopUpdate || showUpdateDetails || showCheckIcon`.
+  const renderBindings = only(
     text.slice(afterBindings, renderAt),
-    new RegExp(`let (${ID})=${ID},(${ID})=null;$`),
+    new RegExp(
+      `let (?<dialog>${ID})=${ID}` +
+      `(?:,(?<idleGuard>${ID})=(?<electron>${ID})&&${esc(state)}!==null&&(?<idleReasonFn>${ID})\\(${esc(state)},${esc(denial)},${esc(messages)}\\)===null)?` +
+      `,(?<button>${ID})=null;$`,
+    ),
     "sidebar render bindings",
   );
+  const { dialog, idleGuard, electron, idleReasonFn, button } = renderBindings.groups!;
+  const beforeRender = component.slice(0, renderAt - start);
+  const isLocal = (name: string) => new RegExp(`(?:\\blet\\s+|[,\\[{:])${esc(name)}(?=[=\\],}])`).test(beforeRender);
+  const matchesOldRender =
+    idleGuard === undefined && !isLocal(renderA) && renderB === plan && renderC === driftRun;
+  const matchesNewRender =
+    idleGuard !== undefined &&
+    electron !== undefined &&
+    idleReasonFn !== undefined &&
+    !isLocal(electron) &&
+    !isLocal(idleReasonFn) &&
+    electron !== tipFn &&
+    electron !== idleReasonFn &&
+    idleReasonFn !== tipFn &&
+    renderA === idleGuard &&
+    renderB === details &&
+    renderC === checking;
+  if (!matchesOldRender && !matchesNewRender) {
+    throw new Miss("sidebar render: condition does not match bindings");
+  }
+  // When the tooltip helper is in the same bundle, its disabled-reason helper
+  // must match `idleReasonFn` (e.g. both call `getDesktopUpdateDisabledReason`).
+  if (idleReasonFn !== undefined) {
+    const tipDef = text.match(
+      new RegExp(`function ${esc(tipFn)}\\((${ID}),(${ID}),(${ID})=${ID}\\)\\{let (${ID})=(${ID})\\(\\1,\\2,\\3\\);return \\4\\?\\{title:${ID}\\(${ID}\\(\`Updates unavailable\`\\)\\)`),
+    );
+    if (tipDef && tipDef[5] !== idleReasonFn) {
+      throw new Miss("sidebar render: idle guard helper does not match tooltip helper");
+    }
+  }
   only(
     component.slice(renderAt - start),
     new RegExp(
@@ -155,7 +222,7 @@ function patchMemoizedSidebar(text: string): string {
   );
 
   const notice = `${state}?.nixUpdate`;
-  const iconBinding = bindings[0]
+  const iconBinding = bindingText
     .replace(`iconStatus:${icon},`, "iconStatus:__t3nixIcon,")
     .replace(`showUpdateIconState:${highlight}`, "showUpdateIconState:__t3nixHighlight");
   // Keep the compiler's original cache inputs (including the derived icon
