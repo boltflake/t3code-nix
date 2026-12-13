@@ -21,6 +21,7 @@
 // The marker file gets `on`, or `off: <why>`. Changed and added files are
 // appended after the archive's data (scripts/lib/asar.ts).
 import { writeFileSync, readFileSync } from "node:fs";
+import { Script } from "node:vm";
 import { Asar, AsarError } from "./lib/asar.ts";
 
 const MAIN = "apps/desktop/dist-electron/main.cjs";
@@ -90,22 +91,14 @@ const NOTICE = (v: string) => `${v}.nixUpdate.summary`;
 const SIDEBAR_HIDE = /if\(![\w$]+&&![\w$]+&&![\w$]+\)return null;let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=[\w$]+\?\.downloadPercent\?\?null/;
 const SIDEBAR_RENDER = /if\(([\w$]+)\|\|([\w$]+)\|\|([\w$]+)\)\{let [\w$]+=[\w$]+\?[\w$]+:[\w$]+,[\w$]+=([\w$]+)\?\.downloadPercent\?\?null/;
 
-/** Brace nesting depth at `upto`, skipping quoted/template string literals. */
-function braceDepth(code: string, upto: number): number {
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = 0; i < upto; i++) {
-    const ch = code[i];
-    if (quote !== null) {
-      if (ch === "\\") { i++; continue; }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === "`") quote = ch;
-    else if (ch === "{") depth++;
-    else if (ch === "}") depth--;
+/** Whether `source` parses as strict-mode JavaScript (without executing it). */
+function parsesStrict(source: string): boolean {
+  try {
+    new Script(`"use strict";${source}`);
+    return true;
+  } catch {
+    return false;
   }
-  return depth;
 }
 
 /** The compiler-memoized sidebar renders the button and dialog separately. */
@@ -130,7 +123,34 @@ function patchMemoizedSidebar(text: string): string {
     ),
     "sidebar icon",
   );
-  if (braceDepth(component, preamble.index!) !== 1 || braceDepth(component, render.index! - start) !== 1) {
+  const preambleAt = preamble.index!;
+  const renderRel = render.index! - start;
+  const closeBrace = component.lastIndexOf("}");
+  if (
+    closeBrace === -1 ||
+    component.includes("__t3nix") ||
+    !parsesStrict(`(${component})`) ||
+    !parsesStrict(`{${component}}`)
+  ) {
+    throw new Miss("sidebar render: unexpected component");
+  }
+  const insertAt = (at: number, snippet: string) => component.slice(0, at) + snippet + component.slice(at);
+  const insertTwo = (a: number, snippetA: string, b: number, snippetB: string) =>
+    component.slice(0, a) + snippetA + component.slice(a, b) + snippetB + component.slice(b);
+  // Prove via V8's parser (no execution) that `preambleAt` is inside a `let`/`const`
+  // declarator list, `renderRel` is a top-level statement boundary of the component body,
+  // and both share that exact top-level lexical scope.
+  const probe = "__t3nixProbe";
+  const topLevel =
+    preambleAt < renderRel &&
+    renderRel < closeBrace &&
+    parsesStrict(`(${insertAt(preambleAt, `,${probe}=0`)})`) &&
+    !parsesStrict(`(${insertAt(preambleAt, `,${probe}=0,${probe}=0`)})`) &&
+    parsesStrict(`(${insertAt(renderRel, `let ${probe};`)})`) &&
+    parsesStrict(`(${insertAt(closeBrace, `;let ${probe};`)})`) &&
+    !parsesStrict(`(${insertTwo(renderRel, `let ${probe};`, closeBrace, `;let ${probe};`)})`) &&
+    !parsesStrict(`(${insertTwo(preambleAt, `,${probe}=0`, renderRel, `let ${probe};`)})`);
+  if (!topLevel) {
     throw new Miss("sidebar render: bindings not at component top level");
   }
   const { driftRun, checking, binding, icon, details, highlight, action, plan } = preamble.groups!;
@@ -181,8 +201,11 @@ function patchMemoizedSidebar(text: string): string {
     "sidebar render bindings",
   );
   const { dialog, idleGuard, electron, idleReasonFn, button } = renderBindings.groups!;
-  const beforeRender = component.slice(0, renderAt - start);
-  const isLocal = (name: string) => new RegExp(`(?:\\blet\\s+|[,\\[{:])${esc(name)}(?=[=\\],}])`).test(beforeRender);
+  // `name` is local to `component` if declaring `let <name>;` at the component's
+  // top-level scope (or beside its own function declaration) produces a syntax error.
+  const isLocal = (name: string) =>
+    !parsesStrict(`{${component};let ${name};}`) ||
+    !parsesStrict(`(${insertAt(renderRel, `let ${name};`)})`);
   const matchesOldRender =
     idleGuard === undefined && !isLocal(renderA) && renderB === plan && renderC === driftRun;
   const matchesNewRender =
