@@ -256,7 +256,8 @@ test("a changed file without integrity gets none; an added one gets it", () => {
 const memoizedNightly = "0.1.14-nightly.20261202.5597";
 const dialogCheckNightly = "0.1.14-nightly.20261203.5651";
 const idleGuardNightly = "0.1.16-nightly.20261212.6091";
-for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly, idleGuardNightly]) {
+const shadowedLocalNightly = "0.1.17-nightly.20261213.6145";
+for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly, idleGuardNightly, shadowedLocalNightly]) {
   test(`${version}: the notice applies, every edit once, and only those files change`, () => {
     const files = fixture(version);
     const path = archive(files);
@@ -582,6 +583,77 @@ test("the newer nightly sidebar gates the idle desktop button and fails closed o
     () => patchSidebar(combined.replace("z9(t,i,r)===null", "otherHelper(t,i,r)===null")),
     /sidebar render: idle guard helper does not match tooltip helper/,
   );
+});
+
+test("top-level local detection ignores nested closure bindings and catches component-scope declarations", () => {
+  const files = fixture(shadowedLocalNightly);
+  const patched = patchSidebar(files[SIDEBAR]);
+  assert.doesNotThrow(() => new Script(patched));
+  assert.match(patched, /let ve=_e,ye=t&&n!==null&&H9\(n,o,i\)===null,be=null;if\(__t3nix\|\|ye\|\|B\|\|R\)/);
+  assert.ok(patched.includes("if(F){p(!0),u(`dialog`);let t=!n?.nixManaged&&e&&O===`none`&&V9(n)?e.checkForUpdate():void 0;Promise.allSettled([t,M({quiet:!0})]).then(()=>u(null));return}"));
+
+  // Combined bundle (sidebar + tooltip helper in one file) matches and still rejects mismatched helpers.
+  const combined = `${files[LOGIC]}\n${files[SIDEBAR]}`;
+  assert.doesNotThrow(() => patchSidebar(combined));
+  assert.throws(
+    () => patchSidebar(combined.replace("H9(n,o,i)===null", "otherHelper(n,o,i)===null")),
+    /sidebar render: idle guard helper does not match tooltip helper/,
+  );
+
+  // Non-local occurrences in the component body (object literals, nested block `let`,
+  // nested function/method/static-block `var`, class/function expressions, CR/U+2028/U+2029 line comments,
+  // template `${...}` expressions with object-literal division, and regex literals) must not trip local or brace checks.
+  for (const [name, inject] of [
+    ["object property and value", ";void({t:1,x:t});"],
+    ["object property named class plus arrow var", ";void({class:0},()=>{var t=1;});"],
+    ["object method named var", ";void({var(){}});"],
+    ["nested block let", ";if(!1){let t=1;}"],
+    ["nested arrow var", ";void(()=>{var t=1;});"],
+    ["nested object method var", ";void({m(){var t=1;}});"],
+    ["nested class static block var", ";void(class{static{var t=1;}});"],
+    ["class expression", ";void class t{};"],
+    ["nested function expression var", ";void(function(){var t=1;});"],
+    ["of identifier division", ";{const of=2;void(of/2);}void(/x/);"],
+    ["CR line comment", ";{// comment\r}"],
+    ["U+2028 line comment", ";{// comment\u2028}"],
+    ["U+2029 line comment", ";{// comment\u2029}"],
+    ["template expression with object and nested template", ";void(`a ${fn({x:`${1}`})} b`);"],
+    ["division after object literal inside template substitution", ";void(`${{}/2}`);"],
+    ["regex literal with unbalanced brace", ";void(/\\{/.test(`x`));"],
+  ] as const) {
+    const mutated = files[SIDEBAR].replace("let ve=_e,", `${inject}let ve=_e,`);
+    assert.notEqual(mutated, files[SIDEBAR], name);
+    assert.doesNotThrow(() => patchSidebar(mutated), name);
+  }
+
+  // Component-scope bindings (uninitialized let, const/var, block-contained/post-render hoisted var,
+  // ASI-separated declarations, escaped identifiers, top-level class declarations, destructuring,
+  // component function name, parameters) must fail closed.
+  for (const [name, mutate] of [
+    ["uninitialized top-level let", (s: string) => s.replace("ye=t&&n!==null", "ye=P&&n!==null")],
+    ["top-level const", (s: string) => s.replace("let ve=_e,", "const t=!0;let ve=_e,")],
+    ["top-level var", (s: string) => s.replace("let ve=_e,", "var t=!0;let ve=_e,")],
+    ["var after in operator", (s: string) => s.replace("let ve=_e,", 'var _q="x"in{},t=!0;let ve=_e,')],
+    ["object method var followed by const t", (s: string) => s.replace("let ve=_e,", "void({var(){}});const t=!0;let ve=_e,")],
+    ["block-contained var", (s: string) => s.replace("let ve=_e,", "if(!1){var t=!0;}let ve=_e,")],
+    ["for-loop var", (s: string) => s.replace("let ve=_e,", "for(var t of []){}let ve=_e,")],
+    ["post-render hoisted var", (s: string) => s.replace("let xe;return", "var t;let xe;return")],
+    ["escaped unicode identifier", (s: string) => s.replace("let ve=_e,", "const \\u0074=!0;let ve=_e,")],
+    ["ASI-separated const declaration", (s: string) => s.replace("let ve=_e,", "const _asi=0\nconst t=!0;let ve=_e,")],
+    ["ASI-separated class expression then const", (s: string) => s.replace("let ve=_e,", "const _q=class{}\nconst t=!0;let ve=_e,")],
+    ["ASI-separated multiline initializer then const", (s: string) => s.replace("let ve=_e,", "const _asi=0\n+1\nconst t=!0;let ve=_e,")],
+    ["top-level class declaration", (s: string) => s.replace("let ve=_e,", "class t{}let ve=_e,")],
+    ["top-level array destructuring", (s: string) => s.replace("let ve=_e,", "let[t]=[!0];let ve=_e,")],
+    ["top-level object destructuring", (s: string) => s.replace("let ve=_e,", "let{a:t}={a:!0};let ve=_e,")],
+    ["component own function name", (s: string) => s.replace("function $A(){", "function t(){")],
+    ["component parameter", (s: string) => s.replace("function $A(){", "function $A(t){")],
+    ["destructured component parameter", (s: string) => s.replace("function $A(){", "function $A({x:t}){")],
+    ["self-referential idle guard", (s: string) => s.replace("ye=t&&n!==null", "ye=ye&&n!==null")],
+  ] as const) {
+    const mutated = mutate(files[SIDEBAR]);
+    assert.notEqual(mutated, files[SIDEBAR], name);
+    skips({ ...files, [SIDEBAR]: mutated }, /sidebar render: condition does not match bindings/);
+  }
 });
 
 test("0.1.10's web UI doesn't fit: the notice is skipped whole", () => {
