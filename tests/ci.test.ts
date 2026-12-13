@@ -3022,6 +3022,23 @@ test("pages: a forced run deploys an unchanged site, only where deploys are on",
   assert.ok(pages.indexOf('[ "$FORCE" = true ]') < pages.indexOf("the live reads failed and nothing else changed"));
 });
 
+test("pages: deploy retries once on failure and waits for the built digest before releasing concurrency", () => {
+  const pages = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
+  assert.ok(pages.includes("      digest: ${{ steps.build.outputs.digest }}\n"));
+  assert.ok(pages.includes('echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'));
+  assert.ok(pages.includes("url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}\n"));
+  assert.ok(pages.includes("      - id: deploy\n        continue-on-error: true\n"));
+  assert.ok(pages.includes("      - id: deploy_retry\n        if: steps.deploy.outcome == 'failure'\n"));
+  // Both deploy steps pin the same actions/deploy-pages SHA.
+  const deployUses = [...pages.matchAll(/uses: (actions\/deploy-pages@[0-9a-f]{40} # v[^\n]+)/g)].map((m) => m[1]);
+  assert.equal(deployUses.length, 2);
+  assert.equal(deployUses[0], deployUses[1]);
+  // The post-deploy wait polls with a distinct query string per check and runs after deploy_retry.
+  assert.ok(pages.includes("DIGEST: ${{ needs.build.outputs.digest }}\n"));
+  assert.ok(pages.includes('?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}'));
+  assert.ok(pages.indexOf("id: deploy_retry") < pages.indexOf("Wait for built digest on live site"));
+});
+
 test("issues: retired browser-waiting and browser-failed issues close on reconcile", async () => {
   const gh = new Fake();
   const seed = (key: string, seen: string | null) => {

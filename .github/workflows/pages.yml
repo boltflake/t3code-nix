@@ -92,6 +92,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       deploy: ${{ steps.build.outputs.deploy }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -131,14 +132,16 @@ jobs:
           site_status="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/status.json"
           curl -fsS --max-time 20 "$site_status?run=$GITHUB_RUN_ID" > "$RUNNER_TEMP/live-site.json" || rm -f "$RUNNER_TEMP/live-site.json"
           result=$(node scripts/status.ts "$site" origin/main "${args[@]}" --site "$RUNNER_TEMP/live-site.json")
+          digest=$(jq -r '.digest' <<< "$result")
           live=$(jq -r '.live' <<< "$result")
-          echo "built $(jq -r '.digest' <<< "$result"), live view: $live $(jq -r '.error // ""' <<< "$result")" >> "$GITHUB_STEP_SUMMARY"
+          echo "built $digest, live view: $live $(jq -r '.error // ""' <<< "$result")" >> "$GITHUB_STEP_SUMMARY"
           deploy=false
           if [ "$ENABLED" = true ] && [ "$(jq -r '.deploy' <<< "$result")" = true ]; then deploy=true; fi
           # By hand, for a live site that lost a file its status.json still
           # lists: a failed live read still fails the run, below.
           if [ "$ENABLED" = true ] && [ "$FORCE" = true ]; then deploy=true; fi
           echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           if [ "$ENABLED" = true ] && [ "$(jq -r '.fail' <<< "$result")" = true ]; then
             echo "::error::the live reads failed and nothing else changed; the live site stays as it is"
             exit 1
@@ -165,7 +168,46 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
+      # Retry once after a short wait: a prior same-SHA run's Pages deploy can
+      # still be in flight (HTTP 400 "in progress deployment"), and GitHub Pages
+      # occasionally returns a transient 502.
       - id: deploy
+        continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Wait before retrying deploy
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 45
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      # Hold the `pages` concurrency lock until the built digest is live.
+      # When a run re-deploys an already-deployed GITHUB_SHA, deploy-pages
+      # polls GET /pages/deployments/{sha}, immediately gets `succeed` from
+      # the earlier deploy, and exits while Pages is still deploying the new
+      # artifact (~40s). Waiting for status.json's digest to match keeps the
+      # next queued run from colliding with that in-flight deploy or reading a
+      # stale status.json. Each poll uses a distinct query string to bypass
+      # Fastly's 10-minute cache (and build's `?run=` entry).
+      - name: Wait for built digest on live site
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          site_status="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/status.json"
+          deadline=$((SECONDS + 90))
+          i=0
+          got=""
+          while :; do
+            i=$((i + 1))
+            got=$(curl -fsS --max-time 10 "$site_status?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}" | jq -r '.digest // ""') || got=""
+            if [ -n "$DIGEST" ] && [ "$got" = "$DIGEST" ]; then
+              echo "live site serving $DIGEST (check $i)"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              break
+            fi
+            sleep 5
+          done
+          echo "::warning::live site still serving ${got:-unknown} instead of $DIGEST after waiting; continuing"
