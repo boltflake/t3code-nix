@@ -1,7 +1,7 @@
 // asar-patch.ts (and scripts/lib/asar.ts): our reason for the desktop app's
 // updates being off, and the update notice, on small archives laid out as
 // Electron's are, with the web UI and main.cjs lines cut from real releases
-// (tests/fixtures/update-notice/: 0.1.10, 0.1.13 and a nightly).
+// (tests/fixtures/update-notice/: 0.1.10, 0.1.13 and nightlies).
 // Run: node --test tests/*.test.ts
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -257,7 +257,8 @@ const memoizedNightly = "0.1.14-nightly.20261202.5597";
 const dialogCheckNightly = "0.1.14-nightly.20261203.5651";
 const idleGuardNightly = "0.1.16-nightly.20261212.6091";
 const shadowedLocalNightly = "0.1.17-nightly.20261213.6145";
-for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly, idleGuardNightly, shadowedLocalNightly]) {
+const canRetryNightly = "0.1.17-nightly.20261214.6235";
+for (const version of ["0.1.13", "nightly", memoizedNightly, dialogCheckNightly, idleGuardNightly, shadowedLocalNightly, canRetryNightly]) {
   test(`${version}: the notice applies, every edit once, and only those files change`, () => {
     const files = fixture(version);
     const path = archive(files);
@@ -653,6 +654,141 @@ test("top-level local detection ignores nested closure bindings and catches comp
     const mutated = mutate(files[SIDEBAR]);
     assert.notEqual(mutated, files[SIDEBAR], name);
     skips({ ...files, [SIDEBAR]: mutated }, /sidebar render: condition does not match bindings/);
+  }
+});
+
+test("nightly sidebar with updateStatus, canRetryUpdateCheck, and manual update notice patches and fails closed", () => {
+  const files = fixture(canRetryNightly);
+  const patched = patchSidebar(files[SIDEBAR]);
+  assert.doesNotThrow(() => new Script(patched));
+  assert.match(patched, /let ye=ve,be=Pc&&t\?\.enabled===!0&&\(t\.status===`error`\|\|j\)&&aO\(t,i,r\)===null,xe=null;if\(__t3nix\|\|be\|\|z\|\|L\)/);
+  assert.ok(patched.includes("if(P){d(!0),c(`dialog`);let n=!t?.nixManaged&&e&&E===`none`&&iO(t)?e.checkForUpdate():void 0;Promise.allSettled([n,A({quiet:!0})]).then(()=>c(null));return}"));
+  assert.match(patched, /R=__t3nix&&__t3nixIcon===`idle`\?`available`/);
+  assert.ok(patched.includes("children:[Se,xe,ye]"));
+
+  // Evaluate the patched render guard and presentation bindings against realistic states.
+  const bindings = patched.match(/V=!__t3nix.*?,\[ne,re\]/)![0].slice(0, -",[ne,re]".length);
+  const renderCond = patched.match(/be=(Pc&&t\?\.enabled===!0&&\(t\.status===`error`\|\|j\)&&aO\(t,i,r\)===null),xe=null;if\((__t3nix\|\|be\|\|z\|\|L)\)/)!;
+  const evalState = new Function(
+    "__t3nix", "M", "z", "L", "a", "I", "t", "j", "Pc", "aO", "k", "YD", "iO", "oO", "Vce", "QD",
+    `const i=null,r=null,n=()=>"Check";let ${bindings};const be=${renderCond[1]};return {shown:Boolean(${renderCond[2]}),be,H,U,te};`,
+  );
+  const disabledReason = (s: { status?: string } | null) => (s?.status === "disabled" ? "Managed by Nix" : null);
+  const canCheck = (s: { status?: string } | null) =>
+    Boolean(s && s.status !== "checking" && s.status !== "downloading" && s.status !== "disabled");
+  const notice = { summary: "T3 Code 0.1.18 is now available." };
+  const runEval = (
+    nix: { summary: string } | null,
+    opts: {
+      M?: boolean; z?: boolean; L?: boolean; a?: boolean; I?: boolean;
+      t?: { enabled: boolean; status: string } | null; j?: boolean;
+    } = {},
+  ) =>
+    evalState(
+      nix,
+      opts.M ?? false,
+      opts.z ?? false,
+      opts.L ?? false,
+      opts.a ?? false,
+      opts.I ?? false,
+      opts.t === undefined ? { enabled: false, status: "disabled" } : opts.t,
+      opts.j ?? false,
+      true,
+      disabledReason,
+      { summary: "Update 1 provider" },
+      () => false,
+      canCheck,
+      () => null,
+      () => false,
+      () => "Update failed",
+    );
+
+  // Nix disabled, no notice (even if provider check failed): hidden and blocked.
+  assert.deepEqual(runEval(null), { shown: false, be: false, H: "Check", U: true, te: false });
+  assert.deepEqual(runEval(null, { j: true }), { shown: false, be: false, H: "Check", U: true, te: false });
+  // Nix disabled with notice: shown, clickable, shows Nix summary.
+  assert.deepEqual(runEval(notice), { shown: true, be: false, H: notice.summary, U: false, te: false });
+  // Nix disabled with notice + provider plan: combines summaries.
+  assert.deepEqual(runEval(notice, { M: true, z: true }), {
+    shown: true, be: false, H: `Update 1 provider. ${notice.summary}`, U: false, te: false,
+  });
+  // Nix disabled with provider plan only: shown via z (showUpdateDetails).
+  assert.deepEqual(runEval(null, { M: true, z: true }), {
+    shown: true, be: false, H: "Update 1 provider", U: false, te: false,
+  });
+  // Nix notice while checking / busy / drift run: shown but click-blocked.
+  assert.equal(runEval(notice, { L: true }).U, true);
+  assert.equal(runEval(notice, { a: true }).U, true);
+  assert.equal(runEval(notice, { I: true }).U, true);
+  // Hypothetical manual status under Nix (enabled: false): retry guard stays false.
+  assert.equal(runEval(null, { t: { enabled: false, status: "manual" }, j: true }).be, false);
+  // Unmanaged enabled desktop updater: hidden when idle, shown on error or provider check failure.
+  assert.equal(runEval(null, { t: { enabled: true, status: "up-to-date" } }).shown, false);
+  assert.equal(runEval(null, { t: { enabled: true, status: "error" } }).shown, true);
+  assert.equal(runEval(null, { t: { enabled: true, status: "up-to-date" }, j: true }).shown, true);
+
+  // Combined bundle (sidebar + tooltip helper in one file) matches and rejects mismatched helpers.
+  const combined = `${files[LOGIC]}\n${files[SIDEBAR]}`;
+  assert.doesNotThrow(() => patchSidebar(combined));
+  assert.throws(
+    () => patchSidebar(combined.replace("aO(t,i,r)===null", "otherHelper(t,i,r)===null")),
+    /sidebar render: idle guard helper does not match tooltip helper/,
+  );
+
+  // Semantically identical nested shadowing (computed access on shadowed `e`, arrow parameter `y=>`) must still patch.
+  assert.doesNotThrow(() => patchSidebar(files[SIDEBAR].replace("e.checked||", "e[`checked`]||")));
+  assert.doesNotThrow(() => patchSidebar(files[SIDEBAR].replace("let ye=ve,", "void(y=>y);let ye=ve,")));
+
+  // Fail closed on updateStatus, canRetryUpdateCheck, fragment, and manualVersion mutations.
+  for (const [name, mutate, why] of [
+    ["updateStatus reads other state", (s: string) => s.replace("y=t?.enabled?t.status:void 0", "y=n?.enabled?n.status:void 0"), /sidebar update status: 0 matches/],
+    ["updateStatus omits enabled gate", (s: string) => s.replace("y=t?.enabled?t.status:void 0", "y=t?.status"), /sidebar update status: 0 matches/],
+    ["isChecking reads undeclared var", (s: string) => s.replace("isChecking:y===`checking`", "isChecking:x===`checking`"), /sidebar update status: 0 matches/],
+    ["updateStatus inside arrow IIFE", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ",y=(()=>{let y=t?.enabled?t.status:void 0;return y})(),"), /sidebar update status: not a binding at component top level/],
+    ["updateStatus in array destructuring assignment", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ";let y;[y=t?.enabled?t.status:void 0,b]=[];let _q=0,"), /sidebar update status: not a binding at component top level/],
+    ["updateStatus in let array destructuring default", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ";let [y=t?.enabled?t.status:void 0,_d]=[];let _q=0,"), /sidebar update status: not a binding at component top level/],
+    ["updateStatus spoofed inside ternary initializer", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ",y=`checking`,_fake=!0?0:y=t?.enabled?t.status:void 0,"), /sidebar update status: not a binding at component top level/],
+    ["updateStatus in nested block var", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ";if(!1){var y=t?.enabled?t.status:void 0;}let _q=0,"), /sidebar update status: not a binding at component top level/],
+    ["updateStatus as component parameter default", (s: string) => s.replace("function Yce(){", "function Yce(y=t?.enabled?t.status:void 0,_p){").replace(",y=t?.enabled?t.status:void 0,", ","), /sidebar update status: not a binding at component top level/],
+    ["duplicate updateStatus in closure", (s: string) => s.replace("let ye=ve,", "void(()=>{let y=t?.enabled?t.status:void 0;return y});let ye=ve,"), /sidebar update status: 2 matches/],
+    ["updateStatus declared after preamble", (s: string) => s.replace(",y=t?.enabled?t.status:void 0,", ",").replace("let ye=ve,", "let y=t?.enabled?t.status:void 0;let ye=ve,"), /sidebar update status: declared after its use/],
+    ["updateStatus reassigned before render", (s: string) => s.replace("let ye=ve,", "y=`checking`;let ye=ve,"), /sidebar update status: not a binding at component top level/],
+    ["retry guard checks non-null instead of enabled", (s: string) => s.replace("t?.enabled===!0&&(", "t!==null&&("), /sidebar render bindings: 0 matches/],
+    ["retry guard checks truthy enabled", (s: string) => s.replace("t?.enabled===!0&&(", "t?.enabled&&("), /sidebar render bindings: 0 matches/],
+    ["retry guard reads wrong state", (s: string) => s.replace("t?.enabled===!0&&(t.status", "n?.enabled===!0&&(n.status"), /sidebar render bindings: 0 matches/],
+    ["retry guard checks idle status", (s: string) => s.replace("t.status===`error`", "t.status===`idle`"), /sidebar render bindings: 0 matches/],
+    ["retry guard ORs disabled reason", (s: string) => s.replace(")&&aO(t,i,r)===null", ")||aO(t,i,r)===null"), /sidebar render bindings: 0 matches/],
+    ["retry guard swaps disabled-reason args", (s: string) => s.replace("aO(t,i,r)===null", "aO(t,r,i)===null"), /sidebar render bindings: 0 matches/],
+    ["providerFailed is non-local global", (s: string) => s.replace("||j)&&", "||globalFlag)&&"), /sidebar render: condition does not match bindings/],
+    ["providerFailed is numeric literal", (s: string) => s.replace("||j)&&", "||1)&&"), /sidebar render: condition does not match bindings/],
+    ["providerFailed is self-referential", (s: string) => s.replace("||j)&&", "||be)&&"), /sidebar render: condition does not match bindings/],
+    ["providerFailed is TDZ button binding", (s: string) => s.replace("||j)&&", "||xe)&&"), /sidebar render: condition does not match bindings/],
+    ["electron is local binding", (s: string) => s.replace("be=Pc&&", "be=z&&"), /sidebar render: condition does not match bindings/],
+    ["idleReasonFn equals tipFn", (s: string) => s.replace("aO(t,i,r)===null", "oO(t,i,r)===null"), /sidebar render: condition does not match bindings/],
+    ["render condition uses providerFailed", (s: string) => s.replace("if(be||z||L)", "if(j||z||L)"), /sidebar render: condition does not match bindings/],
+    ["fragment reorders children", (s: string) => s.replace("children:[Se,xe,ye]", "children:[xe,Se,ye]"), /sidebar fragment: 0 matches/],
+    ["fragment drops button", (s: string) => s.replace("children:[Se,xe,ye]", "children:[Se,ye]"), /sidebar fragment: 0 matches/],
+    ["fragment adds fourth child", (s: string) => s.replace("children:[Se,xe,ye]", "children:[Se,xe,ye,he]"), /sidebar fragment: 0 matches/],
+    ["fragment has elision hole", (s: string) => s.replace("children:[Se,xe,ye]", "children:[,xe,ye]"), /sidebar fragment: 0 matches/],
+    ["fragment drops manual cache check", (s: string) => s.replace("||e[74]!==Se", ""), /sidebar fragment: 0 matches/],
+    ["manual notice omits !run guard", (s: string) => s.replace("Se=pe&&t&&!F?", "Se=pe&&t?"), /sidebar fragment: 0 matches/],
+    ["manual notice is unconditional", (s: string) => s.replace("Se=pe&&t&&!F?(0,Z.jsx)(qce,{version:pe,channel:t.channel}):null", "Se=(0,Z.jsx)(qce,{version:pe,channel:t.channel})"), /sidebar fragment: 0 matches/],
+    ["manual notice takes extra prop", (s: string) => s.replace("{version:pe,channel:t.channel}", "{version:pe,channel:t.channel,onInstall:ce}"), /sidebar fragment: 0 matches/],
+    ["fragment reuses manual cache slot", (s: string) => s.replace("e[75]=Ce):Ce=e[75]", "e[71]=Ce):Ce=e[71]"), /sidebar fragment: cache slots/],
+    ["manualVersion checks disabled status", (s: string) => s.replace("t?.status===`manual`", "t?.status===`disabled`"), /sidebar manual update: 0 matches/],
+    ["manualVersion skips status check", (s: string) => s.replace("pe=t?.status===`manual`&&!i?t.availableVersion:null", "pe=t?.availableVersion??null"), /sidebar manual update: 0 matches/],
+    ["manualVersion inside IIFE", (s: string) => s.replace(",pe=t?.status===`manual`&&!i?t.availableVersion:null,", ",pe=(()=>{let pe=t?.status===`manual`&&!i?t.availableVersion:null;return pe})(),"), /sidebar manual update: not a binding at component top level/],
+    ["manualVersion in let destructuring default", (s: string) => s.replace(",pe=t?.status===`manual`&&!i?t.availableVersion:null,", ";let [pe=t?.status===`manual`&&!i?t.availableVersion:null,_d]=[];let _q=0,"), /sidebar manual update: not a binding at component top level/],
+    ["manualVersion spoofed inside ternary initializer", (s: string) => s.replace(",pe=t?.status===`manual`&&!i?t.availableVersion:null,", ",pe=t?.availableVersion??null,_fake=!0?0:pe=t?.status===`manual`&&!i?t.availableVersion:null,"), /sidebar manual update: not a binding at component top level/],
+    ["manualVersion reassigned before fragment", (s: string) => s.replace("let Se;", "pe=t?.availableVersion??null;let Se;"), /sidebar manual update: not a binding at component top level/],
+    ["escaped __t3nix identifier collides at top level", (s: string) => s.replace("let ye=ve,", "let \\u005f_t3nix=0;let ye=ve,"), /sidebar render: unexpected component/],
+    ["escaped __t3nix outer reference at component entry", (s: string) => s.replace("function Yce(){", "function Yce(){void \\u005f_t3nix;"), /sidebar render: unexpected component/],
+    ["escaped __t3nixIcon identifier collides at top level", (s: string) => s.replace("let ye=ve,", "let \\u005f_t3nixIcon=0;let ye=ve,"), /sidebar render: unexpected component/],
+    ["escaped __t3nixProbe identifier collides at top level", (s: string) => s.replace("let ye=ve,", "let \\u005f_t3nixProbe=0;let ye=ve,"), /sidebar render: unexpected component/],
+  ] as const) {
+    const mutated = mutate(files[SIDEBAR]);
+    assert.notEqual(mutated, files[SIDEBAR], name);
+    skips({ ...files, [SIDEBAR]: mutated }, why);
   }
 });
 
