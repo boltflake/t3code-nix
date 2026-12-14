@@ -101,6 +101,14 @@ function parsesStrict(source: string): boolean {
   }
 }
 
+/** Decodes JS `\uXXXX` and `\u{X...}` escapes so escaped identifiers cannot bypass checks. */
+function decodeUnicodeEscapes(source: string): string {
+  return source.replace(/\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))/g, (m, brace, quad) => {
+    const cp = parseInt(brace ?? quad, 16);
+    return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+  });
+}
+
 /** The compiler-memoized sidebar renders the button and dialog separately. */
 function patchMemoizedSidebar(text: string): string {
   const render = only(text, SIDEBAR_RENDER, "sidebar render");
@@ -118,7 +126,7 @@ function patchMemoizedSidebar(text: string): string {
     new RegExp(
       `,(?<run>${ID})=${ID}\\(\\),` +
       `(?<driftRun>${ID})=\\k<run>!==null,` +
-      `(?<checking>${ID})=${ID}\\(\\{isAnimationLatched:${ID},isChecking:${esc(state)}\\?\\.status===\`checking\`\\|\\|${ID},prefersReducedMotion:${ID}\\}\\),` +
+      `(?<checking>${ID})=${ID}\\(\\{isAnimationLatched:${ID},isChecking:(?:${esc(state)}\\?\\.status|(?<updateStatus>${ID}))===\`checking\`\\|\\|${ID},prefersReducedMotion:${ID}\\}\\),` +
       `(?<binding>\\{iconStatus:(?<icon>${ID}),showUpdateDetails:(?<details>${ID}),showUpdateIconState:(?<highlight>${ID})\\}=${ID}\\(\\{action:(?<action>${ID}),showsEverything:(?<plan>${ID}),run:\\k<run>,isDownloading:${ID},showCheckIcon:\\k<checking>\\}\\),)`,
     ),
     "sidebar icon",
@@ -126,21 +134,34 @@ function patchMemoizedSidebar(text: string): string {
   const preambleAt = preamble.index!;
   const renderRel = render.index! - start;
   const closeBrace = component.lastIndexOf("}");
-  if (
-    closeBrace === -1 ||
-    component.includes("__t3nix") ||
-    !parsesStrict(`(${component})`) ||
-    !parsesStrict(`{${component}}`)
-  ) {
-    throw new Miss("sidebar render: unexpected component");
-  }
   const insertAt = (at: number, snippet: string) => component.slice(0, at) + snippet + component.slice(at);
   const insertTwo = (a: number, snippetA: string, b: number, snippetB: string) =>
     component.slice(0, a) + snippetA + component.slice(a, b) + snippetB + component.slice(b);
+  const replaceMatch = (a: number, b: number, snippet: string) =>
+    component.slice(0, a) + snippet + component.slice(b);
+  const replaceThenInsert = (a: number, b: number, snippetA: string, c: number, snippetB: string) =>
+    component.slice(0, a) + snippetA + component.slice(b, c) + snippetB + component.slice(c);
+  const probe = "__t3nixProbe";
+  const injected = ["__t3nix", "__t3nixIcon", "__t3nixHighlight", probe];
+  const isIdentifier = (name: string) => parsesStrict(`let ${name};`);
+  // `name` is local to `component` if declaring `let <name>;` at the component's
+  // top-level scope (or beside its own function declaration) produces a syntax error.
+  const isLocal = (name: string) =>
+    isIdentifier(name) &&
+    (!parsesStrict(`{${component};let ${name};}`) ||
+      !parsesStrict(`(${insertAt(renderRel, `let ${name};`)})`));
+  if (
+    closeBrace === -1 ||
+    decodeUnicodeEscapes(component).includes("__t3nix") ||
+    !parsesStrict(`(${component})`) ||
+    !parsesStrict(`{${component}}`) ||
+    injected.some((name) => isLocal(name))
+  ) {
+    throw new Miss("sidebar render: unexpected component");
+  }
   // Prove via V8's parser (no execution) that `preambleAt` is inside a `let`/`const`
   // declarator list, `renderRel` is a top-level statement boundary of the component body,
   // and both share that exact top-level lexical scope.
-  const probe = "__t3nixProbe";
   const topLevel =
     preambleAt < renderRel &&
     renderRel < closeBrace &&
@@ -153,7 +174,46 @@ function patchMemoizedSidebar(text: string): string {
   if (!topLevel) {
     throw new Miss("sidebar render: bindings not at component top level");
   }
-  const { driftRun, checking, binding, icon, details, highlight, action, plan } = preamble.groups!;
+  const decodedComponent = decodeUnicodeEscapes(component);
+  // `re` once in the component, as a `let`/`const` declarator of the scope the
+  // render check is in (the component's top level), before the render check,
+  // rejecting any other plain assignment or `++`/`--` of that name (textually).
+  const declared = (re: RegExp, ident: string, name: string) => {
+    const m = only(component, re, name);
+    const mStart = m.index!;
+    const at = mStart + m[0].length;
+    const splitStatement =
+      `${component.slice(0, at)};let ${probe}=0;${component[at] === "," ? "let " : ""}${component.slice(at + 1)}`;
+    const writes = [
+      ...decodedComponent.matchAll(
+        new RegExp(`(?<![\\w$.])${esc(ident)}\\s*(?:&&|\\|\\||\\?\\?|[+\\-*/%&|^]|<<|>>|>>>)?=(?![=>])`, "g"),
+      ),
+    ];
+    const updates = new RegExp(`(?<![\\w$.])${esc(ident)}\\s*(?:\\+\\+|--)|(?:\\+\\+|--)\\s*${esc(ident)}(?![\\w$])`);
+    if (
+      at >= renderRel ||
+      writes.length !== 1 ||
+      updates.test(decodedComponent) ||
+      !parsesStrict(`(${replaceMatch(mStart, at, `${probe}=0`)})`) ||
+      parsesStrict(`(${replaceMatch(mStart, at, `${probe}=0,${probe}=0`)})`) ||
+      !parsesStrict(`(${splitStatement})`) ||
+      parsesStrict(`(${replaceThenInsert(mStart, at, `${probe}=0`, renderRel, `let ${probe};`)})`) ||
+      // A parameter also clashes with a top-level `let`, but not with a `var`.
+      parsesStrict(`(${replaceThenInsert(mStart, at, `${probe}=0`, renderRel, `var ${probe};`)})`)
+    ) {
+      throw new Miss(`${name}: not a binding at component top level`);
+    }
+    return at;
+  };
+  const { run, driftRun, checking, binding, icon, details, highlight, action, plan, updateStatus } = preamble.groups!;
+  if (updateStatus !== undefined) {
+    const at = declared(
+      new RegExp(`(?<![\\w$.])${esc(updateStatus)}=${esc(state)}\\?\\.enabled\\?${esc(state)}\\.status:void 0(?=[,;])`),
+      updateStatus,
+      "sidebar update status",
+    );
+    if (at > preambleAt) throw new Miss("sidebar update status: declared after its use");
+  }
   const bindingStart = preamble.index! + preamble[0].length - binding.length - 1;
   const bindingText = "," + binding;
   const ui = only(
@@ -195,28 +255,28 @@ function patchMemoizedSidebar(text: string): string {
     text.slice(afterBindings, renderAt),
     new RegExp(
       `let (?<dialog>${ID})=${ID}` +
-      `(?:,(?<idleGuard>${ID})=(?<electron>${ID})&&${esc(state)}!==null&&(?<idleReasonFn>${ID})\\(${esc(state)},${esc(denial)},${esc(messages)}\\)===null)?` +
+      `(?:,(?<idleGuard>${ID})=(?<electron>${ID})&&` +
+      `(?:${esc(state)}!==null|${esc(state)}\\?\\.enabled===!0&&\\(${esc(state)}\\.status===\`error\`\\|\\|(?<providerFailed>${ID})\\))` +
+      `&&(?<idleReasonFn>${ID})\\(${esc(state)},${esc(denial)},${esc(messages)}\\)===null)?` +
       `,(?<button>${ID})=null;$`,
     ),
     "sidebar render bindings",
   );
-  const { dialog, idleGuard, electron, idleReasonFn, button } = renderBindings.groups!;
-  // `name` is local to `component` if declaring `let <name>;` at the component's
-  // top-level scope (or beside its own function declaration) produces a syntax error.
-  const isLocal = (name: string) =>
-    !parsesStrict(`{${component};let ${name};}`) ||
-    !parsesStrict(`(${insertAt(renderRel, `let ${name};`)})`);
+  const { dialog, idleGuard, electron, idleReasonFn, providerFailed, button } = renderBindings.groups!;
   const matchesOldRender =
-    idleGuard === undefined && !isLocal(renderA) && renderB === plan && renderC === driftRun;
+    idleGuard === undefined && isIdentifier(renderA) && !isLocal(renderA) && renderB === plan && renderC === driftRun;
   const matchesNewRender =
     idleGuard !== undefined &&
     electron !== undefined &&
     idleReasonFn !== undefined &&
+    isIdentifier(electron) &&
+    isIdentifier(idleReasonFn) &&
     !isLocal(electron) &&
     !isLocal(idleReasonFn) &&
     electron !== tipFn &&
     electron !== idleReasonFn &&
     idleReasonFn !== tipFn &&
+    (providerFailed === undefined || (isLocal(providerFailed) && providerFailed !== idleGuard && providerFailed !== button)) &&
     renderA === idleGuard &&
     renderB === details &&
     renderC === checking;
@@ -233,16 +293,41 @@ function patchMemoizedSidebar(text: string): string {
       throw new Miss("sidebar render: idle guard helper does not match tooltip helper");
     }
   }
-  only(
-    component.slice(renderAt - start),
-    new RegExp(
-      `return (?<cache>${ID})\\[(?<dialogSlot>\\d+)\\]!==${esc(dialog)}\\|\\|\\k<cache>\\[(?<buttonSlot>\\d+)\\]!==${esc(button)}\\?\\(` +
-      `(?<fragment>${ID})=\\(0,${ID}\\.jsxs\\)\\(${ID}\\.Fragment,\\{children:\\[${esc(button)},${esc(dialog)}\\]\\}\\),` +
-      `\\k<cache>\\[\\k<dialogSlot>\\]=${esc(dialog)},\\k<cache>\\[\\k<buttonSlot>\\]=${esc(button)},` +
-      `\\k<cache>\\[(?<fragmentSlot>\\d+)\\]=\\k<fragment>\\):\\k<fragment>=\\k<cache>\\[\\k<fragmentSlot>\\],\\k<fragment>\\}\\s*$`,
-    ),
-    "sidebar fragment",
-  );
+  const tail = component.slice(renderAt - start);
+  const slot = (name: string) => `\\k<cache>\\[(?<${name}>\\d+)\\]`;
+  const fragment = (manual: string) =>
+    `(?<fragment>${ID});return (?<cache>${ID})\\[(?<dialogSlot>\\d+)\\]!==${esc(dialog)}\\|\\|${slot("buttonSlot")}!==${esc(button)}` +
+    (manual && `\\|\\|${slot("manualSlot")}!==${manual}`) + `\\?\\(` +
+    `\\k<fragment>=\\(0,(?<jsx>${ID})\\.jsxs\\)\\(\\k<jsx>\\.Fragment,\\{children:\\[${manual && `${manual},`}${esc(button)},${esc(dialog)}\\]\\}\\),` +
+    `\\k<cache>\\[\\k<dialogSlot>\\]=${esc(dialog)},\\k<cache>\\[\\k<buttonSlot>\\]=${esc(button)},` +
+    (manual && `\\k<cache>\\[\\k<manualSlot>\\]=${manual},`) +
+    `\\k<cache>\\[(?<fragmentSlot>\\d+)\\]=\\k<fragment>\\):\\k<fragment>=\\k<cache>\\[\\k<fragmentSlot>\\],\\k<fragment>\\}\\s*$`;
+  // Newer nightlies return a third child, before the button: the notice for an
+  // install that updates by hand, shown only in the updater's `manual` status
+  // (never a disabled updater's, which is every Nix install's).
+  const manualNotice =
+    `let (?<manual>${ID});(?<mc>${ID})\\[(?<m1>\\d+)\\]!==(?<manualVersion>${ID})\\|\\|\\k<mc>\\[(?<m2>\\d+)\\]!==${esc(run)}\\|\\|\\k<mc>\\[(?<m3>\\d+)\\]!==${esc(state)}\\?\\(` +
+    `\\k<manual>=\\k<manualVersion>&&${esc(state)}&&!${esc(run)}\\?\\(0,${ID}\\.jsx\\)\\(${ID},\\{version:\\k<manualVersion>,channel:${esc(state)}\\.channel\\}\\):null,` +
+    `\\k<mc>\\[\\k<m1>\\]=\\k<manualVersion>,\\k<mc>\\[\\k<m2>\\]=${esc(run)},\\k<mc>\\[\\k<m3>\\]=${esc(state)},` +
+    `\\k<mc>\\[(?<m4>\\d+)\\]=\\k<manual>\\):\\k<manual>=\\k<mc>\\[\\k<m4>\\];`;
+  const all = (source: string) => [...tail.matchAll(new RegExp(source, "g"))];
+  const two = all(`let ${fragment("")}`);
+  const three = all(`${manualNotice}let ${fragment("\\k<manual>")}`);
+  if (two.length + three.length !== 1) throw new Miss(`sidebar fragment: ${two.length + three.length} matches`);
+  for (const m of [...two, ...three]) {
+    const g = m.groups!;
+    const slots = [g.dialogSlot, g.buttonSlot, g.fragmentSlot, g.manualSlot, g.m1, g.m2, g.m3, g.m4].filter((x) => x !== undefined);
+    if (new Set(slots).size !== slots.length || (g.mc !== undefined && g.mc !== g.cache)) {
+      throw new Miss("sidebar fragment: cache slots");
+    }
+    if (g.manualVersion !== undefined) {
+      declared(
+        new RegExp(`(?<![\\w$.])${esc(g.manualVersion)}=${esc(state)}\\?\\.status===\`manual\`&&!${esc(denial)}\\?${esc(state)}\\.availableVersion:null(?=[,;])`),
+        g.manualVersion,
+        "sidebar manual update",
+      );
+    }
+  }
 
   const notice = `${state}?.nixUpdate`;
   const iconBinding = bindingText
@@ -270,9 +355,13 @@ function patchMemoizedSidebar(text: string): string {
     const rel = clickAt - afterBindings;
     middle = middle.slice(0, rel) + patchedClick + middle.slice(rel + click[0].length);
   }
-  return text.slice(0, at) + insert + presentation +
-    middle +
-    "if(__t3nix||" + text.slice(renderAt + 3);
+  const patchedComponent =
+    component.slice(0, at - start) + insert + presentation + middle +
+    "if(__t3nix||" + component.slice(renderAt - start + 3);
+  if (!parsesStrict(`(${patchedComponent})`)) {
+    throw new Miss("sidebar render: unexpected component");
+  }
+  return text.slice(0, start) + patchedComponent + text.slice(start + component.length);
 }
 
 /** The sidebar component (main-*.js): its new text. */
