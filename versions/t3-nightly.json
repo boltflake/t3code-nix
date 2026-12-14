@@ -1,30 +1,30 @@
 {
   "name": "t3-nightly",
-  "version": "0.1.17-nightly.20261214.6183",
-  "tag": "v0.1.17-nightly.20261214.6183",
+  "version": "0.1.17-nightly.20261214.6195",
+  "tag": "v0.1.17-nightly.20261214.6195",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17-nightly.20261214.6183/t3-0.1.17-nightly.20261214.6183-linux-x64.tar.gz",
-      "hash": "sha256-83fr2rlaleIFTzYGK/tkVLd5w+lHp1pP9DaKidXF60E=",
-      "assetId": 877134206,
-      "digest": "sha256:f377ebdab95a95e2054f36062bfb6454b779c3e947a75a4ff4368a89d5c5eb41"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17-nightly.20261214.6195/t3-0.1.17-nightly.20261214.6195-linux-x64.tar.gz",
+      "hash": "sha256-sNLa2OytH36QeUSUyrz1z80zCvkr5Tj/7qNj07rxrAc=",
+      "assetId": 878452188,
+      "digest": "sha256:b0d2dad8ecad1f7e90794494cabcf5cfcd330af92be538ffeea363d3baf1ac07"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17-nightly.20261214.6183/t3-0.1.17-nightly.20261214.6183-linux-arm64.tar.gz",
-      "hash": "sha256-IZ6SmBlLAITOqj5tQiabuFpudZbBofFVB0AJdJFP8Y8=",
-      "assetId": 877134191,
-      "digest": "sha256:219e9298194b0084ceaa3e6d42269bb85a6e7596c1a1f15507400974914ff18f"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17-nightly.20261214.6195/t3-0.1.17-nightly.20261214.6195-linux-arm64.tar.gz",
+      "hash": "sha256-6768JVIc3pvOBnAMIh76kWR+sF+GfpTKnXH9GGzp+wQ=",
+      "assetId": 878452199,
+      "digest": "sha256:ebbebc25521cde9bce06700c221efa91647eb05f867e94ca9d71fd186ce9fb04"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/9399eccfe4076de1f74151ce0f837a3a05ff8f28/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/939a15fda5bc66202e942b5b9e6638cb445ea568/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
     "version": "158.0.8127.88",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/9399eccfe4076de1f74151ce0f837a3a05ff8f28/apps/server/src/preview/PreviewBrowser.ts",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/939a15fda5bc66202e942b5b9e6638cb445ea568/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
         "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip",
@@ -43,13 +43,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/9399eccfe4076de1f74151ce0f837a3a05ff8f28/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/9399eccfe4076de1f74151ce0f837a3a05ff8f28/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/939a15fda5bc66202e942b5b9e6638cb445ea568/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/939a15fda5bc66202e942b5b9e6638cb445ea568/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
   "electron": "44.10.1",
   "released": {
-    "at": "2026-12-14T00:52:51.000Z",
+    "at": "2026-12-14T07:41:39.000Z",
     "kind": "published"
   }
 }
