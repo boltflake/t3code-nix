@@ -9,8 +9,9 @@
 // stay closed as history. The body also records the version and detail it's
 // about, and for watcher issues a count of healthy checks.
 //   new problem      open an issue
-//   same again       nothing, except one reminder comment a day
-//   changed problem  a comment (new version or different detail)
+//   same again       nothing, except one reminder comment a day (a new version
+//                    with the same detail updates the body and metadata quietly)
+//   changed problem  a comment (different detail; names the version if it moved)
 //   recovery         close with a comment, only on positive evidence that
 //                    proves the fix; errors and skipped checks are "unknown"
 //   recurrence       open a new issue, unless this run read upstream before
@@ -262,6 +263,16 @@ const caughtUp = (at: string | null, meta: Meta) => {
 const tracked = (old: string | null, pulled: string) => old === null || compareVersions(old, pulled) === -1 ? pulled : old;
 // A function, not a replacement string: `$&` and the like in a detail stay.
 const withMeta = (body: string, meta: Meta) => body.replace(META, () => `<!-- t3code-nix: ${sorted(meta)} -->`);
+const RUN_TRAILER = /\n\n(?:First seen in ([^\n]+)(?:\nLatest seen in ([^\n]+))?|Latest seen in ([^\n]+))$/;
+/** Keep a non-guard issue's original run link on re-render, and add the latest
+ * run's link when it differs so silent version bumps still point to a run. */
+const withRunTrailer = (rendered: string, oldBody: string, runUrl: string) => {
+  const m = RUN_TRAILER.exec(oldBody);
+  const first = m?.[1] ?? "";
+  const latest = runUrl || m?.[2] || m?.[3] || "";
+  if (first) return `${rendered}\n\nFirst seen in ${first}${latest && latest !== first ? `\nLatest seen in ${latest}` : ""}`;
+  return latest ? `${rendered}\n\nLatest seen in ${latest}` : rendered;
+};
 
 export async function apply(observations: Observation[], gh: Client, now: Date, runUrl = "", packages: Set<string> | null = null,
   seenAt: string | null = null) {
@@ -387,28 +398,34 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       const [x, y] = [guard.items(a), guard.items(b)];
       return x.size === y.size && [...x].every((i) => y.has(i)) && guard.cutShort(a) === guard.cutShort(b);
     };
-    const changed = down ? old.from !== fresh.from || old.to !== fresh.to
-      : old.version !== o.version || (review ? !sameItems(old.detail ?? "", o.detail) : old.detail !== o.detail);
+    const detailChanged = down ? old.from !== fresh.from || old.to !== fresh.to
+      : review ? !sameItems(old.detail ?? "", o.detail) : old.detail !== o.detail;
+    const versionChanged = !down && old.version !== o.version;
+    const nextVersion = versionChanged ? o.version : old.version;
     let meta: Meta | null = null;
     let note: string | null = null;
-    if (changed) {
+    if (detailChanged) {
+      const at = !down && versionChanged && o.version ? ` at ${inline(o.version)}` : "";
       [meta, note] = [down ? { ...fresh, version: tracked(old.version, fresh.version!) } : fresh,
-        review ? guard.changed(pkg, o.version, o.detail) : `Changed:\n\n${shown(o.detail || o.version || "")}`];
+        review ? guard.changed(pkg, o.version, o.detail) : o.detail ? `Changed${at}:\n\n${shown(o.detail)}` : `Changed${at}.`];
     } else if (now.getTime() - Date.parse(old.reminded ?? stamp) >= REMIND_AFTER_MS) {
-      [meta, note] = [{ ...old, clean: 0, reminded: stamp }, review ? guard.reminder(pkg, old.version, old.detail) : "Still happening."];
-    } else if (old.clean) {
-      meta = { ...old, clean: 0 };
+      [meta, note] = [{ ...old, version: nextVersion, clean: 0, reminded: stamp },
+        review ? guard.reminder(pkg, nextVersion, old.detail) : "Still happening."];
+    } else if (versionChanged || old.clean) {
+      meta = { ...old, version: nextVersion, clean: 0 };
     }
     // The latest reading is recorded, so earlier evidence can't close it.
     if (meta) meta = { ...meta, seen: newest(old) };
     else if (newest(old) !== old.seen) meta = { ...old, seen: newest(old) };
     if (meta) {
-      // Re-rendered when what it's about changed; otherwise only its hidden
-      // metadata moves.
-      const body = changed ? render(o, meta, runUrl) : withMeta(issue.body, meta);
+      // Re-rendered when what it's about or its version changed; otherwise
+      // only its hidden metadata moves.
+      const body = detailChanged || versionChanged
+        ? (review ? render(o, meta, runUrl) : withRunTrailer(render(o, meta, runUrl), issue.body, runUrl))
+        : withMeta(issue.body, meta);
       // A downgrade's title names the version it tracks; a guard-review's,
       // what it lists.
-      const retitle = (down && meta.version !== old.version) || (review && changed && title(o, meta) !== issue.title)
+      const retitle = (down && meta.version !== old.version) || (review && detailChanged && title(o, meta) !== issue.title)
         ? { title: title(o, meta) } : {};
       await gh.editIssue(issue.number, { ...retitle, body });
       if (note) await gh.comment(issue.number, say(note));
