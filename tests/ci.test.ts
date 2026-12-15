@@ -1687,8 +1687,12 @@ test("issues: lifecycle", async () => {
   assert.equal(gh.issueList[0].comments!.length, 0);
   await issues.apply([fail], gh, hours(25)); // a day later: one reminder
   assert.equal(gh.issueList[0].comments!.length, 1);
-  await issues.apply([obs("test-failed", "grok", "3", "d")], gh, hours(26)); // changed: comment, not a new issue
+  await issues.apply([obs("test-failed", "grok", "3", "d")], gh, hours(26)); // version-only bump: updates body/hold quietly
+  assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 1]);
+  assert.deepEqual(issues.heldVersions(gh.issueList), [{ package: "grok", version: "3" }]);
+  await issues.apply([obs("test-failed", "grok", "3", "e")], gh, hours(26.5)); // detail changed: comment, not a new issue
   assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 2]);
+  assert.equal(gh.issueList[0].comments!.at(-1), "Changed:\n\n```\ne\n```");
   await issues.apply([obs("resolve-failed", "grok")], gh, hours(27)); // an error isn't recovery
   assert.equal(gh.issueList[0].state, "open");
   await issues.apply([obs("pass", "grok", "4")], gh, hours(28)); // pass for a newer version: superseded
@@ -1696,6 +1700,65 @@ test("issues: lifecycle", async () => {
   assert.match(gh.issueList[0].comments!.at(-1)!, /superseded/);
   await issues.apply([obs("test-failed", "grok", "5", "d")], gh, hours(29)); // recurrence opens a new issue
   assert.deepEqual(gh.issueList.filter((i) => i.title.startsWith("test-failed")).map((i) => i.state), ["closed", "open"]);
+});
+
+test("issues: version-only bumps update body and metadata quietly, keeping daily reminders", async () => {
+  const gh = new Fake();
+  const detail = "x86_64-linux: off: sidebar icon: 0 matches\naarch64-linux: off: sidebar icon: 0 matches";
+  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6195", detail)], gh, now, "https://run/1");
+  assert.equal(gh.issueList[0].comments!.length, 0);
+  // Consecutive nightly bumps with the exact same detail: body and meta move,
+  // First seen is preserved, Latest seen tracks the run, and no comment posts.
+  for (const [h, v, r] of [[4, "0.1.17-nightly.20261214.6214", "https://run/2"],
+    [8, "0.1.17-nightly.20261214.6233", "https://run/3"],
+    [12, "0.1.17-nightly.20261214.6235", "https://run/4"]] as const) {
+    await issues.apply([obs("update-notice-off", "t3code-nightly", v, detail)], gh, hours(h), r);
+  }
+  assert.equal(gh.issueList[0].comments!.length, 0);
+  assert.equal(issues.metaOf(gh.issueList[0])!.version, "0.1.17-nightly.20261214.6235");
+  assert.equal(issues.metaOf(gh.issueList[0])!.reminded, now.toISOString(), "silent bumps don't reset the reminder clock");
+  assert.match(gh.issueList[0].body, /version ` 0\.1\.17-nightly\.20261214\.6235 `/);
+  assert.match(gh.issueList[0].body, /First seen in https:\/\/run\/1\nLatest seen in https:\/\/run\/4$/);
+  // At 24h, a version-only bump still triggers the daily reminder.
+  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6240", detail)], gh, hours(24), "https://run/5");
+  assert.deepEqual(gh.issueList[0].comments, ["Still happening. https://run/5"]);
+  assert.equal(issues.metaOf(gh.issueList[0])!.version, "0.1.17-nightly.20261214.6240");
+  assert.match(gh.issueList[0].body, /First seen in https:\/\/run\/1\nLatest seen in https:\/\/run\/5$/);
+  // When both detail and version change, the Changed comment names the new version.
+  const other = "x86_64-linux: off: tooltip: 0 matches";
+  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6241", other)], gh, hours(25), "https://run/6");
+  assert.equal(gh.issueList[0].comments!.at(-1),
+    "Changed at ` 0.1.17-nightly.20261214.6241 `:\n\n```\n" + other + "\n```\n\nhttps://run/6");
+  // When only detail changes (same version), no version prefix is added.
+  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6241", "x86_64-linux: off: other")], gh, hours(26), "https://run/7");
+  assert.equal(gh.issueList[0].comments!.at(-1), "Changed:\n\n```\nx86_64-linux: off: other\n```\n\nhttps://run/7");
+  // Detail cleared with a new version: no empty code block or dangling colon;
+  // unsafe version text stays inside its code span.
+  await issues.apply([obs("update-notice-off", "t3code-nightly", "`@someone`", "")], gh, hours(27), "https://run/8");
+  assert.equal(gh.issueList[0].comments!.at(-1), "Changed at `` `@someone` ``. https://run/8");
+  // A body without a First seen trailer still gains Latest seen on re-render.
+  const legacy = new Fake();
+  await issues.apply([obs("update-notice-off", "t3code", "1.0.0", detail)], legacy, now);
+  assert.doesNotMatch(legacy.issueList[0].body, /seen in/);
+  await issues.apply([obs("update-notice-off", "t3code", "1.0.1", detail)], legacy, hours(2), "https://run/9");
+  assert.equal(legacy.issueList[0].comments!.length, 0);
+  assert.match(legacy.issueList[0].body, /\n\nLatest seen in https:\/\/run\/9$/);
+  // guard-review: version-only bump with identical items updates body quietly
+  // and keeps its daily reminder; adding an item comments as usual.
+  const gr = new Fake();
+  const item = "provider-command\tagy\tlogin";
+  await issues.apply([obs("guard-review", "antigravity", "1.5.28", item)], gr, now, "https://run/10");
+  await issues.apply([obs("guard-review", "antigravity", "1.5.29", item)], gr, hours(6), "https://run/11");
+  assert.equal(gr.issueList[0].comments!.length, 0);
+  assert.equal(issues.metaOf(gr.issueList[0])!.version, "1.5.29");
+  assert.match(gr.issueList[0].body, /antigravity 1\.5\.29 has a command/);
+  assert.match(gr.issueList[0].body, /Found by \[this run\]\(https:\/\/run\/11\)\.$/);
+  await issues.apply([obs("guard-review", "antigravity", "1.5.30", item)], gr, hours(24), "https://run/12");
+  assert.deepEqual(gr.issueList[0].comments, ["Still not checked: `agy login` https://run/12"]);
+  assert.match(gr.issueList[0].body, /antigravity 1\.5\.30 has a command/);
+  await issues.apply([obs("guard-review", "antigravity", "1.5.31", `${item}\tlogout`)], gr, hours(25), "https://run/13");
+  assert.equal(gr.issueList[0].title, "antigravity: new commands not checked yet");
+  assert.match(gr.issueList[0].comments!.at(-1)!, /^Now to check: antigravity 1\.5\.31 has 2 commands/);
 });
 
 test("issues: an earlier reading of upstream never moves, closes or resurrects a problem", async () => {
