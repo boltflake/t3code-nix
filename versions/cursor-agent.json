@@ -1,20 +1,20 @@
 {
   "name": "cursor-agent",
-  "version": "2026.12.14-b001b4d",
+  "version": "2026.12.15-99da7c2",
   "assets": {
     "x86_64-linux": {
-      "url": "https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/x64/agent-cli-package.tar.gz",
-      "hash": "sha256-BFn4LJhf/TUtgPzc/QvS6y57beQwqZ0Y6DbUuMBYGqA=",
-      "checksumSource": "https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/x64/agent-cli-package.tar.gz.sha256"
+      "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/x64/agent-cli-package.tar.gz",
+      "hash": "sha256-r2d3DOiOIL2Scaz59y8rc0qoobTS07VXaRNYztHEY0M=",
+      "checksumSource": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/x64/agent-cli-package.tar.gz.sha256"
     },
     "aarch64-linux": {
-      "url": "https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/arm64/agent-cli-package.tar.gz",
-      "hash": "sha256-Spnbc2cXRtXRblf+yemd/b0+yTtwKCAG867kUxYyj34=",
-      "checksumSource": "https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/arm64/agent-cli-package.tar.gz.sha256"
+      "url": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/arm64/agent-cli-package.tar.gz",
+      "hash": "sha256-mgBG7PEmmz9Y4iVKwjKfJpTkDG7MGClDRZfwv4vzfDw=",
+      "checksumSource": "https://downloads.cursor.com/lab/2026.12.15-99da7c2/linux/arm64/agent-cli-package.tar.gz.sha256"
     }
   },
   "released": {
-    "at": "2026-12-14T18:45:34.000Z",
+    "at": "2026-12-15T22:53:28.000Z",
     "kind": "uploaded"
   }
 }
