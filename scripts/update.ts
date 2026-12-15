@@ -39,7 +39,8 @@
 //   bump-waiting     the same, with flake.lock or versions/nixpkgs-stable.json
 //                    unchanged on main for more than 14 days (an issue)
 //   note             something the run's summary should say (a t3code pin
-//                    keeping an earlier speech model; see lib/speech.ts)
+//                    keeping an earlier speech model, see lib/speech.ts;
+//                    or an npm check skipped on HTTP 429)
 //   resolve-failed   a source couldn't be read or a pin couldn't be built
 //   pass             resolved cleanly; the pin is current
 //
@@ -374,7 +375,9 @@ export function startNpm(wanted: Set<string>, fetchJson: FetchJson = getJson): N
 
 /** Compare npm's `latest` with what upstream points at (not our pin, which may
  * be held back on purpose). Only for packages that resolved; a fetch for one
- * that didn't is ignored, as if it had never been made. */
+ * that didn't is ignored, as if it had never been made. A rate limit (HTTP 429,
+ * after `request()`'s retries) is inconclusive on shared runner IPs: noted in
+ * the summary, neither opening `resolve-failed` nor closing open npm issues. */
 export async function checkNpm(report: Report, wanted: Set<string>, fetchJson: FetchJson = getJson, started = startNpm(wanted, fetchJson)) {
   await Promise.all(Object.entries(NPM).map(async ([name, pkg]) => {
     if (!wanted.has(name) || !report.resolved.has(name)) return;
@@ -382,6 +385,10 @@ export async function checkNpm(report: Report, wanted: Set<string>, fetchJson: F
     const latest = await started.get(name)!;
     if (!latest.ok) {
       const e = latest.error;
+      if (e instanceof Failed && e.status === 429) {
+        report.observe(obs("note", name, null, `npm ${pkg}: rate-limited (HTTP 429); skipped this run`, "npm"));
+        return;
+      }
       report.observe(obs("resolve-failed", name, null, `npm ${pkg}: ${e?.message ?? e}`, "npm"));
       return;
     }
