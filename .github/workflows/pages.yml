@@ -109,9 +109,21 @@ jobs:
           URL: ${{ vars.WATCHER_URL }}
         run: |
           # A failed read leaves no file: the page is built without the live
-          # view, and status.ts reports it.
-          curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" "$URL/health" > "$RUNNER_TEMP/health.json" \
-            || { echo "::warning::couldn't read the watcher's /health"; rm -f "$RUNNER_TEMP/health.json"; }
+          # view, and status.ts reports it. Retry transient errors (including
+          # mid-transfer TLS EOFs, curl 56) in a bounded loop rather than curl
+          # --retry, which honors Retry-After and can stall past the job timeout.
+          ok=false
+          for attempt in 1 2 3; do
+            if curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" -o "$RUNNER_TEMP/health.json" "$URL/health"; then
+              ok=true
+              break
+            fi
+            rm -f "$RUNNER_TEMP/health.json"
+            if [ "$attempt" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$ok" != true ]; then
+            echo "::warning::couldn't read the watcher's /health"
+          fi
       - id: build
         env:
           ENABLED: ${{ vars.PAGES == 'true' && github.ref == 'refs/heads/main' && !inputs.dry_run }}
@@ -130,7 +142,13 @@ jobs:
           # means deploy. From GITHUB_REPOSITORY, which every run has (a
           # scheduled run's event carries no repository).
           site_status="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/status.json"
-          curl -fsS --max-time 20 "$site_status?run=$GITHUB_RUN_ID" > "$RUNNER_TEMP/live-site.json" || rm -f "$RUNNER_TEMP/live-site.json"
+          for attempt in 1 2 3; do
+            if curl -fsS --max-time 20 -o "$RUNNER_TEMP/live-site.json" "$site_status?run=$GITHUB_RUN_ID"; then
+              break
+            fi
+            rm -f "$RUNNER_TEMP/live-site.json"
+            if [ "$attempt" -lt 3 ]; then sleep 2; fi
+          done
           result=$(node scripts/status.ts "$site" origin/main "${args[@]}" --site "$RUNNER_TEMP/live-site.json")
           digest=$(jq -r '.digest' <<< "$result")
           live=$(jq -r '.live' <<< "$result")

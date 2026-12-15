@@ -85,9 +85,21 @@ jobs:
           TOKEN: ${{ secrets.WATCHER_HEALTH_TOKEN }}
         run: |
           out="$RUNNER_TEMP/health.json"
-          # On failure the file holds the error instead, for health.ts.
-          if ! curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer $TOKEN" "$URL/health" > "$out" 2> "$RUNNER_TEMP/curl.err"; then
-            { cat "$RUNNER_TEMP/curl.err"; head -c 300 "$out"; } > "$out.err"
+          # On failure the file holds the error instead, for health.ts. Retry
+          # transient errors (including mid-transfer TLS EOFs, curl 56) in a
+          # bounded loop rather than curl --retry, which honors Retry-After and
+          # can stall past the job timeout.
+          ok=false
+          for attempt in 1 2 3; do
+            rm -f "$out"
+            if curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer $TOKEN" -o "$out" "$URL/health" 2> "$RUNNER_TEMP/curl.err"; then
+              ok=true
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then sleep 2; fi
+          done
+          if [ "$ok" != true ]; then
+            { cat "$RUNNER_TEMP/curl.err"; if [ -f "$out" ]; then head -c 300 "$out"; fi; } > "$out.err"
             mv "$out.err" "$out"
           fi
       - name: Write issues

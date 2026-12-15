@@ -3102,6 +3102,19 @@ test("pages: deploy retries once on failure and waits for the built digest befor
   assert.ok(pages.indexOf("id: deploy_retry") < pages.indexOf("Wait for built digest on live site"));
 });
 
+test("workflows: one-shot watcher and live-site curl reads retry in bounded loops without curl --retry", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dirname, "..", ".github", "workflows", f), "utf8");
+  const pages = read("pages.yml"), health = read("health.yml");
+  for (const [name, text] of [["pages.yml", pages], ["health.yml", health]]) {
+    const code = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    assert.doesNotMatch(code, /--retry\b/, `${name} avoids curl --retry (which honors Retry-After)`);
+  }
+  assert.match(pages, /for attempt in 1 2 3; do\n\s+if curl -fsS --max-time 20 -H "Authorization: Bearer \$TOKEN" -o "\$RUNNER_TEMP\/health\.json" "\$URL\/health"; then/);
+  assert.match(pages, /for attempt in 1 2 3; do\n\s+if curl -fsS --max-time 20 -o "\$RUNNER_TEMP\/live-site\.json" "\$site_status\?run=\$GITHUB_RUN_ID"; then/);
+  assert.match(health, /for attempt in 1 2 3; do\n\s+rm -f "\$out"\n\s+if curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer \$TOKEN" -o "\$out" "\$URL\/health" 2> "\$RUNNER_TEMP\/curl\.err"; then/);
+  assert.ok(health.includes('if [ -f "$out" ]; then head -c 300 "$out"; fi'), "missing body file on pre-response curl error does not fail the step");
+});
+
 test("issues: retired browser-waiting and browser-failed issues close on reconcile", async () => {
   const gh = new Fake();
   const seed = (key: string, seen: string | null) => {
