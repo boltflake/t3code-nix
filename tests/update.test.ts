@@ -295,6 +295,56 @@ test("npm: started before the resolves finish, compared only for packages that r
   assert.deepEqual(withPi.observations.map((o) => [o.kind, o.channel, o.detail]), [["resolve-failed", "npm", "npm @earendil-works/pi-coding-agent: npm down"]]);
 });
 
+test("npm: HTTP 429 is noted and skipped, neither opening nor closing npm issues; other errors still fail", async () => {
+  const real = { fetch: globalThis.fetch, sleep: timing.sleep };
+  globalThis.fetch = (async (url: string) => {
+    const u = String(url);
+    if (u.includes("@openai/codex")) return new Response("rate limited", { status: 429, headers: { "retry-after": "5" } });
+    if (u.includes("@opencode/cli")) return new Response("not found", { status: 404 });
+    if (u.includes("@anthropic-ai/claude-code")) return new Response("unavailable", { status: 503 });
+    return Response.json({ version: "1.0.0" });
+  }) as typeof fetch;
+  timing.sleep = async () => {};
+  clearFetched();
+  try {
+    const r = new u.Report();
+    r.resolved.set("codex", "0.177.4");
+    r.resolved.set("opencode", "2.5.1");
+    r.resolved.set("claude-code", "2.1.347");
+    r.resolved.set("pi", "1.0.0");
+    await u.checkNpm(r, new Set(["codex", "opencode", "claude-code", "pi"]));
+
+    const byPkg = (name: string) => r.observations.filter((o) => o.package === name);
+    assert.deepEqual(byPkg("codex").map((o) => [o.kind, o.channel, o.detail]),
+      [["note", "npm", "npm @openai/codex: rate-limited (HTTP 429); skipped this run"]]);
+    assert.equal(byPkg("opencode")[0].kind, "resolve-failed");
+    assert.equal(byPkg("opencode")[0].channel, "npm");
+    assert.match(byPkg("opencode")[0].detail, /HTTP 404/);
+    assert.equal(byPkg("claude-code")[0].kind, "resolve-failed");
+    assert.equal(byPkg("claude-code")[0].channel, "npm");
+    assert.match(byPkg("claude-code")[0].detail, /HTTP 503/);
+    assert.deepEqual(byPkg("pi").map((o) => o.kind).sort(), ["latest-match", "npm-ok"]);
+
+    // End-to-end with issues.ts: a 429 note opens nothing, and leaves existing
+    // open npm issues open (it is not positive evidence of recovery).
+    const gh = new Fake();
+    const t0 = new Date("2026-12-15T06:00:00Z");
+    const t1 = new Date("2026-12-15T07:00:00Z");
+    const codexObs = r.observations.filter((o) => o.package === "codex");
+    await issues.apply(codexObs, gh, t0);
+    assert.equal(gh.issueList.length, 0);
+
+    await issues.apply([u.obs("resolve-failed", "codex", null, "prev error", "npm"),
+      u.obs("latest-mismatch", "codex", "0.177.3", "behind", "npm")], gh, t0);
+    await issues.apply(codexObs, gh, t1);
+    assert.deepEqual(gh.issueList.map((i) => i.state), ["open", "open"]);
+  } finally {
+    globalThis.fetch = real.fetch;
+    timing.sleep = real.sleep;
+    clearFetched();
+  }
+});
+
 test("update: held versions are resolved again, downloads included, only when nothing else is new", async () => {
   // kiro-cli and grok against a faked network; versions above the pinned ones.
   const KIRO = "https://desktop-release.q.us-east-1.amazonaws.com", GROK = "https://storage.googleapis.com/grok-build-public-artifacts/cli";

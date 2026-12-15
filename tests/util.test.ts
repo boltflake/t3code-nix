@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearFetched, getJson, getText, nixCalls, nixClock, request, retryAfterMs, RETRIES, run, timing, tryRun } from "../scripts/lib/util.ts";
+import { clearFetched, Failed, getJson, getText, nixCalls, nixClock, request, retryAfterMs, RETRIES, run, timing, tryRun } from "../scripts/lib/util.ts";
 
 const realFetch = globalThis.fetch;
 const realSleep = timing.sleep;
@@ -64,14 +64,21 @@ test("Retry-After is honoured (capped)", async () => {
 
 test("gives up after the last attempt", async () => {
   replies(503);
-  await assert.rejects(getJson("https://x/a"), /HTTP 503/);
+  await assert.rejects(getJson("https://x/a"), (e: unknown) => e instanceof Failed && e.status === 503 && /HTTP 503/.test(e.message));
   assert.equal(calls.length, RETRIES);
 });
 
 test("other errors fail at once", async () => {
   replies(404);
-  await assert.rejects(getJson("https://x/a"), /HTTP 404/);
+  await assert.rejects(getJson("https://x/a"), (e: unknown) => e instanceof Failed && e.status === 404 && /HTTP 404/.test(e.message));
   assert.equal(calls.length, 1);
+});
+
+test("HTTP failures carry status; network errors do not", async () => {
+  replies(429);
+  await assert.rejects(getJson("https://x/rate-limited"), (e: unknown) => e instanceof Failed && e.status === 429 && /HTTP 429/.test(e.message));
+  replies(new TypeError("socket closed"));
+  await assert.rejects(getJson("https://x/net-err"), (e: unknown) => e instanceof Failed && e.status === undefined && /socket closed/.test(e.message));
 });
 
 test("a POST is retried only when it's a read", async () => {
