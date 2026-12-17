@@ -1,33 +1,33 @@
 {
   "name": "codex",
-  "version": "0.178.0",
-  "tag": "rust-v0.178.0",
+  "version": "0.179.0",
+  "tag": "rust-v0.179.0",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-x86_64-unknown-linux-musl.tar.zst",
-      "hash": "sha256-PaBUWgarzoRdbU+hPR7znjBavyQ9CQbwRrN3cZgMcOg=",
-      "assetId": 887397024,
-      "digest": "sha256:3da0545a06abce845d6d4fa13d1ef39e305abf243d0906f046b37771980c70e8"
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-unknown-linux-musl.tar.zst",
+      "hash": "sha256-2vAqw0F3XH8IBI03Dqf2XXyfrqxPa4iCelz1vVen4ck=",
+      "assetId": 898230548,
+      "digest": "sha256:daf02ac341775c7f08048d370ea7f65d7c9faeac4f6b88827a5cf5bd57a7e1c9"
     },
     "aarch64-linux": {
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-package-aarch64-unknown-linux-musl.tar.zst",
-      "hash": "sha256-qAWqnX5zEKYFH2J3xxRZz/7MLxeqZ37Yg8WcQLtqBqE=",
-      "assetId": 887391437,
-      "digest": "sha256:a805aa9d7e7310a6051f6277c71459cffecc2f17aa677ed883c59c40bb6a06a1"
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-unknown-linux-musl.tar.zst",
+      "hash": "sha256-zWz5JNAPMrSOwD11YCDit/yG1syioUdLdob2Jh0HV2M=",
+      "assetId": 898225492,
+      "digest": "sha256:cd6cf924d00f32b48ec03d756020e2b7fc86d6cca2a1474b7686f6261d075763"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/openai/codex/1009efd55b938f3e7c7e04d2ca19e4e54b2d389d/LICENSE",
+      "url": "https://raw.githubusercontent.com/openai/codex/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/LICENSE",
       "hash": "sha256-0X8ifk312hYAORM4hlzg8wVSEXYKNmiPgWlB1YIy2Nw="
     },
     "NOTICE": {
-      "url": "https://raw.githubusercontent.com/openai/codex/1009efd55b938f3e7c7e04d2ca19e4e54b2d389d/NOTICE",
+      "url": "https://raw.githubusercontent.com/openai/codex/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/NOTICE",
       "hash": "sha256-nXFXXs/ZqEP8Fnew77CAU8a6n9aGoN4ab1OC/TwiCRU="
     }
   },
   "released": {
-    "at": "2026-12-15T22:13:51.000Z",
+    "at": "2026-12-17T22:51:58.000Z",
     "kind": "published"
   }
 }
