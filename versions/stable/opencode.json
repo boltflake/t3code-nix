@@ -1,29 +1,29 @@
 {
   "name": "opencode",
-  "version": "2.6.0",
-  "tag": "v2.6.0",
+  "version": "2.6.1",
+  "tag": "v2.6.1",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-linux-x64.tar.gz",
-      "hash": "sha256-FA/JVWGjL1J80lCLXkkp3wgMIY1Jhl6Lh+EWduDVRUE=",
-      "assetId": 894874785,
-      "digest": "sha256:140fc95561a32f527cd2508b5e4929df080c218d49865e8b87e11676e0d54541"
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.1/opencode-linux-x64.tar.gz",
+      "hash": "sha256-kIAsV65sGqsyJ0QxSBLJykya7l6plNP3nVXUgDbl6gI=",
+      "assetId": 895849416,
+      "digest": "sha256:90802c57ae6c1aab322744314812c9ca4c9aee5ea994d3f79d55d48036e5ea02"
     },
     "aarch64-linux": {
-      "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.0/opencode-linux-arm64.tar.gz",
-      "hash": "sha256-CgQpq5Syqa05jx6/v1X8dkoNasiFyy6hE4M8uCPtCz0=",
-      "assetId": 894874452,
-      "digest": "sha256:0a0429ab94b2a9ad398f1ebfbf55fc764a0d6ac885cb2ea113833cb823ed0b3d"
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.6.1/opencode-linux-arm64.tar.gz",
+      "hash": "sha256-y9MyRrbkdm/J8PxurlYX++nckmqshB1ubBCQrU+JJbE=",
+      "assetId": 895849015,
+      "digest": "sha256:cbd33246b6e4766fc9f0fc6eae5617fbe9dc926aac841d6e6c1090ad4f8925b1"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/anomalyco/opencode/9399e28ed575268f8fedd04d790b7c32c0352b54/LICENSE",
+      "url": "https://raw.githubusercontent.com/anomalyco/opencode/a16cfc2336b4e7a1f9ce2f0f9b218eb35c22a222/LICENSE",
       "hash": "sha256-Yl8PYZEz+Ju7sqvjc2lhPfoYheuh5Q0CFw3rYrtCy2s="
     }
   },
   "released": {
-    "at": "2026-12-17T08:44:52.000Z",
+    "at": "2026-12-17T12:59:06.000Z",
     "kind": "published"
   }
 }
