@@ -128,7 +128,9 @@ let
   # (and its hidden alias `service update`). `install` refuses itself from
   # the Nix store (only a t3 under ~/.t3/runtime/versions installs itself);
   # `browser setup` only allows Chrome's sandbox and installs libraries with
-  # apt; `uninstall` and `service uninstall` remove upstream's own copy;
+  # apt; `browser open` opens a URL in T3's browser or this host's; `mcp url`
+  # prints the running server's MCP address; `uninstall` and
+  # `service uninstall` remove upstream's own copy;
   # `environment name` reads or writes `environmentName` in settings.json;
   # `environment link` links another machine's T3 Code (see "T3 Code over
   # SSH"); `connect request status` and `connect request cancel` read or
@@ -164,6 +166,9 @@ let
     "environment unlink"
     "browser"
     "browser setup"
+    "browser open"
+    "mcp"
+    "mcp url"
     "project"
     "project add"
     "project remove"
@@ -236,6 +241,7 @@ let
       "acp"
       "agent"
       "agents"
+      "agentview"
       "changelog"
       "conversations"
       "help"
@@ -248,6 +254,7 @@ let
       "plugin"
       "plugins"
       "remote-control"
+      "server"
       "update"
       "usage"
     ];
@@ -623,6 +630,7 @@ let
     "--env"
     "--listen"
     "--local-provider"
+    "--log-dir"
     "--model"
     "--profile"
     "--remote"
