@@ -1,20 +1,20 @@
 {
   "name": "kiro-cli",
-  "version": "3.12.1",
+  "version": "3.13.0",
   "assets": {
     "x86_64-linux": {
-      "url": "https://desktop-release.q.us-east-1.amazonaws.com/3.12.1/kirocli-x86_64-linux.tar.gz",
-      "hash": "sha256-joT9rP3x0xVH0hbsJZgSGmdjQPaJR7Htwc/d1HXR16g=",
-      "checksumSource": "https://desktop-release.q.us-east-1.amazonaws.com/3.12.1/manifest.json"
+      "url": "https://desktop-release.q.us-east-1.amazonaws.com/3.13.0/kirocli-x86_64-linux.tar.gz",
+      "hash": "sha256-16RQfmIe0pW+iIwjtREH0dLx7I5eGyIaWfrXw+mHrBU=",
+      "checksumSource": "https://desktop-release.q.us-east-1.amazonaws.com/3.13.0/manifest.json"
     },
     "aarch64-linux": {
-      "url": "https://desktop-release.q.us-east-1.amazonaws.com/3.12.1/kirocli-aarch64-linux.tar.gz",
-      "hash": "sha256-eMnBjYKUeHp0za+CzO+NH/jKtZFq4AsCFLigAC4OxO4=",
-      "checksumSource": "https://desktop-release.q.us-east-1.amazonaws.com/3.12.1/manifest.json"
+      "url": "https://desktop-release.q.us-east-1.amazonaws.com/3.13.0/kirocli-aarch64-linux.tar.gz",
+      "hash": "sha256-iISyps6ZAh3rVXL/y5MI4gaEl39Q+njdgfsZHL31xzg=",
+      "checksumSource": "https://desktop-release.q.us-east-1.amazonaws.com/3.13.0/manifest.json"
     }
   },
   "released": {
-    "at": "2026-12-18T02:15:33.000Z",
+    "at": "2026-12-19T00:27:22.000Z",
     "kind": "published"
   }
 }
