@@ -139,8 +139,10 @@ let
   # Automatic in Settings > Labs), and `feedback list` reads the reports
   # saved on this machine; `workflow` starts and steers the running server's
   # workflow runs, lists their hook paths and changes what they keep
-  # (`workflow store`); the rest handle pairing, sessions, T3 Connect
-  # devices, projects, threads, themes, traces and policies.
+  # (`workflow store`); `usage` (`limits`, `tokens`, `cost`) reads usage and
+  # cached subscription limits as JSON from the running local server; the
+  # rest handle pairing, sessions, T3 Connect devices, projects, threads,
+  # themes, traces and policies.
   t3Commands = [
     "help"
     "serve"
@@ -179,6 +181,10 @@ let
     "thread send"
     "thread show"
     "thread configure"
+    "usage"
+    "usage limits"
+    "usage tokens"
+    "usage cost"
     "up"
     "status"
     "service"
