@@ -1,38 +1,38 @@
 {
   "name": "t3-nightly",
-  "version": "0.1.18-nightly.20261221.6574",
-  "tag": "v0.1.18-nightly.20261221.6574",
+  "version": "0.1.18-nightly.20261221.6587",
+  "tag": "v0.1.18-nightly.20261221.6587",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18-nightly.20261221.6574/t3-0.1.18-nightly.20261221.6574-linux-x64.tar.gz",
-      "hash": "sha256-VGGMDAeSyj/ZurGujgg4XoZB8IUruJAgcNL/s7nM7nM=",
-      "assetId": 915599848,
-      "digest": "sha256:54618c0c0792ca3fd9bab1ae8e08385e8641f0852bb8902070d2ffb3b9ccee73"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18-nightly.20261221.6587/t3-0.1.18-nightly.20261221.6587-linux-x64.tar.gz",
+      "hash": "sha256-E/thW8d1kOByCJFX4ZIQ+81DXH3VWWRNZIYAMjbAY0c=",
+      "assetId": 917272707,
+      "digest": "sha256:13fb615bc77590e072089157e19210fbcd435c7dd559644d6486003236c06347"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18-nightly.20261221.6574/t3-0.1.18-nightly.20261221.6574-linux-arm64.tar.gz",
-      "hash": "sha256-2oiu19fSLZAaMBso2eUVxaudfR1HNoODNTP6/Z/yNIE=",
-      "assetId": 915599870,
-      "digest": "sha256:da88aed7d7d22d901a301b28d9e515c5ab9d7d1d473683833533fafd9ff23481"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18-nightly.20261221.6587/t3-0.1.18-nightly.20261221.6587-linux-arm64.tar.gz",
+      "hash": "sha256-XVG85i6g6fmlx6Q5jwwpBsn5F/a5PQzXjRLNaETl7r4=",
+      "assetId": 917272691,
+      "digest": "sha256:5d51bce62ea0e9f9a5c7a4398f0c2906c9f917f6b93d0cd78d12cd6844e5eebe"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/c6b578420ec0d035e2099dfa5102ec4858cff68f/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/e6cb4d2b65827c6501f672e31905e6acb7667c6a/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
-    "version": "158.0.8127.88",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/c6b578420ec0d035e2099dfa5102ec4858cff68f/apps/server/src/preview/PreviewBrowser.ts",
+    "version": "159.0.8154.112",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/e6cb4d2b65827c6501f672e31905e6acb7667c6a/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip",
-        "hash": "sha256-Y0ATM8xYdkW/rup/DJCVizJ9JJJR4jlUpH8wESyiPVs="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+        "hash": "sha256-aY4YLU4RREdqduFFMFenzYtKVTInD/iBOULfYgsCqAI="
       },
       "aarch64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-        "hash": "sha256-n4m372V05Lv23dqfF/H6tWJuk9b32FJlMjLQ01VN+XU="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+        "hash": "sha256-yRM9Pyqxk8JmtrVhHmXTCBPIFoiW4V0ARA30AwdXvQA="
       }
     }
   },
@@ -43,13 +43,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/c6b578420ec0d035e2099dfa5102ec4858cff68f/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/c6b578420ec0d035e2099dfa5102ec4858cff68f/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/e6cb4d2b65827c6501f672e31905e6acb7667c6a/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/e6cb4d2b65827c6501f672e31905e6acb7667c6a/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
   "electron": "44.12.2",
   "released": {
-    "at": "2026-12-21T11:50:18.000Z",
+    "at": "2026-12-21T18:26:36.000Z",
     "kind": "published"
   }
 }
