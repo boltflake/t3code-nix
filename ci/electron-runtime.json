@@ -15,16 +15,16 @@
   },
   "t3code-nightly": {
     "aarch64-linux": {
-      "bundled": "44.12.2",
+      "bundled": "44.13.3",
       "choice": "bundled",
       "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
-      "version": "44.12.2"
+      "version": "44.13.3"
     },
     "x86_64-linux": {
-      "bundled": "44.12.2",
+      "bundled": "44.13.3",
       "choice": "bundled",
       "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
-      "version": "44.12.2"
+      "version": "44.13.3"
     }
   }
 }
