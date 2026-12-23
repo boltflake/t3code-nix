@@ -1,20 +1,20 @@
 {
   "name": "muse",
-  "version": "1.5.4-R11531.1",
+  "version": "1.5.5-R11585.1",
   "assets": {
     "x86_64-linux": {
-      "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-x86-linux",
-      "hash": "sha256-HAZIxuuumYsxuU5f+fXWd5My7EzWthsOaLJzkFu3+Mg=",
-      "checksumSource": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=manifest.json"
+      "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-x86-linux",
+      "hash": "sha256-zTQhHKPiKhhHEIwOomMaVPXmgrXEzNojEkQ2hc3kCa8=",
+      "checksumSource": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=manifest.json"
     },
     "aarch64-linux": {
-      "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=muse-aarch64-linux",
-      "hash": "sha256-UXWXFT7ajbJ++pmzGOZjtujvt+qI8MQTFianfO2mwBg=",
-      "checksumSource": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.4-R11531.1&file=manifest.json"
+      "url": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=muse-aarch64-linux",
+      "hash": "sha256-yh9xA0Vj0VQtig06eM8fLswaqTQvopdt5m3j8E4QKhM=",
+      "checksumSource": "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.5.5-R11585.1&file=manifest.json"
     }
   },
   "released": {
-    "at": "2026-12-22T23:54:18.934Z",
+    "at": "2026-12-23T20:23:23.714Z",
     "kind": "seen"
   }
 }
