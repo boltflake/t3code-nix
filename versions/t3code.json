@@ -1,38 +1,38 @@
 {
   "name": "t3code",
-  "version": "0.1.17",
-  "tag": "v0.1.17",
+  "version": "0.1.18",
+  "tag": "v0.1.18",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/T3-Code-0.1.17-amd64.deb",
-      "hash": "sha256-1q7fDO1Fh+VP4nQucd5knK2DiNlL4easZjqHmO95dQc=",
-      "assetId": 904171354,
-      "digest": "sha256:d6aedf0ced4587e54fe2742e71de649cad8388d94be1e6ac663a8798ef797507"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-amd64.deb",
+      "hash": "sha256-F3tspzpDgyABIdnxIKbREgJ0wgPGc9b2Gw1+ONaiwMU=",
+      "assetId": 943588077,
+      "digest": "sha256:177b6ca73a4383200121d9f120a6d1120274c203c673d6f61b0d7e38d6a2c0c5"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/T3-Code-0.1.17-arm64.deb",
-      "hash": "sha256-PI1FI0PGGrdt2UXxI7HuUZwoddS70wm+GmEEi95Oze0=",
-      "assetId": 904171348,
-      "digest": "sha256:3c8d452343c61ab76dd945f123b1ee519c2875d4bbd309be1a61048bde4ecded"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.deb",
+      "hash": "sha256-eq4zDfnHb1zTKiy8GsxWqZbRbPcTyoLVQZ8IURb8Kxo=",
+      "assetId": 943588057,
+      "digest": "sha256:7aae330df9c76f5cd32a2cbc1acc56a996d16cf713ca82d5419f085116fc2b1a"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
-    "version": "158.0.8127.88",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/preview/PreviewBrowser.ts",
+    "version": "159.0.8154.112",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip",
-        "hash": "sha256-Y0ATM8xYdkW/rup/DJCVizJ9JJJR4jlUpH8wESyiPVs="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+        "hash": "sha256-aY4YLU4RREdqduFFMFenzYtKVTInD/iBOULfYgsCqAI="
       },
       "aarch64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-        "hash": "sha256-n4m372V05Lv23dqfF/H6tWJuk9b32FJlMjLQ01VN+XU="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+        "hash": "sha256-yRM9Pyqxk8JmtrVhHmXTCBPIFoiW4V0ARA30AwdXvQA="
       }
     }
   },
@@ -43,13 +43,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
-  "electron": "44.12.2",
+  "electron": "44.13.3",
   "released": {
-    "at": "2026-12-19T03:06:50.000Z",
+    "at": "2026-12-26T00:39:33.000Z",
     "kind": "published"
   }
 }
