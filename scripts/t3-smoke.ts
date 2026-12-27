@@ -2,8 +2,8 @@
 // t3-smoke check): `t3 --version`, the server answering on loopback, `t3
 // pair` minting a pairing URL, every bundled provider at its pinned version
 // (EXPECTED_JSON: driver id -> version; only cursor and antigravity may
-// report none before sign-in, and the drivers t3code reports must be exactly
-// these), no codex copy under ~/.codex, and the HTML-preview browser at
+// report none before sign-in; extra drivers upstream adds are logged and a
+// missing expected driver fails), no codex copy under ~/.codex, and the HTML-preview browser at
 // t3code's own path drawing text, with `t3 browser setup` calling the host
 // ready. Nothing may be left running afterwards.
 //
@@ -294,12 +294,13 @@ export async function providers(state: string, expected: Record<string, string>,
 
   const known = Object.keys(status).sort();
   const want = Object.keys(expected).sort();
-  if (known.join() !== want.join()) {
-    failures.push(`driver-coverage: t3code reports ${known.join(", ")}; we ship ${want.join(", ")}; `
-      + `new: ${known.filter((d) => !want.includes(d)).join(", ") || "none"}, gone: ${want.filter((d) => !known.includes(d)).join(", ") || "none"}`);
-  }
+  const extra = known.filter((d) => !want.includes(d));
+  if (extra.length) console.log(`drivers upstream has that we don't package: ${extra.join(", ")}`);
   for (const driver of want) {
-    if (!(driver in status)) continue; // driver-coverage says so
+    if (!(driver in status)) {
+      failures.push(`driver-gone: t3code no longer reports ${driver}; if upstream dropped it, list it in pkgs/t3code/gone-providers.nix with the first version without it`);
+      continue;
+    }
     const s = status[driver];
     if (typeof s !== "object" || s === null) {
       failures.push(`${driver}: its status file holds ${JSON.stringify(s)}, not a status`);

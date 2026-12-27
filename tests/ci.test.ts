@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import * as candidate from "../scripts/ci/candidate.ts";
 import { current } from "../scripts/ci/gate.ts";
 import { UPDATE_JOBS } from "../scripts/ci/gh.ts";
-import { BRANCH_ONLY, checkNames, failedOnNotes, noticeOf, notesOf } from "../scripts/ci/test.ts";
+import { BRANCH_ONLY, checkNames } from "../scripts/ci/test.ts";
 import { DryRun } from "../scripts/ci/gh.ts";
 import { Fake } from "./fake-gh.ts";
 import type { Release } from "../scripts/ci/gh.ts";
@@ -133,145 +133,15 @@ test("narrow: decide and verdict on the command line", () => {
   assert.deepEqual([cli("verdict", dir, results, "final", "grok").ok, cli("verdict", dir, results, "final", "grok").tree], [true, "t"]);
 });
 
-test("guard notes: read from the guard checks' outputs, other checks' files skipped", () => {
-  const a = join(tmp, "a"), b = join(tmp, "b"), file = join(tmp, "plain");
-  mkdirSync(a); mkdirSync(b);
-  writeFileSync(join(a, "checked"), "t3\nt3-nightly\n");
-  writeFileSync(join(a, "notes"), "t3\tnew commands: x y\nno tab here\n");
-  writeFileSync(join(b, "checked"), "codex\n");
-  writeFileSync(join(b, "notes"), "");
-  writeFileSync(file, "");
-  assert.deepEqual(notesOf([a, b, file, join(tmp, "missing")]), {
-    checked: ["codex", "t3", "t3-nightly"],
-    notes: [{ package: "t3", detail: "new commands: x y" }],
-  });
-  // Strict (branch CI on a change to lib/guard.nix): a check with a note
-  // fails; otherwise none does.
-  const out = (n: string) => ({ guards: a, codex: b, other: file })[n]!;
-  assert.deepEqual(failedOnNotes(true, ["guards", "codex", "other"], out), ["guards"]);
-  assert.deepEqual(failedOnNotes(false, ["guards", "codex", "other"], out), []);
-  const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
-  assert.match(ci, /git diff --quiet HEAD~1 HEAD -- lib\/guard\.nix \|\| strict=\(--strict-guards\)\n.*test\.ts branch .* "\$\{strict\[@\]\}"/);
-});
-
-test("narrow: a published set's guard notes become guard-review, never a hold", () => {
-  for (const system of SYSTEMS) {
-    writeFileSync(join(tmp, `final-${system}.json`), JSON.stringify({ set: "final", system, passed: true, failed: [],
-      checked: ["codex", "t3"], notes: [{ package: "codex", detail: `new option (${system === "x86_64-linux" ? "a" : "b"})` }] }));
-    writeFileSync(join(tmp, `tree-final-${system}.txt`), "t\n");
-  }
-  const v = narrow.verdict(inputs, tmp, "final", ["grok", "codex"]);
-  assert.equal(v.ok, true);
-  assert.ok(!v.observations.some((o) => o.kind.startsWith("guard-")), "only once published");
-  const guard = v.guard;
-  const t3Pin = JSON.parse(readFileSync(join(import.meta.dirname, "..", "versions", "t3.json"), "utf8")).version;
-  assert.deepEqual(guard.map((o) => [o.kind, o.package, o.version, o.detail]), [
-    ["guard-review", "codex", "3", "new option (a)\nnew option (b)"],
-    ["guard-reviewed", "t3", t3Pin, ""],
-  ], "a package that isn't among the changes carries main's pin");
-  assert.ok(!issues.HOLD_KINDS.has("guard-review"));
-  // A result without the fields (an older test.ts) notes nothing.
-  both(tmp, "final", true);
-  assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["grok"]).guard, []);
-  // The workflow passes them on only after a publish (or a dry run's).
+test("workflows: afterPublish notes are written only after publish and ci.yml runs test.ts directly", () => {
   const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
-  const step = wf.slice(wf.indexOf("- name: Guard notes, once published"));
-  assert.ok(wf.indexOf("- name: Guard notes, once published") > wf.indexOf("node scripts/ci/publish.ts"), "after publish");
-  assert.match(step, /^- name: Guard notes, once published\n\s+if: steps\.publish\.outcome == 'success' && \(steps\.publish\.outputs\.published != '' \|\| inputs\.dry_run\)\n\s+run: \|\n\s+jq '\{observations: \.guard\}' "\$RUNNER_TEMP\/obs\/observations-verdict\.json" > "\$RUNNER_TEMP\/obs\/observations-guard\.json"/);
-});
-
-test("narrow: guard notes only for our packages, and the same note keeps its version", () => {
-  const s: narrow.SetResult = { passed: true, failed: new Set(), systems: new Set(SYSTEMS), checked: new Set(), notes: new Map(), notice: new Map(), perSystem: new Map() };
-  for (const system of SYSTEMS) {
-    writeFileSync(join(tmp, `final-${system}.json`), JSON.stringify({ set: "final", system, passed: true, failed: [],
-      checked: ["codex", "a/b", "@someone"], notes: [{ package: "a/b", detail: "x" }, { package: "codex", detail: 7 }, { package: "codex", detail: "y" }] }));
-  }
-  const loaded = narrow.load(tmp).get("final")!;
-  assert.deepEqual([[...loaded.checked], [...loaded.notes.keys()]], [["codex"], ["codex"]]);
-  assert.deepEqual([...loaded.notes.get("codex")!], ["y"]);
-  // codex unchanged in one run, bumped in the next: the issue's version is
-  // the published tree's either way.
-  s.checked.add("codex"); s.notes.set("codex", new Set(["y"]));
-  const pin = () => "3";
-  assert.deepEqual(narrow.guardReview(s, [], pin).map((o) => o.version), ["3"]);
-  assert.deepEqual(narrow.guardReview(s, [{ name: "codex", files: [], from: "2", to: "3" }], pin).map((o) => o.version), ["3"]);
-});
-
-test("issues: guard-review opens per package and closes on guard-reviewed", async () => {
-  const gh = new Fake();
-  const opt = (...names: string[]) => ["codex-value-option", "", ...names].join("\t");
-  await issues.apply([obs("guard-review", "codex", "3", opt("--a")), obs("guard-review", "t3", null, "t3-command\t\tup")], gh, now);
-  assert.deepEqual(gh.issueList.map((i) => [i.title, i.state]),
-    [["codex: new option not checked yet", "open"], ["t3: new command not checked yet", "open"]]);
-  assert.deepEqual(issues.heldVersions(gh.issueList), [], "holds nothing");
-  await issues.apply([obs("guard-review", "codex", "3", opt("--a"))], gh, hours(0.5)); // the same again: no comment
-  assert.equal(gh.issueList[0].comments!.length, 0);
-  await issues.apply([obs("guard-reviewed", "codex", "4", "")], gh, hours(1));
-  assert.deepEqual(gh.issueList.map((i) => i.state), ["closed", "open"]);
-  assert.equal(gh.issueList[0].comments!.at(-1)!, "Closed: everything in codex 4 has been checked.");
-  // A later release adds another option: a new issue opens, leaving the closed
-  // one untouched, with title and body matching the new items.
-  await issues.apply([obs("guard-review", "codex", "5", opt("--a", "--b"))], gh, hours(2));
-  assert.equal(gh.issueList[0].state, "closed");
-  assert.equal(gh.issueList[0].comments!.length, 1);
-  const second = gh.issueList[2];
-  assert.equal(second.state, "open");
-  assert.equal(second.title, "codex: new options not checked yet");
-  assert.match(second.body, /^- `--b`$/m);
-  assert.equal(second.comments!.length, 0);
-  // Closed again, then back with an item: another new issue opens.
-  await issues.apply([obs("guard-reviewed", "codex", "5", "")], gh, hours(3));
-  assert.equal(second.state, "closed");
-  await issues.apply([obs("guard-review", "codex", "6", opt("--b"))], gh, hours(4));
-  const third = gh.issueList[3];
-  assert.equal(third.state, "open");
-  assert.equal(third.title, "codex: new option not checked yet");
-  // Changed while open: a second kind, so two things to check.
-  await issues.apply([obs("guard-review", "codex", "7", `${opt("--b")}\ncodex-short-flag\t\tq`)], gh, hours(4.5));
-  assert.equal(third.title, "codex: 2 things to check");
-  assert.equal(third.comments!.at(-1)!, "Now to check:\n\n"
-    + "- codex 7 has an option that takes a value, and the guard doesn't know it yet: `--b`\n"
-    + "- codex 7 has a short flag that the guard doesn't know: `-q`");
-  // A day on: the reminder names them.
-  await issues.apply([obs("guard-review", "codex", "7", `${opt("--b")}\ncodex-short-flag\t\tq`)], gh, hours(29));
-  assert.equal(third.comments!.at(-1)!, "Still not checked: `--b`, `-q`");
-});
-
-test("issues: a guard check's items become the issue's words, end to end", async () => {
-  // A check's output as lib/checks.nix writes it (`item`).
-  const out = join(tmp, "guard-out");
-  mkdirSync(out);
-  writeFileSync(join(out, "checked"), "codex\nt3\n");
-  writeFileSync(join(out, "notes"), "codex\tcodex-level-new\tapp-server daemon\tlogs\ncodex\tunreadable\tcodex-guard-flags\t\n");
-  const { checked, notes } = notesOf([out]);
-  const s: narrow.SetResult = { passed: true, failed: new Set(), systems: new Set(SYSTEMS), checked: new Set(checked), notes: new Map(), notice: new Map(), perSystem: new Map() };
-  for (const n of notes) s.notes.set(n.package, new Set([...(s.notes.get(n.package) ?? []), n.detail]));
-  const found = narrow.guardReview(s, [], () => "3");
-  const gh = new Fake();
-  await issues.apply(found, gh, now, "https://example.test/run/1");
-  assert.equal(gh.issueList.length, 1);
-  const [issue] = gh.issueList;
-  assert.equal(issue.title, "codex: 2 things to check");
-  assert.match(issue.body, /^codex 3 has a command under `codex app-server daemon` that t3code-nix hasn't checked:\n\n- `codex app-server daemon logs`$/m);
-  assert.match(issue.body, /The guard check couldn't read codex 3's help/);
-  assert.match(issue.body, /Found by \[this run\]\(https:\/\/example\.test\/run\/1\)\.$/);
-  // The same items grouped differently (one system's lines, then both
-  // joined): no change, no comment.
-  await issues.apply([obs("guard-review", "codex", "3", "codex-short-flag\t\tq\ncodex-short-flag\t\tr")], gh, hours(1));
-  const comments = issue.comments!.length;
-  await issues.apply([obs("guard-review", "codex", "3", "codex-short-flag\t\tq\tr")], gh, hours(2));
-  assert.equal(gh.issueList[0].comments!.length, comments);
-  // The same names kept, but now cut short: that's a change.
-  await issues.apply([obs("guard-review", "codex", "3", "codex-short-flag\t\tq\tr\ncut\t")], gh, hours(3));
-  assert.equal(gh.issueList[0].comments!.length, comments + 1);
-  assert.match(gh.issueList[0].body, /This list was cut short/);
-  // Closed, then back with a cut-only detail: opens a fresh issue.
-  await issues.apply([obs("guard-reviewed", "codex", "3", "")], gh, hours(4));
-  await issues.apply([obs("guard-review", "codex", "4", "cut\t")], gh, hours(5));
-  assert.equal(gh.issueList.length, 2);
-  assert.equal(gh.issueList[0].state, "closed");
-  assert.equal(gh.issueList[1].state, "open");
-  assert.match(gh.issueList[1].body, /This list was cut short/);
+  const step = wf.slice(wf.indexOf("- name: Notes for after the publish"));
+  assert.ok(wf.indexOf("- name: Notes for after the publish") > wf.indexOf("node scripts/ci/publish.ts"), "after publish");
+  assert.match(step, /^- name: Notes for after the publish\n\s+if: steps\.publish\.outcome == 'success' && \(steps\.publish\.outputs\.published != '' \|\| inputs\.dry_run\)\n\s+run: \|\n\s+jq '\{observations: \.afterPublish\}' "\$RUNNER_TEMP\/obs\/observations-verdict\.json" > "\$RUNNER_TEMP\/obs\/observations-after-publish\.json"/);
+  const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
+  assert.match(ci, /PATH="\$DESKTOP_TOOLS_PATH:\$PATH" node scripts\/ci\/test\.ts branch \$\{\{ matrix\.system \}\} results --desktop --part=\$\{\{ matrix\.part \}\}\n/);
+  both(tmp, "final", true);
+  assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["grok"]).afterPublish, []);
 });
 
 test("issues: a recurrence opens a new issue and leaves the closed one untouched", async () => {
@@ -302,11 +172,11 @@ test("issues: a downgrade opens one, titled with the pulled version, holding not
   assert.match(gh.issueList[0].body, /moved it back from ` 0\.9\.0 ` to ` 0\.8\.0 `/);
   assert.match(gh.issueList[0].body, /closes once codex is back at ` 0\.9\.0 ` or higher/);
   assert.deepEqual(issues.heldVersions(gh.issueList), [], "holds nothing");
-  // The same move again: nothing but the daily reminder.
+  // The same move again: no comment, even after a day.
   await issues.apply([down("codex", "0.9.0", "0.8.0")], gh, hours(2));
   assert.equal(gh.issueList[0].comments!.length, 0);
   await issues.apply([down("codex", "0.9.0", "0.8.0")], gh, hours(25));
-  assert.deepEqual(gh.issueList[0].comments, ["Still happening."]);
+  assert.equal(gh.issueList[0].comments!.length, 0);
 });
 
 test("issues: a further downgrade keeps the higher pulled version; a higher one retitles", async () => {
@@ -1635,7 +1505,7 @@ test("issues: upstream text can't break the metadata, ping anyone or run long", 
   const nasty = "GraphQL: {\"a\":1} --> <b>hi</b> ```x``` @someone " + "y".repeat(5000);
   const o = obs("resolve-failed", "grok", null, nasty);
   for (let i = 0; i < 3; i++) await issues.apply([o], gh, hours(i * 30), "https://run");
-  // One open issue while active (with daily reminders), never a duplicate.
+  // One open issue while active, never a duplicate.
   assert.equal(gh.issueList.length, 1);
   const issue = gh.issueList[0];
   const meta = issues.metaOf(issue)!;
@@ -1683,15 +1553,15 @@ test("issues: lifecycle", async () => {
   const fail = obs("test-failed", "grok", "2", "d");
   await issues.apply([fail], gh, now);
   assert.deepEqual(await states(gh), ["open"]);
-  await issues.apply([fail], gh, hours(2)); // same within a day: nothing
+  await issues.apply([fail], gh, hours(2)); // same: nothing
   assert.equal(gh.issueList[0].comments!.length, 0);
-  await issues.apply([fail], gh, hours(25)); // a day later: one reminder
-  assert.equal(gh.issueList[0].comments!.length, 1);
+  await issues.apply([fail], gh, hours(25)); // a day later: still no reminder comment
+  assert.equal(gh.issueList[0].comments!.length, 0);
   await issues.apply([obs("test-failed", "grok", "3", "d")], gh, hours(26)); // version-only bump: updates body/hold quietly
-  assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 1]);
+  assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 0]);
   assert.deepEqual(issues.heldVersions(gh.issueList), [{ package: "grok", version: "3" }]);
   await issues.apply([obs("test-failed", "grok", "3", "e")], gh, hours(26.5)); // detail changed: comment, not a new issue
-  assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 2]);
+  assert.deepEqual([gh.issueList.length, gh.issueList[0].comments!.length], [1, 1]);
   assert.equal(gh.issueList[0].comments!.at(-1), "Changed:\n\n```\ne\n```");
   await issues.apply([obs("resolve-failed", "grok")], gh, hours(27)); // an error isn't recovery
   assert.equal(gh.issueList[0].state, "open");
@@ -1702,63 +1572,46 @@ test("issues: lifecycle", async () => {
   assert.deepEqual(gh.issueList.filter((i) => i.title.startsWith("test-failed")).map((i) => i.state), ["closed", "open"]);
 });
 
-test("issues: version-only bumps update body and metadata quietly, keeping daily reminders", async () => {
+test("issues: version-only bumps update body and metadata quietly, with no daily reminders", async () => {
   const gh = new Fake();
-  const detail = "x86_64-linux: off: sidebar icon: 0 matches\naarch64-linux: off: sidebar icon: 0 matches";
-  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6195", detail)], gh, now, "https://run/1");
+  const detail = "fails on its own on top of main: t3-nightly-smoke";
+  await issues.apply([obs("test-failed", "t3code-nightly", "0.1.17-nightly.20261214.6195", detail)], gh, now, "https://run/1");
   assert.equal(gh.issueList[0].comments!.length, 0);
   // Consecutive nightly bumps with the exact same detail: body and meta move,
   // First seen is preserved, Latest seen tracks the run, and no comment posts.
   for (const [h, v, r] of [[4, "0.1.17-nightly.20261214.6214", "https://run/2"],
     [8, "0.1.17-nightly.20261214.6233", "https://run/3"],
     [12, "0.1.17-nightly.20261214.6235", "https://run/4"]] as const) {
-    await issues.apply([obs("update-notice-off", "t3code-nightly", v, detail)], gh, hours(h), r);
+    await issues.apply([obs("test-failed", "t3code-nightly", v, detail)], gh, hours(h), r);
   }
   assert.equal(gh.issueList[0].comments!.length, 0);
   assert.equal(issues.metaOf(gh.issueList[0])!.version, "0.1.17-nightly.20261214.6235");
-  assert.equal(issues.metaOf(gh.issueList[0])!.reminded, now.toISOString(), "silent bumps don't reset the reminder clock");
   assert.match(gh.issueList[0].body, /version ` 0\.1\.17-nightly\.20261214\.6235 `/);
   assert.match(gh.issueList[0].body, /First seen in https:\/\/run\/1\nLatest seen in https:\/\/run\/4$/);
-  // At 24h, a version-only bump still triggers the daily reminder.
-  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6240", detail)], gh, hours(24), "https://run/5");
-  assert.deepEqual(gh.issueList[0].comments, ["Still happening. https://run/5"]);
+  // At 24h, a version-only bump still posts no reminder comment.
+  await issues.apply([obs("test-failed", "t3code-nightly", "0.1.17-nightly.20261214.6240", detail)], gh, hours(24), "https://run/5");
+  assert.equal(gh.issueList[0].comments!.length, 0);
   assert.equal(issues.metaOf(gh.issueList[0])!.version, "0.1.17-nightly.20261214.6240");
   assert.match(gh.issueList[0].body, /First seen in https:\/\/run\/1\nLatest seen in https:\/\/run\/5$/);
   // When both detail and version change, the Changed comment names the new version.
-  const other = "x86_64-linux: off: tooltip: 0 matches";
-  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6241", other)], gh, hours(25), "https://run/6");
+  const other = "fails on its own on top of main: desktop-smoke-nightly";
+  await issues.apply([obs("test-failed", "t3code-nightly", "0.1.17-nightly.20261214.6241", other)], gh, hours(25), "https://run/6");
   assert.equal(gh.issueList[0].comments!.at(-1),
     "Changed at ` 0.1.17-nightly.20261214.6241 `:\n\n```\n" + other + "\n```\n\nhttps://run/6");
   // When only detail changes (same version), no version prefix is added.
-  await issues.apply([obs("update-notice-off", "t3code-nightly", "0.1.17-nightly.20261214.6241", "x86_64-linux: off: other")], gh, hours(26), "https://run/7");
-  assert.equal(gh.issueList[0].comments!.at(-1), "Changed:\n\n```\nx86_64-linux: off: other\n```\n\nhttps://run/7");
+  await issues.apply([obs("test-failed", "t3code-nightly", "0.1.17-nightly.20261214.6241", "fails on its own on top of main: other")], gh, hours(26), "https://run/7");
+  assert.equal(gh.issueList[0].comments!.at(-1), "Changed:\n\n```\nfails on its own on top of main: other\n```\n\nhttps://run/7");
   // Detail cleared with a new version: no empty code block or dangling colon;
   // unsafe version text stays inside its code span.
-  await issues.apply([obs("update-notice-off", "t3code-nightly", "`@someone`", "")], gh, hours(27), "https://run/8");
+  await issues.apply([obs("test-failed", "t3code-nightly", "`@someone`", "")], gh, hours(27), "https://run/8");
   assert.equal(gh.issueList[0].comments!.at(-1), "Changed at `` `@someone` ``. https://run/8");
   // A body without a First seen trailer still gains Latest seen on re-render.
   const legacy = new Fake();
-  await issues.apply([obs("update-notice-off", "t3code", "1.0.0", detail)], legacy, now);
+  await issues.apply([obs("test-failed", "t3code", "1.0.0", detail)], legacy, now);
   assert.doesNotMatch(legacy.issueList[0].body, /seen in/);
-  await issues.apply([obs("update-notice-off", "t3code", "1.0.1", detail)], legacy, hours(2), "https://run/9");
+  await issues.apply([obs("test-failed", "t3code", "1.0.1", detail)], legacy, hours(2), "https://run/9");
   assert.equal(legacy.issueList[0].comments!.length, 0);
   assert.match(legacy.issueList[0].body, /\n\nLatest seen in https:\/\/run\/9$/);
-  // guard-review: version-only bump with identical items updates body quietly
-  // and keeps its daily reminder; adding an item comments as usual.
-  const gr = new Fake();
-  const item = "provider-command\tagy\tlogin";
-  await issues.apply([obs("guard-review", "antigravity", "1.5.28", item)], gr, now, "https://run/10");
-  await issues.apply([obs("guard-review", "antigravity", "1.5.29", item)], gr, hours(6), "https://run/11");
-  assert.equal(gr.issueList[0].comments!.length, 0);
-  assert.equal(issues.metaOf(gr.issueList[0])!.version, "1.5.29");
-  assert.match(gr.issueList[0].body, /antigravity 1\.5\.29 has a command/);
-  assert.match(gr.issueList[0].body, /Found by \[this run\]\(https:\/\/run\/11\)\.$/);
-  await issues.apply([obs("guard-review", "antigravity", "1.5.30", item)], gr, hours(24), "https://run/12");
-  assert.deepEqual(gr.issueList[0].comments, ["Still not checked: `agy login` https://run/12"]);
-  assert.match(gr.issueList[0].body, /antigravity 1\.5\.30 has a command/);
-  await issues.apply([obs("guard-review", "antigravity", "1.5.31", `${item}\tlogout`)], gr, hours(25), "https://run/13");
-  assert.equal(gr.issueList[0].title, "antigravity: new commands not checked yet");
-  assert.match(gr.issueList[0].comments!.at(-1)!, /^Now to check: antigravity 1\.5\.31 has 2 commands/);
 });
 
 test("issues: an earlier reading of upstream never moves, closes or resurrects a problem", async () => {
@@ -1828,7 +1681,7 @@ test("issues: an earlier reading of upstream never moves, closes or resurrects a
   }
 });
 
-test("issues: repeated failing runs comment once a day, not each run", async () => {
+test("issues: repeated failing runs open one issue and post no daily reminders", async () => {
   const gh = new Fake();
   const failed = { kind: "update-failed", package: null, channel: null, version: null, detail: "a job failed or was cancelled" };
   for (let run = 1; run <= 5; run++) {
@@ -1838,10 +1691,10 @@ test("issues: repeated failing runs comment once a day, not each run", async () 
   assert.equal(gh.issueList.length, 1);
   assert.equal(gh.issueList[0].comments!.length, 0);
   assert.match(gh.issueList[0].body, /First seen in https:\/\/github\.com\/o\/r\/actions\/runs\/1$/);
-  // A day later the same report gets one reminder, and records its reading.
+  // A day later the same report posts no reminder, and still records its reading.
   const later = hours(25);
   await issues.apply([failed], gh, later, "https://github.com/o/r/actions/runs/9", null, later.toISOString());
-  assert.equal(gh.issueList[0].comments!.length, 1);
+  assert.equal(gh.issueList[0].comments!.length, 0);
   assert.equal(issues.metaOf(gh.issueList[0])!.seen, later.toISOString());
 });
 
@@ -2041,14 +1894,27 @@ test("workflows: stale-run bailout, fallback never reopens, and landed.yml dispa
   assert.equal(landed.jobs.dispatch.steps[0].run.trim(), 'gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main');
 });
 
-test("issues: the daily reminder comes at exactly a day", async () => {
+test("issues: no daily reminders, and legacy reminded metadata is accepted and dropped on edit", async () => {
   const gh = new Fake();
   const fail = obs("test-failed", "grok", "2", "d");
   await issues.apply([fail], gh, now);
-  await issues.apply([fail], gh, new Date(now.getTime() + 24 * 3600_000 - 1));
-  assert.equal(gh.issueList[0].comments!.length, 0);
-  await issues.apply([fail], gh, hours(24));
-  assert.equal(gh.issueList[0].comments!.length, 1);
+  assert.ok(!gh.issueList[0].body.includes('"reminded"'), "new issues don't write reminded");
+  for (const h of [24, 48, 168]) {
+    await issues.apply([fail], gh, hours(h));
+    assert.equal(gh.issueList[0].comments!.length, 0, `no reminder after ${h}h`);
+  }
+  // Existing issues with legacy `reminded` (ISO timestamp, null, or anything)
+  // are still accepted by metaOf and lose the key on the next edit.
+  const legacy = new Fake();
+  legacy.issueList.push({
+    number: 1, title: "test-failed: grok", state: "open", comments: [],
+    body: `<!-- t3code-nix: ${JSON.stringify({ clean: 0, detail: "d", key: "test-failed/grok/-", reminded: "2026-11-01T00:00:00Z", seen: null, version: "2" })} -->\nold`,
+  });
+  assert.equal(issues.metaOf(legacy.issueList[0])?.key, "test-failed/grok/-");
+  await issues.apply([obs("test-failed", "grok", "3", "d")], legacy, hours(48));
+  assert.equal(legacy.issueList[0].comments!.length, 0);
+  assert.ok(!legacy.issueList[0].body.includes('"reminded"'), "dropped on edit");
+  assert.equal(issues.metaOf(legacy.issueList[0])?.version, "3");
 });
 
 test("update: a release during a run waits for it; the run isn't restarted", () => {
@@ -2150,9 +2016,8 @@ test("workflows: one queue of real update runs, no separate retry run", () => {
   // Real runs only once UPDATES is on; dry runs always. The backstop waits too.
   assert.ok(update.includes("  resolve:\n    if: inputs.dry_run || vars.UPDATES == 'true'\n"), "resolve is gated");
   assert.ok(health.includes("  dispatch:\n    if: vars.UPDATES == 'true'\n"), "the backstop is gated");
-  // Its issue job runs for the watcher's checks or for Pages' version
-  // files; the watcher's (lag issues among them) only once UPDATES is on.
-  assert.ok(health.includes("  issues:\n    if: >-\n      github.ref == 'refs/heads/main'\n      && ((vars.UPDATES == 'true' && vars.WATCHER_URL != '') || vars.PAGES == 'true')\n"), "and its issues");
+  // Its issue job runs only once UPDATES is on and WATCHER_URL is set.
+  assert.ok(health.includes("  issues:\n    if: >-\n      github.ref == 'refs/heads/main'\n      && vars.UPDATES == 'true' && vars.WATCHER_URL != ''\n"), "and its issues");
   assert.ok(health.includes("      - name: Read the watcher's health\n        id: watcher\n        if: vars.UPDATES == 'true' && vars.WATCHER_URL != ''\n"), "the watcher's read");
   assert.ok(health.includes('          if [ "$WATCHER_READ" = success ]; then\n            obs="$RUNNER_TEMP/observations-health.json"\n            node scripts/ci/health.ts'), "and its lag issues, only after a read that ran");
   assert.ok(health.includes("          WATCHER_READ: ${{ steps.watcher.outcome }}\n"));
@@ -2272,11 +2137,11 @@ test("issues: malformed metadata is skipped, never fatal", async () => {
   const gh = new Fake();
   await gh.createIssue("hand-edited", "<!-- t3code-nix: {not json} -->");
   await gh.createIssue("wrong shape", '<!-- t3code-nix: {"key":"x"} -->');
-  for (const bad of ['"reminded":{"toString":null,"valueOf":null}', '"reminded":"soon"', '"clean":-1', '"clean":"x"']) {
+  for (const bad of ['"clean":-1', '"clean":"x"']) {
     await gh.createIssue("bad field", `<!-- t3code-nix: {"key":"test-failed/grok/-","version":"2",${bad}} -->`);
   }
   await issues.apply([obs("test-failed", "grok", "2", "d")], gh, hours(30));
-  assert.equal(gh.issueList.length, 7);
+  assert.equal(gh.issueList.length, 5);
   assert.deepEqual(issues.heldVersions(await gh.issues()), [{ package: "grok", version: "2" }]);
 });
 
@@ -3029,53 +2894,6 @@ test("workflow: update runs test and final in parts, merged for every job that r
   }
 });
 
-test("update notice: each desktop app's line, from its build, into the result and the issues once published", async () => {
-  const out = (line: string | null, bin = "t3code") => {
-    const d = mkdtempSync(join(tmp, "app-"));
-    if (line !== null) {
-      mkdirSync(join(d, "share/t3code-nix", bin), { recursive: true });
-      writeFileSync(join(d, "share/t3code-nix", bin, "update-notice"), `${line}\n`);
-    }
-    return d;
-  };
-  // Only the desktop apps', and only a built one's, each from its own path.
-  assert.deepEqual(noticeOf({ t3code: out("on"), "t3code-nightly": out("off: hide check: 0 matches", "t3code-nightly"), codex: out("on", "codex"), t3: out(null) }),
-    { t3code: "on", "t3code-nightly": "off: hide check: 0 matches" });
-  assert.deepEqual(noticeOf({ t3code: out(null) }), {});
-  // load(): only our packages and the two shapes of line.
-  for (const system of SYSTEMS) {
-    writeFileSync(join(tmp, `candidate-${system}.json`), JSON.stringify({ set: "candidate", system, passed: true, failed: [],
-      updateNotice: { t3code: "on", "t3code-nightly": system === SYSTEMS[0] ? "off: icon helper: 0 matches" : "on", "a/b": "on", codex: "maybe" } }));
-  }
-  const s = narrow.load(tmp).get("candidate")!;
-  assert.deepEqual([...s.notice.keys()].sort(), ["t3code", "t3code-nightly"]);
-  const found = narrow.noticeIssues(s, [{ name: "t3code-nightly", files: [], from: "1", to: "2" }], (p) => (p === "t3code" ? "0.1.13" : null));
-  assert.deepEqual(found.map((o) => [o.kind, o.package, o.version]), [["update-notice-on", "t3code", "0.1.13"], ["update-notice-off", "t3code-nightly", "2"]]);
-  assert.equal(found[1].detail, `${SYSTEMS[0]}: off: icon helper: 0 matches`);
-  // A system without a line proves nothing: no `on`.
-  const partial: narrow.SetResult = { ...s, notice: new Map([["t3code", new Map([[SYSTEMS[0], "on"]])]]) };
-  assert.deepEqual(narrow.noticeIssues(partial, [], () => "1"), []);
-  // The issue opens on off and closes on a later published `on`.
-  const gh = new Fake();
-  await issues.apply([found[1]], gh, now);
-  assert.equal(gh.issueList.length, 1);
-  assert.equal(gh.issueList[0].title, "update-notice-off: t3code-nightly");
-  assert.equal(gh.issueList[0].state, "open");
-  await issues.apply([obs("update-notice-on", "t3code-nightly", "3", "")], gh, hours(1));
-  assert.equal(gh.issueList[0].state, "closed");
-});
-
-test("update feed: health's issue opens per file and closes when the file answers right", async () => {
-  const gh = new Fake();
-  await issues.apply([obs("update-feed", "t3code", null, "updates/stable/t3code.json: HTTP 404", "stable"), obs("update-feed-ok", "t3code", "0.1.13", "")], gh, now);
-  assert.deepEqual(gh.issueList.map((i) => [i.title, i.state]), [["update-feed: t3code (stable)", "open"]]);
-  // The latest file's ok doesn't close the stable file's issue.
-  await issues.apply([obs("update-feed-ok", "t3code", "0.1.13", "")], gh, hours(1));
-  assert.equal(gh.issueList[0].state, "open");
-  await issues.apply([obs("update-feed-ok", "t3code", "0.1.12", "", "stable")], gh, hours(2));
-  assert.equal(gh.issueList[0].state, "closed");
-});
-
 test("pages: a forced run deploys an unchanged site, only where deploys are on", () => {
   const pages = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
   assert.match(pages, /\n      force:\n        description: [^\n]+\n        type: boolean\n        default: false\n/);
@@ -3115,7 +2933,7 @@ test("workflows: one-shot watcher and live-site curl reads retry in bounded loop
   assert.ok(health.includes('if [ -f "$out" ]; then head -c 300 "$out"; fi'), "missing body file on pre-response curl error does not fail the step");
 });
 
-test("issues: retired browser-waiting and browser-failed issues close on reconcile", async () => {
+test("issues: retired issues close on reconcile", async () => {
   const gh = new Fake();
   const seed = (key: string, seen: string | null) => {
     const meta = { key, version: "158.0.8127.88", detail: "old", clean: 0, reminded: null, seen };
@@ -3124,8 +2942,12 @@ test("issues: retired browser-waiting and browser-failed issues close on reconci
   seed("browser-waiting/browser-unstable/-", hours(-2).toISOString());
   seed("browser-failed/browser-unstable/chromium", hours(-2).toISOString());
   seed("browser-failed/stable-browser-stable/google-chrome", hours(-2).toISOString());
+  seed("update-notice-off/t3code-nightly/-", hours(-2).toISOString());
+  seed("update-feed/t3code/stable", hours(-2).toISOString());
+  seed("guard-review/codex/-", hours(-2).toISOString());
   // A newer reading's issue is still protected by `counts(meta)`.
   seed("browser-waiting/browser-stable/-", hours(2).toISOString());
-  await issues.apply([], gh, now, "", new Set(["t3code"]), now.toISOString());
-  assert.deepEqual(gh.issueList.map((i) => i.state), ["closed", "closed", "closed", "open"]);
+  await issues.apply([], gh, now, "", new Set(["t3code", "t3code-nightly", "codex"]), now.toISOString());
+  assert.deepEqual(gh.issueList.map((i) => i.state), ["closed", "closed", "closed", "closed", "closed", "closed", "open"]);
+  for (let i = 0; i < 6; i++) assert.match(gh.issueList[i].comments!.at(-1)!, /this check has been removed/);
 });

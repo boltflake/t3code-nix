@@ -52,17 +52,19 @@
             programs.home-manager.enable = true;
 
             programs.t3code-nix = {
-              enable = true; # the desktop app, its providers on PATH and `t3code-nix doctor`
+              enable = true; # the desktop app and `t3code-nix doctor`
 
               # Optional: uncomment what you need. All the options are
               # under "The Home Manager module" in t3code-nix's README.
-              # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all nine)
-              # excludeProviders = [ "muse" ];                  # or leave some out
-              # channel = "nightly";                            # T3 Code nightly (built on your machine)
-              # cli.enable = true;                              # the headless `t3` CLI too
-              # server.enable = true;                           # T3 Code in the background, as your systemd user service
-              # server.home = "%h/.t3-server";                  # its own T3 home, beside the app's ~/.t3
-              # loupe.enable = true;                            # Loupe, a live terminal dashboard for T3 Code agents
+              # providers = [ "codex" "claude" ];   # the agents T3 Code bundles (none by default; yours on PATH still work)
+              # excludeProviders = [ "muse" ];      # leave some of that list out
+              # previewBrowser.enable = true;       # recommended: HTML previews and recordings (unfree Chrome build, ~290 MB)
+              # telemetry.enable = true;            # send T3 Code's usage data (off by default)
+              # channel = "nightly";                # T3 Code nightly (built on your machine)
+              # cli.enable = true;                  # the headless `t3` CLI too
+              # server.enable = true;               # T3 Code in the background, as your systemd user service
+              # server.home = "%h/.t3-server";      # its own T3 home, beside the app's ~/.t3
+              # loupe.enable = true;                # Loupe, a live terminal dashboard for T3 Code agents
             };
 
             # Not NixOS? T3 Code needs your system's GPU drivers: see the

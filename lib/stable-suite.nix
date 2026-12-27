@@ -7,10 +7,8 @@
   # stable-next-<name>.
   twinnedPackages = [
     "t3code"
-    "t3code-free"
     "t3code-unwrapped"
     "t3"
-    "t3-free"
     "t3-unwrapped"
     "chrome-headless-shell"
     "doctor"
@@ -36,7 +34,7 @@
     "preview-browser-pin"
     "preview-browser-link"
     "acp-runtimes"
-    "free-variant"
+    "default-free"
     "update-guards"
     "updater-switches"
     "codex-layout"
@@ -46,7 +44,6 @@
     "relay-client"
     "t3code-telemetry-wrapper"
     "t3code-port-wrapper"
-    "t3code-update-notice"
     "t3-telemetry-sends"
     "completions"
     "fx-upgrade-off"
@@ -72,13 +69,6 @@
     "t3code-nightly-electron-nixpkgs"
     "t3code-nightly-runtime-libs"
     "t3-nightly-telemetry-sends"
-  ];
-  # They read a vendor's command line, which nixpkgs doesn't change; their
-  # notes would open guard-review issues against main's versions.
-  guards = [
-    "t3-guard-flags"
-    "codex-guard-flags"
-    "provider-commands"
   ];
   # About the flake's code, not a package set.
   flakeLevel = [

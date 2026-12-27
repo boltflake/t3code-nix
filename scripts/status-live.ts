@@ -6,7 +6,7 @@
 // First match wins: up to date, testing, held, found, not checked. A run is
 // a fact and an issue is history, so testing comes before held.
 import { GITHUB, versionOfTag } from "../shared/sources.ts";
-import { CRON_KEYS, pinsOf, readEntry, STALE_MS } from "./ci/health.ts";
+import { CRON_KEYS, explainsNothing, pinsOf, readEntry, STALE_MS } from "./ci/health.ts";
 import { compareVersions } from "./update.ts";
 import type { Pin } from "./lib/util.ts";
 import { releaseNotes } from "./lib/util.ts";
@@ -102,10 +102,8 @@ export function explaining(pin: string, version: string, issues: OpenIssue[]): O
   const ranked = issues.flatMap((i) => {
     const [kind, p, channel] = i.key.split("/");
     if (kind === "env-broken") return [{ ...i, kind, tier: 2 }];
-    // A lag, a guard review (the version shipped anyway), a downgrade (it
-    // holds nothing) or the update notice's issues (they hold nothing
-    // either) explain nothing.
-    if (p !== pin || channel !== "-" || ["update-lag", "guard-review", "downgrade", "update-feed", "update-notice-off"].includes(kind)) return [];
+    // A lag, a downgrade or a retired kind explains nothing.
+    if (p !== pin || channel !== "-" || explainsNothing(kind)) return [];
     if (i.version !== null && versionOfTag(i.version) === version) return [{ ...i, kind, tier: 0 }];
     if (kind === "resolve-failed" && i.version === null) return [{ ...i, kind, tier: 1 }];
     return [];

@@ -4,8 +4,8 @@
 # pinsDir: where the pins are read from; a package whose pins aren't there
 # isn't in the set (the snapshot has no nightly pins, so the stable set has
 # no nightly packages, and a package added since the last move isn't in it).
-# nixpkgs: which nixpkgs this set is, for the doctor to name and the desktop
-# app's update feed ("stable" for the NixOS-stable sets).
+# nixpkgs: which nixpkgs this set is, for the doctor to name ("stable" for
+# the NixOS-stable sets).
 {
   pkgs,
   pinsDir ? ../versions,
@@ -49,9 +49,6 @@ let
       channel = "latest";
       electron = "auto";
       inherit electronFallback;
-      # The NixOS-stable set has its own feed (stable/t3code.json), for both
-      # the snapshot and stable-next.
-      updateFeed = if nixpkgs == "stable" then "stable/t3code" else null;
     };
     t3code-unwrapped-nightly = callPackage ./t3code/desktop.nix {
       channel = "nightly";
@@ -63,17 +60,12 @@ let
     chrome-headless-shell = previewBrowser "t3code";
     chrome-headless-shell-nightly = previewBrowser "t3code-nightly";
 
-    # T3 Code with every provider its channel supports (see providers.nix,
-    # gone-providers.nix) and its preview browser
+    # T3 Code wrappers (no providers and no preview browser by default; opt in
+    # with .override, see wrap.nix)
     t3 = wrap self.t3-unwrapped "t3" "latest";
     t3-nightly = wrap self.t3-unwrapped-nightly "t3-nightly" "nightly";
     t3code = wrap self.t3code-unwrapped "t3code" "latest";
     t3code-nightly = wrap self.t3code-unwrapped-nightly "t3code-nightly" "nightly";
-
-    # The same with the free providers only and no preview browser: nothing
-    # unfree in the closure, so the binary cache can hold all of it.
-    t3-free = free self.t3;
-    t3code-free = free self.t3code;
 
     # `t3code-nix doctor` for the default build (the module builds its own).
     doctor = callPackage ./doctor/package.nix {
@@ -110,8 +102,6 @@ let
       t3-nightly = own "t3-nightly";
       t3code = own "t3code";
       t3code-nightly = own "t3code-nightly";
-      t3-free = own "t3";
-      t3code-free = own "t3code";
       doctor = [
         "t3code"
         "t3"
@@ -166,17 +156,5 @@ let
     );
   providersFor =
     channel: version: builtins.removeAttrs providers (builtins.attrNames (goneFor channel version));
-  # The `-free` variants. The name stays on a later `.override { providers =
-  # … }`, even one that adds an unfree provider: the name says where it
-  # started, `passthru.providers` what it bundles.
-  free =
-    pkg:
-    pkg.override {
-      providers = builtins.filter (
-        driver: !builtins.elem (lib.getName pkg.availableProviders.${driver}) (import ./unfree.nix)
-      ) (builtins.attrNames pkg.availableProviders);
-      withPreviewBrowser = false;
-      variant = "-free";
-    };
 in
 set

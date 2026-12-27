@@ -7,10 +7,10 @@
 //                                                     stable-broken/stable-ok evidence
 //   node narrow.ts decide CANDIDATE_DIR RESULTS_DIR   JSON {final, observations}
 //   node narrow.ts verdict CANDIDATE_DIR RESULTS_DIR SET NAMES
-//                                                     JSON {ok, tree, observations, guard, move}
+//                                                     JSON {ok, tree, observations, afterPublish, move}
 //
 // Result files are RESULTS_DIR/<set>-<system>.json ({set, system, passed,
-// failed, checked, notes}); beside them, manifest-*.json (test.ts) and
+// failed}); beside them, manifest-*.json (test.ts) and
 // tree-*.txt (the workflow, or merge-parts.ts from the parts'), which are not
 // results. A set passes only when it passed on every system in
 // SYSTEMS: a missing result is a failure, never a pass.
@@ -43,8 +43,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Failed, readJson, SYSTEMS, VERSIONS } from "../lib/util.ts";
 import { load as loadCandidate, type Input } from "./candidate.ts";
-import { ALL, obs, type Observation } from "../update.ts";
-import { canonical, clip } from "./guard-issue.ts";
+import { obs, type Observation } from "../update.ts";
 import { activeChannels, bundledList, CHANNELS, pairOf, ROLES, samePair, type Channel, type Pair, type Reader } from "../lib/electron-fallback.ts";
 import type { ChannelEvidence, ElectronEvidence, SmokeState } from "./test.ts";
 
@@ -54,12 +53,6 @@ export interface SetResult {
   passed: boolean;
   failed: Set<string>;
   systems: Set<string>;
-  /** The guard checks' packages and notes (test.ts), from every system. */
-  checked: Set<string>;
-  notes: Map<string, Set<string>>;
-  /** The desktop apps' update notice lines (test.ts noticeOf): package ->
-   * system -> `on` or `off: <why>`. */
-  notice: Map<string, Map<string, string>>;
   /** Per system: the failures left once an active Electron fallback has
    * taken its channel's runtime failures, and the Electron evidence. */
   perSystem: Map<string, { failed: string[]; electron: ElectronEvidence | null }>;
@@ -81,7 +74,7 @@ export function load(dir: string, trusted: Trusted | null = null): Map<string, S
       throw new Failed(`${file} is not a test result`);
     }
     const s = sets.get(r.set)
-      ?? { passed: true, failed: new Set<string>(), systems: new Set<string>(), checked: new Set<string>(), notes: new Map(), notice: new Map(), perSystem: new Map() };
+      ?? { passed: true, failed: new Set<string>(), systems: new Set<string>(), perSystem: new Map() };
     // An active fallback's channel: its runtime failures are passes.
     const electron = electronOf(r.electron);
     const t = trusted?.(r.set) ?? null;
@@ -94,19 +87,6 @@ export function load(dir: string, trusted: Trusted | null = null): Map<string, S
     s.passed &&= failed.length === 0 && (r.passed || (r.failed ?? []).length > 0);
     for (const f of failed) s.failed.add(f);
     s.perSystem.set(r.system, { failed, electron });
-    // Written where vendor binaries run: only our package names count (they
-    // go into issue keys and bodies), and a detail is plain text.
-    for (const p of r.checked ?? []) if (ALL.includes(p)) s.checked.add(p);
-    for (const n of r.notes ?? []) {
-      if (!ALL.includes(n?.package) || typeof n.detail !== "string") continue;
-      if (!s.notes.has(n.package)) s.notes.set(n.package, new Set());
-      s.notes.get(n.package)!.add(clip(canonical(n.detail), 2000));
-    }
-    for (const [p, line] of Object.entries(r.updateNotice && typeof r.updateNotice === "object" ? r.updateNotice : {})) {
-      if (!ALL.includes(p) || typeof line !== "string" || !/^(on|off: .+)$/.test(line)) continue;
-      if (!s.notice.has(p)) s.notice.set(p, new Map());
-      s.notice.get(p)!.set(r.system, clip(canonical(line), 500));
-    }
     s.systems.add(r.system);
     sets.set(r.set, s);
   }
@@ -376,25 +356,6 @@ export function decide(inputs: Input[], sets: Map<string, SetResult>, st: Stable
   return { final, electron: [...electron].sort(), observations };
 }
 
-/** The version this checkout pins for a package (main's in a real run; a
- * dry run's on a branch reads the branch), or null. */
-function pinOnMain(p: string): string | null {
-  try { return readJson<{ version?: string }>(join(VERSIONS, `${p}.json`)).version ?? null; } catch { return null; }
-}
-
-/** What a published set's guard checks found, per package they compared:
- * guard-review with the notes (the release still ships; nothing is held), or
- * guard-reviewed, which closes that issue. The version is the package's in
- * the published tree, a change's or main's, so the same note on the next run
- * isn't a change. */
-export function guardReview(s: SetResult, chosen: Input[], pinOf = pinOnMain): Observation[] {
-  return [...s.checked].sort().map((p) => {
-    const version = chosen.find((i) => i.name === p)?.to ?? pinOf(p);
-    const notes = s.notes.get(p);
-    return notes ? obs("guard-review", p, version, [...notes].sort().join("\n")) : obs("guard-reviewed", p, version, "");
-  });
-}
-
 export function verdict(inputs: Input[], dir: string, set: string, names: string[], trusted: Trusted | null = null) {
   const sets = load(dir, trusted);
   const chosen = inputs.filter((i) => names.includes(i.name));
@@ -436,27 +397,10 @@ export function verdict(inputs: Input[], dir: string, set: string, names: string
       `${set} can't be published: ${passed(sets, set) ? "the systems' tree files differ or one is missing" : failingChecks(sets, set)}`));
   }
   // Kept apart: the workflow passes them on only once this set is published
-  // (an unpublished set's notes name versions that never shipped, and its
-  // guard-reviewed would close the published version's issue).
-  const guard = ok ? [...guardReview(sets.get(set)!, chosen), ...electronIssues(sets.get(set)!, trusted?.(set) ?? null),
-    ...noticeIssues(sets.get(set)!, chosen)] : [];
-  return { ok, tree: ok ? tree : null, observations, guard, move: ok ? moveOf(st, set) : null };
-}
-
-/** What a published set says about each desktop app's update notice: off
- * on any system (the notice skipped, a release whose web UI it doesn't
- * fit: asar-patch.ts) is update-notice-off, with each system's reason; on on
- * every system closes it. A system without a line says nothing. Passed on
- * only once the set is published, like the guard notes. */
-export function noticeIssues(s: SetResult, chosen: Input[], pinOf = pinOnMain): Observation[] {
-  const out: Observation[] = [];
-  for (const [p, bySystem] of [...s.notice].sort(([a], [b]) => a.localeCompare(b))) {
-    const version = chosen.find((i) => i.name === p)?.to ?? pinOf(p);
-    const off = SYSTEMS.filter((sys) => bySystem.get(sys)?.startsWith("off"));
-    if (off.length) out.push(obs("update-notice-off", p, version, off.map((sys) => `${sys}: ${bySystem.get(sys)}`).join("\n")));
-    else if (SYSTEMS.every((sys) => bySystem.get(sys) === "on")) out.push(obs("update-notice-on", p, version, ""));
-  }
-  return out;
+  // (an unpublished set's Electron fallback observations shouldn't touch
+  // main's issues).
+  const afterPublish = ok ? electronIssues(sets.get(set)!, trusted?.(set) ?? null) : [];
+  return { ok, tree: ok ? tree : null, observations, afterPublish, move: ok ? moveOf(st, set) : null };
 }
 
 /** What a published set says about each channel's Electron fallback (the
@@ -465,7 +409,7 @@ export function noticeIssues(s: SetResult, chosen: Input[], pinOf = pinOnMain): 
  * nightly that keeps failing on the same nixpkgs doesn't edit the issue),
  * or `electron-ok` when it has none and the forced nixpkgs check really
  * passed on every system (not "not applicable"). Passed on only once the
- * set is published, like the guard notes. */
+ * set is published. */
 export function electronIssues(s: SetResult, tree: { active: Channel[]; read: Reader } | null = null): Observation[] {
   const out: Observation[] = [];
   for (const c of CHANNELS) {

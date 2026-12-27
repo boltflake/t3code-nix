@@ -144,7 +144,7 @@ test("the evidence: per-system runtime lists, what passed, provisional failures,
   commit(base);
   const c = (drv: string, electron: string | null = null, na = false) => ({ out: `/o/${drv}`, drv: `/d/${drv}.drv`, electron, na });
   const checks = {
-    "t3code-unwrapped": c("u", "nixpkgs"), t3code: c("w", "nixpkgs"), "t3code-free": c("f", "nixpkgs"),
+    "t3code-unwrapped": c("u", "nixpkgs"), t3code: c("w", "nixpkgs"),
     "t3code-electron-nixpkgs": c("w", "nixpkgs"), "t3code-electron-bundled": c("b", "bundled"),
     "t3code-unwrapped-nightly": c("nu", "bundled"), "t3code-nightly": c("nw", "bundled"),
     "t3code-nightly-electron-nixpkgs": c("na", null, true), "t3code-nightly-electron-bundled": c("nw", "bundled"),
@@ -158,7 +158,6 @@ test("the evidence: per-system runtime lists, what passed, provisional failures,
   assert.deepEqual(e.channels["t3code-nightly"]!.runtime, [], "auto is bundled and the forced check is not applicable");
   assert.equal(e.channels["t3code-nightly"]!.forcedNotApplicable, true);
   assert.deepEqual(e.channels.t3code!.passed.sort(), ["t3code", "t3code-electron-bundled", "t3code-electron-nixpkgs", "t3code-unwrapped", "desktop-smoke-electron-bundled"].sort());
-  assert.ok(!e.channels.t3code!.runtime.includes("t3code-free"), "no bundled twin: never a runtime check");
   assert.deepEqual(e.dependsOn, { "preview-browser-pin": ["t3code"] }, "codex depends on no listed app");
   assert.deepEqual(e.channels.t3code!.pair, pairFor("0.1.9", REV));
   assert.equal(e.channels.t3code!.active, false);
@@ -211,7 +210,7 @@ const inputs: candidate.Input[] = [{ name: "t3code", files: [], from: "0.1.9", t
 function result(set: string, system: string, failed: string[], r: { active?: boolean; bundledOk?: boolean; smokeRan?: boolean; pair?: object; dependsOn?: object; confirmed?: string[] } = {}) {
   const runtime = runtimeList("t3code", true, true);
   const bundled = ["t3code-electron-bundled", "desktop-smoke-electron-bundled"];
-  writeFileSync(join(tmp, `${set}-${system}.json`), JSON.stringify({ set, system, passed: failed.length === 0, failed, checked: [], notes: [],
+  writeFileSync(join(tmp, `${set}-${system}.json`), JSON.stringify({ set, system, passed: failed.length === 0, failed,
     electron: { channels: { t3code: { runtime, bundled, passed: [...runtime.filter((n) => !failed.includes(n)), ...(r.bundledOk === false ? [] : bundled)],
       forcedNotApplicable: false, active: r.active ?? false, pair: r.pair ?? pairFor("0.1.10", REV) } },
       smokes: {}, dependsOn: r.dependsOn ?? {}, confirmed: r.confirmed ?? [], smokeRan: r.smokeRan ?? true } }));
@@ -274,10 +273,10 @@ test("verdict: a final's runtime failure without an entry in its tree is update-
   both("final", ["desktop-smoke-electron-nixpkgs", "t3code-electron-nixpkgs"], { active: true });
   v = narrow.verdict(inputs, tmp, "final", ["t3code"]);
   assert.equal(v.ok, true);
-  assert.deepEqual(v.guard.map((o) => [o.kind, o.package, o.detail]), [["electron-fallback", "t3code", `nixpkgs ${REV.slice(0, 12)}`]]);
+  assert.deepEqual(v.afterPublish.map((o) => [o.kind, o.package, o.detail]), [["electron-fallback", "t3code", `nixpkgs ${REV.slice(0, 12)}`]]);
   // No entry and the nixpkgs runtime passed: electron-ok.
   both("final", []);
-  assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["t3code"]).guard.map((o) => o.kind), ["electron-ok"]);
+  assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["t3code"]).afterPublish.map((o) => o.kind), ["electron-ok"]);
 });
 
 // ---- the resolve job and the issues ------------------------------------------
@@ -331,7 +330,7 @@ test("narrow: active entries come from the trusted tree, and only the channel's 
   // The runner claims an active entry and lists codex as a runtime check.
   for (const sys of SYSTEMS) {
     const runtime = [...runtimeList("t3code", true, true), "codex"];
-    writeFileSync(join(tmp, `final-${sys}.json`), JSON.stringify({ set: "final", system: sys, passed: false, failed: ["codex", "desktop-smoke"], checked: [], notes: [],
+    writeFileSync(join(tmp, `final-${sys}.json`), JSON.stringify({ set: "final", system: sys, passed: false, failed: ["codex", "desktop-smoke"],
       // The bundled twins passed, so only the role filter keeps codex out.
       electron: { channels: { t3code: { runtime, bundled: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"],
         passed: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"], forcedNotApplicable: false, active: true, pair: pairFor("0.1.10", REV) } },
@@ -348,7 +347,7 @@ test("narrow: active entries come from the trusted tree, and only the channel's 
   // Only the forced nixpkgs check and its smoke are.
   for (const sys of SYSTEMS) {
     writeFileSync(join(tmp, `final-${sys}.json`), JSON.stringify({ set: "final", system: sys, passed: false,
-      failed: ["t3code-electron-nixpkgs", "desktop-smoke-electron-nixpkgs", "t3code-unwrapped"], checked: [], notes: [],
+      failed: ["t3code-electron-nixpkgs", "desktop-smoke-electron-nixpkgs", "t3code-unwrapped"],
       electron: { channels: { t3code: { runtime: runtimeList("t3code", true, true), bundled: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"],
         passed: [], forcedNotApplicable: false, active: true, pair: pairFor("0.1.10", REV) } }, smokes: {}, dependsOn: {}, confirmed: [], smokeRan: true } }));
   }
@@ -357,7 +356,7 @@ test("narrow: active entries come from the trusted tree, and only the channel's 
   both("final", [], { active: false });
   for (const s of SYSTEMS) writeFileSync(join(tmp, `tree-final-${s}.txt`), "t");
   const v = narrow.verdict(inputs, tmp, "final", ["t3code"], trustT3);
-  assert.deepEqual(v.guard.map((o) => [o.kind, o.detail]), [["electron-fallback", `nixpkgs ${REV2.slice(0, 12)}`]]);
+  assert.deepEqual(v.afterPublish.map((o) => [o.kind, o.detail]), [["electron-fallback", `nixpkgs ${REV2.slice(0, 12)}`]]);
 });
 
 test("decide: main failing only on the nixpkgs runtime isn't env-broken; the inputs' failures are held", () => {
@@ -413,7 +412,7 @@ test("narrow.ts verdict on the command line: the final's --electron channels mak
   for (const sys of SYSTEMS) {
     writeFileSync(join(rdir, `tree-final-${sys}.txt`), "t");
     writeFileSync(join(rdir, `final-${sys}.json`), JSON.stringify({ set: "final", system: sys, passed: false,
-      failed: ["t3code-electron-nixpkgs", "desktop-smoke-electron-nixpkgs"], checked: [], notes: [],
+      failed: ["t3code-electron-nixpkgs", "desktop-smoke-electron-nixpkgs"],
       electron: { channels: { t3code: { runtime: runtimeList("t3code", false, true), bundled: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"],
         passed: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"], forcedNotApplicable: false, active: false, pair: null } },
         smokes: {}, dependsOn: {}, confirmed: [], smokeRan: true } }));
@@ -422,7 +421,7 @@ test("narrow.ts verdict on the command line: the final's --electron channels mak
   const run = (...extra: string[]) => JSON.parse(execFileSync(process.execPath, [script, "verdict", cdir, rdir, "final", "t3code", ...extra], { encoding: "utf8", cwd }));
   const withFallback = run("--electron=t3code");
   assert.equal(withFallback.ok, true);
-  assert.deepEqual(withFallback.guard.map((o: any) => o.kind), ["electron-fallback"]);
+  assert.deepEqual(withFallback.afterPublish.map((o: any) => o.kind), ["electron-fallback"]);
   const without = run("--electron=");
   assert.equal(without.ok, false, "without decide's channel the forced failures aren't excused");
 });
@@ -439,7 +438,7 @@ test("a check that builds on both channels' apps records both, and its fallback 
   const e = electronEvidence(checks, ["speech-libs"], { "desktop-smoke": "pass" }, tmp, () => ["/d/s.drv", "/d/nu.drv", "/d/u.drv"]);
   assert.deepEqual(e.dependsOn, { "speech-libs": ["t3code", "t3code-nightly"] });
   for (const sys of SYSTEMS) {
-    writeFileSync(join(tmp, `candidate-${sys}.json`), JSON.stringify({ set: "candidate", system: sys, passed: false, failed: ["speech-libs"], checked: [], notes: [],
+    writeFileSync(join(tmp, `candidate-${sys}.json`), JSON.stringify({ set: "candidate", system: sys, passed: false, failed: ["speech-libs"],
       electron: { ...e, confirmed: ["speech-libs"], channels: Object.fromEntries(Object.entries(e.channels).map(([k, v]) => [k, { ...v, passed: [...v!.passed, ...v!.bundled] }])) } }));
   }
   assert.deepEqual(narrow.fallbackOf(narrow.load(tmp), "candidate"), ["t3code", "t3code-nightly"]);

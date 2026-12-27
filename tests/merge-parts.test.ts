@@ -21,20 +21,21 @@ const TREE = "a".repeat(40);
 
 function testParts(over: Record<string, object> = {}) {
   for (const p of TEST_PARTS) {
-    put(`candidate-${SYS}-${p}.json`, { set: "candidate", system: SYS, passed: true, failed: [], checked: [], notes: [], nixCalls: [{ part: p }], ...over[p] });
+    put(`candidate-${SYS}-${p}.json`, { set: "candidate", system: SYS, passed: true, failed: [], nixCalls: [{ part: p }], ...over[p] });
     put(`manifest-candidate-${SYS}-${p}.json`, { [`pkg-${p}`]: { path: `/nix/store/${p}`, narHash: "h" } });
     writeFileSync(join(dir, `tree-part-candidate-${SYS}-${p}.txt`), `${TREE}\n`);
   }
 }
 
-test("the default suite: every part's failures, checks and notes, one manifest; narrow.ts reads it", () => {
-  testParts({ rest1: { passed: false, failed: ["codex"], checked: ["codex"] }, rest2: { notes: [{ package: "fx", detail: "d" }] } });
+test("the default suite: every part's failures and one manifest; narrow.ts reads it", () => {
+  testParts({ rest1: { passed: false, failed: ["codex"] } });
   assert.deepEqual(merge(dir, quiet).sort(), [`candidate-${SYS}.json`, `manifest-candidate-${SYS}.json`, `tree-candidate-${SYS}.txt`]);
   const r = read(`candidate-${SYS}.json`);
   assert.equal(r.passed, false);
   assert.deepEqual(r.failed, ["codex"]);
-  assert.deepEqual(r.checked, ["codex"]);
-  assert.deepEqual(r.notes, [{ package: "fx", detail: "d" }]);
+  assert.equal("checked" in r, false);
+  assert.equal("notes" in r, false);
+  assert.equal("updateNotice" in r, false);
   assert.equal(r.nixCalls.length, TEST_PARTS.length);
   assert.deepEqual(Object.keys(read(`manifest-candidate-${SYS}.json`)).sort(), TEST_PARTS.map((p) => `pkg-${p}`).sort());
   const loaded = load(dir).get("candidate")!;
@@ -198,7 +199,7 @@ test("end to end: the merged parts of both systems pass narrowing's plan and the
   const { plan, verdict } = await import("../scripts/ci/narrow.ts");
   for (const system of ["x86_64-linux", "aarch64-linux"]) {
     for (const p of TEST_PARTS) {
-      put(`candidate-${system}-${p}.json`, { set: "candidate", system, passed: true, failed: [], checked: [], notes: [] });
+      put(`candidate-${system}-${p}.json`, { set: "candidate", system, passed: true, failed: [] });
       writeFileSync(join(dir, `tree-part-candidate-${system}-${p}.txt`), `${TREE}\n`);
     }
     for (const p of STABLE_PARTS) {

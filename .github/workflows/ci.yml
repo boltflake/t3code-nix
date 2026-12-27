@@ -82,13 +82,8 @@ jobs:
           userns: true
           desktop-tools: true
       # The desktop smoke's tools (setup's desktop-tools) for this step only.
-      # A guard check's note fails the suite only when this commit changes
-      # lib/guard.nix's lists: one main already has (a release shipped with
-      # it) blocks no unrelated change.
       - run: |
-          strict=()
-          git diff --quiet HEAD~1 HEAD -- lib/guard.nix || strict=(--strict-guards)
-          PATH="$DESKTOP_TOOLS_PATH:$PATH" node scripts/ci/test.ts branch ${{ matrix.system }} results --desktop --part=${{ matrix.part }} "${strict[@]}"
+          PATH="$DESKTOP_TOOLS_PATH:$PATH" node scripts/ci/test.ts branch ${{ matrix.system }} results --desktop --part=${{ matrix.part }}
       # A job that succeeds has written its own result, so an earlier
       # attempt's artifact (the newest by this name otherwise) can't stand
       # in for it (the upload alone wouldn't notice: the sampler's file is

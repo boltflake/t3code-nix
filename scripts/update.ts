@@ -40,7 +40,7 @@
 //                    unchanged on main for more than 14 days (an issue)
 //   note             something the run's summary should say (a t3code pin
 //                    keeping an earlier speech model, see lib/speech.ts;
-//                    or an npm check skipped on HTTP 429)
+//                    or a transient upstream error / npm rate limit)
 //   resolve-failed   a source couldn't be read or a pin couldn't be built
 //   pass             resolved cleanly; the pin is current
 //
@@ -117,6 +117,8 @@ export interface Observation {
 
 export const obs = (kind: string, pkg: string | null = null, version: string | null = null, detail = "", channel: string | null = null): Observation =>
   ({ kind, package: pkg, channel, version, detail });
+
+const passing = (e: unknown): e is Failed => e instanceof Failed && e.transient === true;
 
 // Version ordering, for spotting downgrades. Numeric parts first, then a
 // release sorts above its own prerelease (1.0.0 > 1.0.0-rc.1). Vendor suffixes
@@ -347,7 +349,10 @@ export async function resolveT3code(report: Report, held: Set<string>, retry: bo
       if (electron.note) report.observe(obs("note", name, tag, electron.note));
       report.candidate(pin, held, retry);
     } catch (e: any) {
-      report.observe(obs("resolve-failed", name, tag, String(e?.message ?? e)));
+      const message = String(e?.message ?? e);
+      report.observe(passing(e)
+        ? obs("note", name, tag, `couldn't read upstream this run (${message}); the next run tries again`)
+        : obs("resolve-failed", name, tag, message));
     }
   }));
 }
@@ -363,21 +368,25 @@ export async function resolveVendor(report: Report, name: string, held: Set<stri
   }
 }
 
-type NpmLatest = Map<string, Promise<{ ok: true; version: string | null } | { ok: false; error: any }>>;
+type NpmLatest = Map<string, Promise<{ ok: true; version: string } | { ok: false; error: any }>>;
 
 /** Start fetching npm's `latest` for the wanted packages, so it runs alongside
  * the source resolves; never rejects. */
 export function startNpm(wanted: Set<string>, fetchJson: FetchJson = getJson): NpmLatest {
   return new Map(Object.entries(NPM).filter(([name]) => wanted.has(name)).map(([name, pkg]) =>
     [name, Promise.resolve().then(() => fetchJson(`https://registry.npmjs.org/${pkg}/latest`)).then(
-      (r) => ({ ok: true as const, version: r?.version ?? null }), (error) => ({ ok: false as const, error }))]));
+      (doc) => {
+        if (typeof doc?.version !== "string" || doc.version.trim().length === 0) fail(`npm ${pkg}: \`latest\` has no version`);
+        return { ok: true as const, version: doc.version };
+      }).catch((error) => ({ ok: false as const, error }))]));
 }
 
 /** Compare npm's `latest` with what upstream points at (not our pin, which may
  * be held back on purpose). Only for packages that resolved; a fetch for one
- * that didn't is ignored, as if it had never been made. A rate limit (HTTP 429,
- * after `request()`'s retries) is inconclusive on shared runner IPs: noted in
- * the summary, neither opening `resolve-failed` nor closing open npm issues. */
+ * that didn't is ignored, as if it had never been made. A transient error
+ * (429, 5xx, network or timeout, after `request()`'s retries) is inconclusive:
+ * noted in the summary, neither opening `resolve-failed` nor closing open npm
+ * issues. */
 export async function checkNpm(report: Report, wanted: Set<string>, fetchJson: FetchJson = getJson, started = startNpm(wanted, fetchJson)) {
   await Promise.all(Object.entries(NPM).map(async ([name, pkg]) => {
     if (!wanted.has(name) || !report.resolved.has(name)) return;
@@ -385,18 +394,21 @@ export async function checkNpm(report: Report, wanted: Set<string>, fetchJson: F
     const latest = await started.get(name)!;
     if (!latest.ok) {
       const e = latest.error;
-      if (e instanceof Failed && e.status === 429) {
-        report.observe(obs("note", name, null, `npm ${pkg}: rate-limited (HTTP 429); skipped this run`, "npm"));
+      if (passing(e)) {
+        report.observe(obs("note", name, null, e.status === 429
+          ? `npm ${pkg}: rate-limited (HTTP 429); skipped this run`
+          : `npm ${pkg}: couldn't read upstream this run (${e.message}); the next run tries again`, "npm"));
         return;
       }
-      report.observe(obs("resolve-failed", name, null, `npm ${pkg}: ${e?.message ?? e}`, "npm"));
+      const msg = String(e?.message ?? e);
+      report.observe(obs("resolve-failed", name, null, msg.startsWith(`npm ${pkg}:`) ? msg : `npm ${pkg}: ${msg}`, "npm"));
       return;
     }
     const npm = latest.version;
     report.observe(obs("npm-ok", name, null, "", "npm"));
     // Only npm being newer matters: t3code then offers an update our package
     // doesn't have. npm lagging behind upstream is harmless.
-    report.observe(npm !== null && compareVersions(ours, npm) === -1
+    report.observe(compareVersions(ours, npm) === -1
       ? obs("latest-mismatch", name, ours,
         `npm's \`latest\` for ${pkg} is ${npm}, newer than ${ours}, which upstream points at; t3code's update notice offers a version this package doesn't have`, "npm")
       : obs("latest-match", name, ours, `npm's \`latest\` for ${pkg} isn't newer`, "npm"));
@@ -737,7 +749,10 @@ async function resolveAll(report: Report, wanted: Set<string>, held: Set<string>
     try {
       await job();
     } catch (e: any) {
-      report.observe(obs("resolve-failed", name, null, `${e?.constructor?.name ?? "Error"}: ${e?.message ?? e}`));
+      const message = String(e?.message ?? e);
+      report.observe(passing(e)
+        ? obs("note", name, null, `couldn't read upstream this run (${message}); the next run tries again`)
+        : obs("resolve-failed", name, null, `${e?.constructor?.name ?? "Error"}: ${message}`));
     }
   }));
 }

@@ -83,6 +83,31 @@ test("t3-smoke: a status file that holds no status is a failure, not a pass", as
   }
 });
 
+test("t3-smoke: extra upstream drivers are logged without failing; missing expected drivers fail with driver-gone", async () => {
+  const { providers } = await import("../scripts/t3-smoke.ts");
+  const state = mkdtempSync(join(tmpdir(), "providers-"));
+  const logged: string[] = [];
+  const realLog = console.log;
+  console.log = (line: string) => { logged.push(line); };
+  try {
+    mkdirSync(join(state, "caches"));
+    writeFileSync(join(state, "caches", "codex.json"), JSON.stringify({ installed: true, version: "1.0", status: "ready" }));
+    writeFileSync(join(state, "caches", "new-agent.json"), JSON.stringify({ installed: false, version: null, status: "warning" }));
+    writeFileSync(join(state, "caches", "another-agent.json"), JSON.stringify({ installed: false, version: null, status: "warning" }));
+    const ok = await providers(state, { codex: "1.0" }, Date.now() + 500);
+    assert.deepEqual(ok, []);
+    assert.ok(logged.includes("drivers upstream has that we don't package: another-agent, new-agent"), logged.join("\n"));
+    // A missing expected driver fails with driver-gone naming gone-providers.nix.
+    const gone = await providers(state, { codex: "1.0", claude: "2.0" }, Date.now() - 1);
+    assert.deepEqual(gone, [
+      "driver-gone: t3code no longer reports claude; if upstream dropped it, list it in pkgs/t3code/gone-providers.nix with the first version without it",
+    ]);
+  } finally {
+    console.log = realLog;
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
 test("t3-smoke: screenshots compare by their pixels, not their bytes", async () => {
   const { pngPixels } = await import("../scripts/t3-smoke.ts");
   const chunk = (type: string, body: Buffer) => {
@@ -398,44 +423,8 @@ test("t3-smoke: startServer's failures name what happened", async () => {
   }
 });
 
-test("desktop smoke: upstream's updater leaves no trace, the notice line is the build's", async () => {
-  const { updaterTraces, noticeLine, feedServer, bundledList, bumped, versionOf } = await import("../scripts/desktop-smoke.ts");
-  assert.equal(versionOf("/nix/store/fh5aim9dmw6slkznb8dcghyn06rjk5nz-t3code-0.1.13"), "0.1.13");
-  assert.equal(versionOf("/nix/store/mgx6p2m0ly7806cyzybisml4cc6h8wsk-t3code-nightly-0.1.14-nightly.20261128.5372"), "0.1.14-nightly.20261128.5372");
-  assert.equal(versionOf("/nix/store/0pf05iliyl903z6g7ssrzd9s420ks11k-t3code-free-0.1.13"), "0.1.13");
+test("desktop smoke: upstream's updater leaves no trace", async () => {
+  const { updaterTraces } = await import("../scripts/desktop-smoke.ts");
   assert.deepEqual(updaterTraces(["/h/.cache/t3code-updater", "/h/.cache/t3code-updater/pending/x", "/h/electron/.updaterId", "/h/.config/t3code-updates.json"]),
     ["/h/.cache/t3code-updater", "/h/.cache/t3code-updater/pending/x", "/h/electron/.updaterId"]);
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const pkg = mkdtempSync(join(tmpdir(), "smoke-pkg-"));
-  try {
-    assert.equal(noticeLine(pkg, "t3code"), "off: none");
-    mkdirSync(join(pkg, "share/t3code-nix/t3code"), { recursive: true });
-    writeFileSync(join(pkg, "share/t3code-nix/t3code/update-notice"), "on\n");
-    assert.equal(noticeLine(pkg, "t3code"), "on");
-    assert.equal(noticeLine(pkg, "t3code-nightly"), "off: none", "another channel's line isn't this one's");
-    // The build's provider list, or none.
-    assert.deepEqual(bundledList(pkg, "t3code"), {});
-    writeFileSync(join(pkg, "share/t3code-nix/t3code/providers.json"), '{"codex":"0.172.0"}');
-    assert.deepEqual(bundledList(pkg, "t3code"), { codex: "0.172.0" });
-  } finally {
-    rmSync(pkg, { recursive: true, force: true });
-  }
-  // A provider version one step on, suffix kept.
-  assert.equal(bumped("0.172.0"), "0.172.1");
-  assert.equal(bumped("2026.11.22-e9042b2"), "2026.11.23-e9042b2");
-  assert.equal(bumped("1.4.25-R9361.1"), "1.4.26-R9361.1");
-  // The local file answers its current contents, and records each request.
-  const feed = await feedServer("0.0.1", { codex: "0.172.0" });
-  try {
-    assert.deepEqual(await (await fetch(feed.url, { headers: { "user-agent": "x" } })).json(), { version: "0.0.1", providers: { codex: "0.172.0" } });
-    feed.version = "999.0.0";
-    feed.providers = { codex: "0.172.1" };
-    assert.deepEqual(await (await fetch(feed.url)).json(), { version: "999.0.0", providers: { codex: "0.172.1" } });
-    assert.equal(feed.requests.length, 2);
-    assert.equal(feed.requests[0]["user-agent"], "x");
-  } finally {
-    await feed.close();
-  }
 });

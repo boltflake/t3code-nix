@@ -40,22 +40,24 @@
           t3code-nix.nixosModules.default
           {
             programs.t3code = {
-              enable = true; # the desktop app, its providers on PATH and `t3code-nix doctor`
+              enable = true; # the desktop app and `t3code-nix doctor`
 
               # Optional: uncomment what you need. All the options are
               # under "The NixOS module" in t3code-nix's README.
-              # providers = [ "antigravity" "claude" "codex" ]; # bundle only these (default: all nine)
-              # excludeProviders = [ "muse" ];                  # or leave some out
-              # channel = "nightly";                            # T3 Code nightly (built on your machine)
-              # nixpkgs = "stable";                             # NixOS stable's libraries, not with nightly (built locally)
-              # cli.enable = true;                              # the headless `t3` CLI too
-              # openFirewall = true;                            # pins the desktop app to `port` (default 3773) and opens that TCP port in the firewall for Network access
-              # port = 3780;                                    # desktop app port with `openFirewall` (must differ from `server.port` when running both)
-              # server.enable = true;                           # keep T3 Code running in the background for your phone, laptop or browser
-              # server.home = "%h/.t3-server";                  # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
-              # server.lan = true;                              # reachable on your local network and tailnet
-              # server.openFirewall = true;                     # open `server.port` (default 3773) in the firewall
-              # loupe.enable = true;                            # Loupe, a live terminal dashboard for T3 Code agents
+              # providers = [ "codex" "claude" ];   # the agents T3 Code bundles (none by default; yours on PATH still work)
+              # excludeProviders = [ "muse" ];      # leave some of that list out
+              # previewBrowser.enable = true;       # recommended: HTML previews and recordings (unfree Chrome build, ~290 MB)
+              # telemetry.enable = true;            # send T3 Code's usage data (off by default)
+              # channel = "nightly";                # T3 Code nightly (built on your machine)
+              # nixpkgs = "stable";                 # NixOS stable's libraries, not with nightly (built locally)
+              # cli.enable = true;                  # the headless `t3` CLI too
+              # openFirewall = true;                # pins the desktop app to `port` (default 3773) and opens that TCP port in the firewall for Network access
+              # port = 3780;                        # desktop app port with `openFirewall` (must differ from `server.port` when running both)
+              # server.enable = true;               # keep T3 Code running in the background for your phone, laptop or browser
+              # server.home = "%h/.t3-server";      # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
+              # server.lan = true;                  # reachable on your local network and tailnet
+              # server.openFirewall = true;         # open `server.port` (default 3773) in the firewall
+              # loupe.enable = true;                # Loupe, a live terminal dashboard for T3 Code agents
             };
           }
         ];

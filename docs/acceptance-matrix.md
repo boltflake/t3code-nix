@@ -336,9 +336,10 @@ Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):
 
 ## t3code findings (build step 3)
 
-- t3code's server puts the login-shell `PATH` ahead of the wrapper's, so a
-  provider the user installed themselves wins over the bundled one (kept by
-  the user's choice; see the README).
+- `t3code` and `t3` bundle providers only when listed in `providers` (none
+  by default). t3code's server puts the login-shell `PATH` ahead of the
+  wrapper's, so a provider the user installed themselves always works and
+  wins over any bundled one (kept by the user's choice; see the README).
 - t3code enables only codex and claude by default; the others are switched
   on in its settings.
 - On a Nix install, T3 Code (0.1.13 and the 2026-11-27 nightlies) offers no
@@ -346,11 +347,11 @@ Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):
   makes any `/nix/store/` command path "manual only" (`canUpdate: false`),
   so neither the sidebar nor Settings' "Update all" lists it. (Older
   releases reported `canUpdate: true` for claude, grok and pi, with their own
-  update command, which the guards refuse.) t3code-nix's own update notice
-  tells of newer bundled providers instead (README, "Update notices").
+  update command, which the guards refuse.)
 - Antigravity is found through a link named `agy_acp_server.par` to `agy`,
-  which lives only on t3code's `PATH` (`pkgs/t3code/wrap.nix`).
+  which lives only on t3code's `PATH` when `antigravity` is bundled
+  (`pkgs/t3code/wrap.nix`).
 - The desktop app registers `t3code://` as `Exec=<bin> %U` (profile-stable).
-  Its `~/.t3/bin/t3` runs the app's own Electron from the store, without the
+  Its `~/.t3/bin/t3` runs the app's own Electron from the store, without any
   bundled providers, and after garbage collection says "Open the app once";
   the app rewrites it on each start. No `~/.local/bin/t3` link was created.

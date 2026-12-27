@@ -16,7 +16,6 @@
   candidates = [
     "t3code"
     "t3code-nightly"
-    "t3code-free"
     "t3code-unwrapped"
     "t3code-unwrapped-nightly"
     "antigravity"
@@ -47,7 +46,6 @@
     # The CLI (nixpkgs' t3 is a tee).
     "t3"
     "t3-nightly"
-    "t3-free"
     "t3-unwrapped"
     "t3-unwrapped-nightly"
     "doctor"

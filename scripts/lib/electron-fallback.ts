@@ -27,8 +27,6 @@ export type Entries = Partial<Record<Channel, Pair>>;
  * forced-bundled twin. Smokes take the app names' smoke names. */
 export const ROLES: Record<Channel, { auto: string[]; forced: string; bundled: string; smokes: Record<string, string> }> = {
   t3code: {
-    // t3code-free has no bundled twin: its failures are ordinary, or
-    // provisional (it builds on t3code-unwrapped) and confirmed on bundled.
     auto: ["t3code-unwrapped", "t3code"],
     forced: "t3code-electron-nixpkgs",
     bundled: "t3code-electron-bundled",

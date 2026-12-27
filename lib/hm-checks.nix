@@ -116,9 +116,10 @@ let
   providersOf = p: map lib.getName p.providers;
 
   # nixpkgs = "stable" routed to a stand-in set (as the stable suite's own
-  # module-eval does with the real one): its t3code is t3code-free here.
+  # module-eval does with the real one): its t3code is a distinct free override.
+  distinctApp = packages.t3code.override { acpRuntimes = [ "uv" ]; };
   standInStable = removeAttrs packages [ "t3code" ] // {
-    t3code = packages.t3code-free;
+    t3code = distinctApp;
   };
   routed = import ../home-manager/module.nix {
     core = import ./module-core.nix {
@@ -155,6 +156,18 @@ let
     ];
 
   app = home [ { programs.t3code-nix.enable = true; } ];
+  appWithCliDefault = ours {
+    enable = true;
+    cli.enable = true;
+  };
+  withCodex = ours {
+    enable = true;
+    providers = [ "codex" ];
+  };
+  withClaude = ours {
+    enable = true;
+    providers = [ "claude" ];
+  };
   # The desktop app's port, pinned on the package (the README's recipe).
   pinned = ours {
     enable = true;
@@ -186,8 +199,8 @@ let
     cli.enable = true;
     package = overlayAllowed.t3code;
   };
-  freeServer = ours {
-    package = packages.t3-free;
+  cliServer = ours {
+    package = packages.t3;
     enable = true;
     server.enable = true;
   };
@@ -206,18 +219,110 @@ let
     cli.enable = true;
   };
   cliAlone = ours { cli.enable = true; };
-  # Usage data off: the app with its CLI, and the server alone.
-  telemetryOff = ours {
+  # Usage data (telemetry.enable) and preview browser (previewBrowser.enable).
+  telemetryOn = ours {
     enable = true;
     cli.enable = true;
+    telemetry.enable = true;
+  };
+  telemetryServerOn = ours {
+    server.enable = true;
+    telemetry.enable = true;
+  };
+  telemetryKeptOn = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { telemetry = true; };
+  };
+  telemetryForcedOff = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { telemetry = true; };
     telemetry.enable = false;
   };
-  telemetryServer = ours {
+  telemetryOtherOn = ours {
+    enable = true;
+    cli.enable = true;
+    package = pkgs.hello;
+    telemetry.enable = true;
+  };
+  telemetryOtherOff = ours {
+    enable = true;
+    package = pkgs.hello;
+    telemetry.enable = false;
+  };
+  telemetryServerOtherOff = ours {
+    package = pkgs.hello;
     server.enable = true;
     telemetry.enable = false;
   };
+  telemetryOtherUnset = ours {
+    enable = true;
+    cli.enable = true;
+    package = pkgs.hello;
+  };
+  telemetryMkDefaultOff = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { telemetry = true; };
+    telemetry.enable = lib.mkDefault false;
+  };
+  telemetryOptDefaultTrue = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { telemetry = true; };
+    telemetry.enable = lib.mkOptionDefault true;
+  };
   telemetryOf = h: name: map (p: p.passthru.telemetry or null) (installed h name);
-  updateCheckOff = ours {
+  browserOf = h: name: map (p: (p.passthru.previewBrowser or null) != null) (installed h name);
+  browserOn = ours {
+    enable = true;
+    cli.enable = true;
+    previewBrowser.enable = true;
+  };
+  browserServerOn = ours {
+    server.enable = true;
+    previewBrowser.enable = true;
+  };
+  browserKeptOn = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { withPreviewBrowser = true; };
+  };
+  browserForcedOff = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { withPreviewBrowser = true; };
+    previewBrowser.enable = false;
+  };
+  browserOtherOn = ours {
+    enable = true;
+    package = pkgs.hello;
+    previewBrowser.enable = true;
+  };
+  browserServerOtherOn = ours {
+    package = pkgs.hello;
+    server.enable = true;
+    previewBrowser.enable = true;
+  };
+  browserServerOtherOff = ours {
+    package = pkgs.hello;
+    server.enable = true;
+    previewBrowser.enable = false;
+  };
+  browserMkDefaultOff = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { withPreviewBrowser = true; };
+    previewBrowser.enable = lib.mkDefault false;
+  };
+  browserOptDefaultTrue = ours {
+    enable = true;
+    cli.enable = true;
+    package = packages.t3code.override { withPreviewBrowser = true; };
+    previewBrowser.enable = lib.mkOptionDefault true;
+  };
+  updateCheckRemoved = ours {
     enable = true;
     updateCheck.enable = false;
   };
@@ -251,7 +356,7 @@ let
   };
   theirsMkDefault = both { enable = true; } {
     enable = true;
-    package = lib.mkDefault packages.t3code-free;
+    package = lib.mkDefault distinctApp;
   };
   bothServersApp =
     both
@@ -313,7 +418,7 @@ let
       package = flakeAppWithCli;
     };
     # A CLI as the package, with the server: one t3, the server's.
-    cliAsPackage = freeServer;
+    cliAsPackage = cliServer;
     # Our server beside Home Manager's own app (theirs keeps its package).
     theirApp = both { server.enable = true; } {
       enable = true;
@@ -466,24 +571,25 @@ in
         "default.nix exports the same module" = has (homeWith {
           module = (import ../default.nix { inherit system; }).homeModules.default;
         } [ { programs.t3code-nix.enable = true; } ]) packages.t3code;
-        "enable installs the flake's t3code, the doctor and the providers, and no t3" =
+        "enable installs the flake's t3code and the doctor, and no t3 or providers by default" =
           has app packages.t3code
           && installed app "t3code-nix-doctor" != [ ]
-          && has app packages.codex
-          && installed app "t3" == [ ];
-        "the bundled providers are at low priority" = builtins.all (p: p.meta.priority or 5 == 10) (
-          installed app "codex"
-        );
+          && installed app "t3" == [ ]
+          && installed app "codex" == [ ]
+          && (first (installed app "t3code")).providers == [ ];
+        "the bundled providers go on PATH at low priority" =
+          has withCodex packages.codex
+          && builtins.all (p: p.meta.priority or 5 == 10) (installed withCodex "codex");
         "providers and excludeProviders apply to the app" =
           map providersOf (installed picked "t3code") == [ [ "codex" ] ];
         "the nightly channel installs t3code-nightly and t3-nightly" =
           !(packages ? t3code-nightly)
           || (has nightly packages.t3code-nightly && installed nightly "t3-nightly" != [ ]);
         "nixpkgs = \"stable\" takes the stable set's defaults" =
-          (cfgOf onStable).programs.t3code-nix.package.drvPath == packages.t3code-free.drvPath;
+          (cfgOf onStable).programs.t3code-nix.package.drvPath == distinctApp.drvPath;
         "NixOS stable with the nightly channel fails, naming the fix" =
           failsWith onStableNightly "programs.t3code-nix: NixOS stable (nixpkgs = \"stable\") has T3 Code's latest channel only";
-        "another package is installed as it is" = has freeServer packages.t3-free && noneFailed freeServer;
+        "another package is installed as it is" = has cliServer packages.t3 && noneFailed cliServer;
         "cli.enable alone warns, naming programs.t3code-nix" =
           warnsWith cliAlone "programs.t3code-nix.cli.enable installs the t3 CLI alongside the app";
         "loupe installs without the app" =
@@ -537,9 +643,14 @@ in
           failsWith noSystemd "server.enable needs Home Manager's systemd.user.enable";
         "the module tells the NixOS module what it needs" =
           (cfgOf app).programs.t3code-nix.machine == {
-            policy = true;
+            policy = false;
             cache = true;
           }
+          &&
+            (cfgOf withClaude).programs.t3code-nix.machine == {
+              policy = true;
+              cache = true;
+            }
           &&
             (cfgOf cliAlone).programs.t3code-nix.machine == {
               policy = false;
@@ -560,7 +671,7 @@ in
           (cfgOf theirsKept).programs.t3code.package.drvPath == overlayAllowed.t3code.drvPath
           && noneFailed theirsKept;
         "a user's mkDefault package wins over ours, and then fails as two apps" =
-          (cfgOf theirsMkDefault).programs.t3code.package.drvPath == packages.t3code-free.drvPath
+          (cfgOf theirsMkDefault).programs.t3code.package.drvPath == distinctApp.drvPath
           && failsWith theirsMkDefault "both install T3 Code: set programs.t3code.package = null";
         "both servers fail with our message, with our app and without" =
           failsWith bothServersApp "programs.t3code-nix.server and Home Manager's programs.t3code.server are both on"
@@ -655,45 +766,109 @@ in
               }
             ]) "t3code-nix-doctor"
           )).userUnits == "/home/alice/config/systemd/user";
-        "telemetry.enable = false reaches the app, the CLI and the server's t3" =
-          telemetryOf telemetryOff "t3code" == [ false ]
-          && telemetryOf telemetryOff "t3" == [ false ]
-          && telemetryOf telemetryServer "t3" == [ false ]
+        "telemetry is off by default, and true reaches the app, the CLI and the server's t3" =
+          telemetryOf appWithCliDefault "t3code" == [ false ]
+          && telemetryOf appWithCliDefault "t3" == [ false ]
+          && telemetryOf serverOnly "t3" == [ false ]
+          && telemetryOf telemetryOn "t3code" == [ true ]
+          && telemetryOf telemetryOn "t3" == [ true ]
+          && telemetryOf telemetryServerOn "t3" == [ true ]
           &&
-            (unitOf telemetryServer).Service.ExecStart == [
-              "${(first (installed telemetryServer "t3")).outPath}/bin/t3 serve"
+            (unitOf telemetryServerOn).Service.ExecStart == [
+              "${(first (installed telemetryServerOn "t3")).outPath}/bin/t3 serve"
             ]
-          && noneFailed telemetryOff
-          && noneFailed telemetryServer;
-        "updateCheck.enable = false reaches the app, nixGL too" =
-          map (p: p.passthru.updateCheck or null) (installed updateCheckOff "t3code") == [ false ]
-          && noneFailed updateCheckOff
+          && noneFailed telemetryOn
+          && noneFailed telemetryServerOn;
+        "telemetry follows an overridden-on package when unset, and explicit false beats it" =
+          telemetryOf telemetryKeptOn "t3code" == [ true ]
+          && telemetryOf telemetryKeptOn "t3" == [ true ]
+          && telemetryOf telemetryForcedOff "t3code" == [ false ]
+          && telemetryOf telemetryForcedOff "t3" == [ false ]
+          && noneFailed telemetryKeptOn
+          && noneFailed telemetryForcedOff;
+        "telemetry on a foreign package: true and unset evaluate, explicit false fails with the app only" =
+          telemetryOf telemetryOtherOn "t3" == [ true ]
+          && noneFailed telemetryOtherOn
           &&
-            (first (
-              installed (withGL {
-                enable = true;
-                updateCheck.enable = false;
-              }) "t3code-nix-doctor"
-            )).appInner.passthru.updateCheck == false;
-        "with nixGL the doctor gets the app's usage data setting from before nixGL wraps it" =
+            failed telemetryOtherOff == [
+              "programs.t3code-nix: telemetry.enable = false needs a package from a t3code-nix that has it (t3code, t3code-nightly, t3 … or an .override of one), not ${pkgs.hello.name}; or set T3CODE_TELEMETRY_ENABLED=false in its environment yourself."
+            ]
+          && telemetryOf telemetryServerOtherOff "t3" == [ false ]
+          && noneFailed telemetryServerOtherOff
+          && telemetryOf telemetryOtherUnset "t3" == [ false ]
+          && noneFailed telemetryOtherUnset
+          && (first (installed telemetryOtherUnset "t3code-nix-doctor")).appTelemetry == null;
+        "telemetry priority: mkDefault counts as set, mkOptionDefault ties the default" =
+          telemetryOf telemetryMkDefaultOff "t3code" == [ false ]
+          && telemetryOf telemetryMkDefaultOff "t3" == [ false ]
+          && telemetryOf telemetryOptDefaultTrue "t3code" == [ true ]
+          && telemetryOf telemetryOptDefaultTrue "t3" == [ true ]
+          && noneFailed telemetryOptDefaultTrue;
+        "previewBrowser is off by default, follows an overridden package when unset, and explicit values win" =
+          browserOf appWithCliDefault "t3code" == [ false ]
+          && browserOf appWithCliDefault "t3" == [ false ]
+          && browserOf browserOn "t3code" == [ true ]
+          && browserOf browserOn "t3" == [ true ]
+          && browserOf browserServerOn "t3" == [ true ]
+          && browserOf browserKeptOn "t3code" == [ true ]
+          && browserOf browserKeptOn "t3" == [ true ]
+          && browserOf browserForcedOff "t3code" == [ false ]
+          && browserOf browserForcedOff "t3" == [ false ]
+          && noneFailed browserOn
+          && noneFailed browserServerOn
+          && noneFailed browserKeptOn
+          && noneFailed browserForcedOff;
+        "previewBrowser on a foreign package fails with the app, and works on a server-only host" =
+          failed browserOtherOn == [
+            "programs.t3code-nix: previewBrowser.enable needs a package from this flake with providers (t3code, t3code-nightly, t3 … or an .override of one), not ${pkgs.hello.name}; or leave it unset and use .override { withPreviewBrowser = true; }."
+          ]
+          && browserOf browserServerOtherOn "t3" == [ true ]
+          && noneFailed browserServerOtherOn
+          && browserOf browserServerOtherOff "t3" == [ false ]
+          && noneFailed browserServerOtherOff;
+        "previewBrowser priority: mkDefault counts as set, mkOptionDefault ties the default" =
+          browserOf browserMkDefaultOff "t3code" == [ false ]
+          && browserOf browserMkDefaultOff "t3" == [ false ]
+          && browserOf browserOptDefaultTrue "t3code" == [ true ]
+          && browserOf browserOptDefaultTrue "t3" == [ true ]
+          && noneFailed browserOptDefaultTrue;
+        "updateCheck.enable is a removed option" = failsWith updateCheckRemoved "update notice was removed";
+        "with nixGL the doctor gets the app's usage data and browser settings from before nixGL wraps it" =
           let
             gl = withGL {
               enable = true;
-              telemetry.enable = false;
+              telemetry.enable = true;
+              previewBrowser.enable = true;
             };
             doctor = first (installed gl "t3code-nix-doctor");
           in
-          doctor.appTelemetry == false
-          && doctor.cliTelemetry == false
+          doctor.appTelemetry == true
+          && doctor.cliTelemetry == true
+          && doctor.appBrowser == true
+          && doctor.cliBrowser == true
+          && doctor.appInner.passthru.previewBrowser != null
           # The app inside the nixGL wrapper, which a t3 on PATH may be.
-          && doctor.appInner.drvPath == (first (installed telemetryOff "t3code")).drvPath
-          && (first (installed telemetryOff "t3code-nix-doctor")).appInner == null;
+          &&
+            doctor.appInner.drvPath == (first (
+              installed (ours {
+                enable = true;
+                telemetry.enable = true;
+                previewBrowser.enable = true;
+              }) "t3code"
+            )).drvPath
+          && (first (installed telemetryOn "t3code-nix-doctor")).appInner == null;
         "the server-only doctor has no app setting" =
-          (first (installed telemetryServer "t3code-nix-doctor")).appTelemetry == "none";
+          let
+            doctor = first (installed serverOnly "t3code-nix-doctor");
+          in
+          doctor.appTelemetry == "none"
+          && doctor.cliTelemetry == false
+          && doctor.appBrowser == "none"
+          && doctor.cliBrowser == false;
         "with nixGL a CLI package isn't wrapped" = has (withGL {
           enable = true;
-          package = packages.t3-free;
-        }) packages.t3-free;
+          package = packages.t3;
+        }) packages.t3;
       })
       ''
         # The profiles build (a collision fails home.path), and their t3 is
@@ -715,7 +890,11 @@ in
   # users' programs.t3code-nix turn on for the machine.
   hm-nixos-eval =
     let
-      claude = on { enable = true; };
+      claude = on {
+        enable = true;
+        providers = [ "claude" ];
+      };
+      bare = on { enable = true; };
       codex = on {
         enable = true;
         providers = [ "codex" ];
@@ -770,6 +949,11 @@ in
           true
         ]
       ) pkgModes;
+      "a user with bare enable = true bundles no claude, so turns on only the cache" =
+        machineOf (nixosWith { } { alice = bare; }) == [
+          false
+          true
+        ];
       "a custom package's own providers count" =
         machineOf (
           nixosWith { } {
@@ -782,7 +966,7 @@ in
           true
           true
         ];
-      "a package without provider metadata, with the server, counts the full CLI" =
+      "a package without provider metadata, with the server, bundles no claude" =
         machineOf (
           nixosWith { } {
             alice = on {
@@ -791,7 +975,7 @@ in
             };
           }
         ) == [
-          true
+          false
           true
         ];
       "cli.enable alone: neither" =
@@ -898,8 +1082,12 @@ in
         && tpl.inputs.home-manager.url == "github:nix-community/home-manager"
         && tpl.inputs.home-manager.inputs.nixpkgs.follows == "nixpkgs"
         && !(tpl.inputs.t3code-nix ? inputs);
-      "it enables T3 Code for the user it names" =
-        you.config.programs.t3code-nix.enable && you.config.home.username == "you";
+      "it enables T3 Code for the user it names, with providers, browser and telemetry off" =
+        you.config.programs.t3code-nix.enable
+        && you.config.home.username == "you"
+        && you.config.programs.t3code-nix.providers == null
+        && !you.config.programs.t3code-nix.previewBrowser.enable
+        && !you.config.programs.t3code-nix.telemetry.enable;
       "the whole configuration evaluates" = lib.hasSuffix ".drv" you.activationPackage.drvPath;
     }) "";
 

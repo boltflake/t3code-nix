@@ -137,7 +137,7 @@ case "$1" in
       esac
     done
     exit 1 ;;
-  path-info) echo "$*" >> "$state/path-info"; echo '{"/nix/store/codex":{"narHash":"sha256-c"},"/nix/store/fx":{"narHash":"sha256-f"}}' ;;
+  path-info) echo "$*" >> "$state/path-info"; echo '{"/nix/store/codex":{"narHash":"sha256-c"},"/nix/store/fx":{"narHash":"sha256-f"},"/nix/store/t3code":{"narHash":"sha256-t"}}' ;;
   *) echo "unexpected nix $1" >&2; exit 2 ;;
 esac
 `);
@@ -174,10 +174,10 @@ esac
 test("test.ts: failures are built once more, and only they are", () => {
   const { result, manifest, builds, evals } = runTest();
   // One path-info for the built allowlisted packages (pi failed to build).
-  assert.deepEqual(readFileSync(join(tmp, "state", "path-info"), "utf8").trim(), "path-info --json /nix/store/t3code-unwrapped /nix/store/codex /nix/store/fx");
-  assert.deepEqual(manifest, { codex: { path: "/nix/store/codex", narHash: "sha256-c" }, fx: { path: "/nix/store/fx", narHash: "sha256-f" } });
+  assert.deepEqual(readFileSync(join(tmp, "state", "path-info"), "utf8").trim(), "path-info --json /nix/store/t3code-unwrapped /nix/store/codex /nix/store/fx /nix/store/t3code");
+  assert.deepEqual(manifest, { codex: { path: "/nix/store/codex", narHash: "sha256-c" }, fx: { path: "/nix/store/fx", narHash: "sha256-f" }, t3code: { path: "/nix/store/t3code", narHash: "sha256-t" } });
   const { electron, nixCalls, ...rest } = result;
-  assert.deepEqual(rest, { set: "candidate", system: SYS, passed: false, failed: ["c", "pi", "t3code-nightly"], checked: [], notes: [] });
+  assert.deepEqual(rest, { set: "candidate", system: SYS, passed: false, failed: ["c", "pi", "t3code-nightly"] });
   // Every Nix call it made is in the record, in order, with its outcome.
   assert.ok(nixCalls.length > 0 && nixCalls.every((c: any) => ["nix", "nix-store", "nix-instantiate", "nix-env"].includes(c.cmd)
     && c.start <= c.end && !c.timedOut && !/\n/.test(c.label)));
@@ -501,7 +501,7 @@ function runCache(leak = ""): { out: any; pushes: string[] } {
   writeFileSync(join(bin, "nix"), `#!/bin/sh
 echo "$1" >> ${join(tmp, "nix.log")}
 case "$1" in
-  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","loupe","t3code-free","t3-free","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 9, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
+  eval) node -e 'console.log(JSON.stringify(Object.fromEntries(["t3code-unwrapped","t3-unwrapped","codex","fx","opencode","pi","loupe","t3code","t3","antigravity","chrome-headless-shell","claude-code","cursor-agent","grok","kiro-cli","muse"].map((p, i) => [p, { free: i < 9, out: "/nix/store/" + p, drv: "/nix/store/" + p + ".drv", srcs: ["/nix/store/" + p + "-src"] }]))))' ;;
   build) shift; for a in "$@"; do case "$a" in --no-link|/nix/store/*.drv^\*) ;; *) echo "unexpected build argument $a" >&2; exit 2 ;; esac; done ;;
   path-info)
     if [ "$2" = --json ]; then shift 2; node -e 'console.log(JSON.stringify(process.argv.slice(1).map((p) => ({ path: p, narHash: "h" }))))' "$@"
@@ -539,15 +539,15 @@ test("cache.ts: pushes every allowlisted path once checks pass, in four nix call
   assert.match(pushes[0], /^push c \/nix\/store\/t3code-unwrapped /);
 });
 
-test("the cache allowlist is the latest channel's free set, with the free variants", () => {
+test("the cache allowlist is the latest channel's free set, including the default wrappers", () => {
   const root = join(import.meta.dirname, "..");
   const allow: string[] = JSON.parse(readFileSync(join(root, "ci", "cache-allowlist.json"), "utf8"));
-  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "loupe", "t3code-free", "t3-free"]);
-  // The latest channel only, and never an unfree package or the full (unfree) wrappers.
+  assert.deepEqual(allow, ["t3code-unwrapped", "t3-unwrapped", "codex", "fx", "opencode", "pi", "loupe", "t3code", "t3"]);
+  // The latest channel only, and never an unfree package.
   const unfree = unfreeNames(readFileSync(join(root, "pkgs", "unfree.nix"), "utf8"));
   for (const p of allow) {
     assert.ok(!p.includes("nightly"), p);
-    assert.ok(!unfree.includes(p) && !["t3code", "t3", "default"].includes(p), p);
+    assert.ok(!unfree.includes(p), p);
   }
 });
 
@@ -1145,7 +1145,7 @@ test("smokeRuns: the desktop smoke's verdict, in the part that runs it; the run'
 test("evaluateChecks: a part evaluates its own checks, the desktop apps' and (rest2) those default.nix is compared with", async () => {
   const { evaluateChecks, NO_FLAKES_ATTRS } = await import("../scripts/ci/test.ts");
   const { testPart } = await import("../scripts/lib/parts.ts");
-  const all = ["a", "b", "c", "codex", "fx", "module-eval", "unit", "t3code", "t3code-unwrapped", "t3code-electron-bundled", "t3code-nightly", "t3code-free"];
+  const all = ["a", "b", "c", "codex", "fx", "module-eval", "unit", "t3code", "t3code-unwrapped", "t3code-electron-bundled", "t3code-nightly", "t3code-telemetry-wrapper"];
   const asked: string[][] = [];
   let names = all;
   const nix = (_cmd: string, args: string[]) => {
@@ -1165,9 +1165,9 @@ test("evaluateChecks: a part evaluates its own checks, the desktop apps' and (re
     assert.deepEqual(got, want, part);
     assert.equal(asked.length, 2, "the names, then the part's checks");
   }
-  // module-eval (the costliest evaluation) is desktop's; t3code-free isn't an app the evidence lists.
+  // module-eval (the costliest evaluation) is desktop's; t3code-telemetry-wrapper isn't an app the evidence lists.
   assert.ok(Object.keys(evaluateChecks("x86_64-linux", "desktop", nix)).includes("module-eval"));
-  assert.ok(!Object.keys(evaluateChecks("x86_64-linux", "rest1", nix)).includes("t3code-free"));
+  assert.ok(!Object.keys(evaluateChecks("x86_64-linux", "rest1", nix)).includes("t3code-telemetry-wrapper"));
   // The whole suite: one evaluation of everything.
   asked.length = 0;
   assert.deepEqual(Object.keys(evaluateChecks("x86_64-linux", undefined, nix)).sort(), [...all].sort());

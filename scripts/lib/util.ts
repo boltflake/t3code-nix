@@ -14,14 +14,16 @@ export const UA = "t3code-nix (https://github.com/boltflake/t3code-nix)";
 /** One package's failure; callers catch it so the others carry on. */
 export class Failed extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  transient?: boolean;
+  constructor(message: string, status?: number, transient?: boolean) {
     super(message);
     if (status !== undefined) this.status = status;
+    if (transient !== undefined) this.transient = transient;
   }
 }
 
-export function fail(message: string, status?: number): never {
-  throw new Failed(message, status);
+export function fail(message: string, status?: number, transient?: boolean): never {
+  throw new Failed(message, status, transient);
 }
 
 export interface Asset {
@@ -282,7 +284,7 @@ export async function request(url: string,
     const transient = error !== null || status === 429 || (status !== null && status >= 500);
     const wait = retryAfterMs(retryAfter) ?? timing.backoffMs * 2 ** (attempt - 1);
     if (!transient || attempt >= attempts || (deadline !== null && Date.now() + wait >= deadline)) {
-      fail(`${method} ${url}: ${error !== null ? (error as Error)?.message ?? error : `HTTP ${status}`}`, error === null ? (status ?? undefined) : undefined);
+      fail(`${method} ${url}: ${error !== null ? (error as Error)?.message ?? error : `HTTP ${status}`}`, error === null ? (status ?? undefined) : undefined, transient || undefined);
     }
     await timing.sleep(wait);
   }

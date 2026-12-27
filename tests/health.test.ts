@@ -14,7 +14,7 @@ const key = (entries: Record<string, [string, number]>, extra: Record<string, un
 const health = (a: object, b: object = key({})) => ({ deployed: "v1", keys: { "state:a": a, "state:b": b } });
 const kinds = (o: { kind: string; package: string | null }[]) => o.map((x) => `${x.kind}${x.package ? `:${x.package}` : ""}`).sort();
 const issue = (key: string, version: string | null, state: "open" | "closed" = "open"): Issue =>
-  ({ number: 1, title: "", state, body: `<!-- t3code-nix: ${JSON.stringify({ key, version, detail: "", clean: 0, reminded: null })} -->` });
+  ({ number: 1, title: "", state, body: `<!-- t3code-nix: ${JSON.stringify({ key, version, detail: "", clean: 0 })} -->` });
 
 test("health: no reply, or a stale heartbeat, is watcher-stalled and nothing else", () => {
   assert.deepEqual(kinds(assess(null, "HTTP 404", {}, [], now)), ["watcher-stalled"]);
@@ -82,8 +82,11 @@ test("health: an open issue about that exact version, or env-broken, explains th
   assert.deepEqual(kinds(assess(h, null, pins, [issue("env-broken/-/-", null)], now)), ["watcher-healthy"]);
   // The update-lag issue itself explains nothing: it keeps being observed.
   assert.deepEqual(kinds(assess(h, null, { fx: "0.0.16" }, [issue("update-lag/fx/-", "0.0.17")], now)), ["update-lag:fx", "watcher-healthy"]);
-  // Nor does a guard review: that version ships anyway.
-  assert.deepEqual(kinds(assess(h, null, { fx: "0.0.16" }, [issue("guard-review/fx/-", "0.0.17")], now)), ["update-lag:fx", "watcher-healthy"]);
+  // Nor do retired kinds (guard-review, update-notice-off, update-feed,
+  // browser-waiting, browser-failed): lingering open issues never suppress lag.
+  for (const retired of ["guard-review", "update-notice-off", "update-feed", "browser-waiting", "browser-failed"]) {
+    assert.deepEqual(kinds(assess(h, null, { fx: "0.0.16" }, [issue(`${retired}/fx/-`, "0.0.17")], now)), ["update-lag:fx", "watcher-healthy"], retired);
+  }
   // Nor does a downgrade: it holds nothing, so the pin lags as usual.
   assert.deepEqual(kinds(assess(h, null, { fx: "0.0.16" }, [issue("downgrade/fx/-", "0.0.17")], now)), ["update-lag:fx", "watcher-healthy"]);
 });

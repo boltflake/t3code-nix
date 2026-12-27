@@ -5,9 +5,12 @@ service (`t3code-server`) so your other devices can reach this machine. Home
 Manager's `programs.t3code-nix.server` runs the same as your own user
 service (see [The server under Home Manager](home-manager.md#the-server-under-home-manager)).
 
-- Uses the same channel and providers as the app, needs no `nix-ld`, and
-  works without `enable = true` (so a headless machine gets the server and
-  `t3` without the desktop app).
+- Uses the same channel, `providers`, `previewBrowser.enable`, and
+  `telemetry.enable` settings as the app (no providers or preview browser
+  bundled and telemetry off by default; enabling `previewBrowser.enable =
+  true` is recommended for HTML previews and recordings), needs no `nix-ld`,
+  and works without `enable = true` (so a headless machine gets the server
+  and `t3` without the desktop app).
 
 Example:
 

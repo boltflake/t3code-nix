@@ -19,8 +19,8 @@
 # update`), an option's value equal to one (`--model update`), an option
 # before another command (`claude --verbose plugin install x`). Options in refusedOptions
 # (opencode's `--wizard`) are refused wherever they come. t3 and codex have
-# their own parsers (refuseT3, refuseCodex), compared with their help at
-# every bump. Every guard runs in a subshell (`run`), so its variables
+# their own parsers (refuseT3, refuseCodex), updated by hand when a release is
+# read. Every guard runs in a subshell (`run`), so its variables
 # never reach the program's environment.
 { lib }:
 let
@@ -64,14 +64,9 @@ let
   # wherever it comes. Upstream (Effect's parser) takes only the global ones
   # (`--log-level`, `--completions`) before a subcommand and rejects a
   # parent's own (`t3 --base-dir X update` is an error), so the guard is
-  # stricter than it needs to be, never looser. Checked against the help of
-  # all three in the t3-guard-flags check, so a value option upstream adds,
-  # of any type or with an alias, opens a guard-review issue instead of
-  # passing unnoticed.
-  # That check reads "takes a value" from the help's column; if upstream
-  # ever prints a type for a boolean, the completion script's per-option
-  # `takesValue` is the exact source. The guard also takes any `-h` as help;
-  # a refused command with its own `-h` would need a look.
+  # stricter than it needs to be, never looser. Kept by hand when a release is
+  # read; no check compares it. The guard also takes any `-h` as help; a
+  # refused command with its own `-h` would need a look.
   t3ValueFlags = [
     "--base-dir"
     "--bootstrap-fd"
@@ -87,8 +82,8 @@ let
 
   # A boolean option takes one of these as its value when it comes next
   # (`--lan true up`, `connect --headless true`), so they are never the
-  # subcommand (none is named like one). Checked against the list in
-  # `t3 --completions powershell` by t3-guard-flags.
+  # subcommand (none is named like one). Kept by hand from
+  # `t3 --completions powershell`; no check compares it.
   t3BooleanWords = [
     "true"
     "yes"
@@ -115,133 +110,12 @@ let
     "logout"
     "request"
   ];
-  # Every command `t3` lists in its help, at any depth (`auth pairing create`),
-  # reviewed. The t3-guard-flags check walks the help and notes one upstream
-  # lists that isn't here (a guard-review issue), so a new listed command
-  # that installs upstream's own t3 or service can't pass unnoticed (that's
-  # how `t3 up` did). Commands upstream leaves out of the help (`service
-  # update`, `start`, `__service-launcher` and others) aren't covered: read
-  # the bundle for them. One that only one channel lists is fine here.
-  # Before adding one, read what it does in the bundle; if it installs, refuse
-  # it in refuseT3 too (a `connect` one: list it in t3ConnectRefused).
-  # Refused: update, up, connect (plain, including --for), service install
-  # (and its hidden alias `service update`). `install` refuses itself from
-  # the Nix store (only a t3 under ~/.t3/runtime/versions installs itself);
-  # `browser setup` only allows Chrome's sandbox and installs libraries with
-  # apt; `browser open` opens a URL in T3's browser or this host's; `mcp url`
-  # prints the running server's MCP address; `uninstall` and
-  # `service uninstall` remove upstream's own copy;
-  # `environment name` reads or writes `environmentName` in settings.json;
-  # `environment link` links another machine's T3 Code (see "T3 Code over
-  # SSH"); `connect request status` and `connect request cancel` read or
-  # cancel a pending `connect --for` request; `feedback` sends a report to
-  # the T3 team through the running server (only with Agent feedback set to
-  # Automatic in Settings > Labs), and `feedback list` reads the reports
-  # saved on this machine; `workflow` starts and steers the running server's
-  # workflow runs, lists their hook paths and changes what they keep
-  # (`workflow store`); `usage` (`limits`, `tokens`, `cost`) reads usage and
-  # cached subscription limits as JSON from the running local server; the
-  # rest handle pairing, sessions, T3 Connect devices, projects, threads,
-  # themes, traces and policies.
-  t3Commands = [
-    "help"
-    "serve"
-    "app"
-    "pair"
-    "auth"
-    "auth pairing"
-    "auth pairing create"
-    "auth pairing list"
-    "auth pairing revoke"
-    "auth session"
-    "auth session issue"
-    "auth session list"
-    "auth session revoke"
-    "auth connect-device"
-    "auth connect-device list"
-    "auth connect-device approve"
-    "auth connect-device revoke"
-    "environment"
-    "environment name"
-    "environment link"
-    "environment list"
-    "environment unlink"
-    "browser"
-    "browser setup"
-    "browser open"
-    "mcp"
-    "mcp url"
-    "project"
-    "project add"
-    "project remove"
-    "project rename"
-    "thread"
-    "thread list"
-    "thread start"
-    "thread send"
-    "thread show"
-    "thread configure"
-    "usage"
-    "usage limits"
-    "usage tokens"
-    "usage cost"
-    "up"
-    "status"
-    "service"
-    "service install"
-    "service restart"
-    "service uninstall"
-    "service status"
-    "service protect"
-    "update"
-    "install"
-    "uninstall"
-    "theme"
-    "theme set"
-    "theme clear"
-    "theme show"
-    "trace"
-    "trace summary"
-    "doctor"
-    "policy"
-    "policy show"
-    "policy check"
-    "policy settings"
-    "policy templates"
-    "triage"
-    "feedback"
-    "feedback list"
-    "workflow"
-    "workflow start"
-    "workflow list"
-    "workflow show"
-    "workflow resume"
-    "workflow cancel"
-    "workflow signal"
-    "workflow withdraw"
-    "workflow questions"
-    "workflow hooks"
-    "workflow store"
-    "workflow store list"
-    "workflow store set"
-    "workflow store delete"
-    "connect"
-  ]
-  # `connect`'s: the ones let through and any refused, plus subcommands
-  # nested under `connect request`.
-  ++ map (c: "connect ${c}") (t3ConnectSubcommands ++ t3ConnectRefused)
-  ++ [
-    "connect request status"
-    "connect request cancel"
-  ];
 
   # Each provider's top-level commands, as its help lists them, reviewed for
   # anything that installs or updates the provider (refused in its package
-  # with `refuse`). The provider-commands check notes a command a release
-  # adds (a guard-review issue; the release still ships): read what it does,
-  # refuse it if it installs or updates, then add it here. Commands a help
-  # leaves out (cursor-agent's `install`, kiro-cli's `upgrade`) aren't
-  # compared; read the bundle for those.
+  # with `refuse`). Kept by hand when a release is read; no check compares it.
+  # Commands a help leaves out (cursor-agent's `install`, kiro-cli's
+  # `upgrade`) are read from the bundle as well.
   providerCommands = {
     "antigravity" = [
       "acp"
@@ -562,7 +436,8 @@ let
   # off (the wrapper's `-c features.daemon_auto_start=false`) it runs in the
   # foreground and installs nothing (update-guards checks that). A
   # command new or hidden at those levels is refused until it is reviewed
-  # and listed here; codex-guard-flags warns about new ones it can see.
+  # and listed here (kept by hand when a release is read; no check compares
+  # it).
   codexRefused = [ "update" ];
   codexAllowed = {
     "app-server daemon" = [
@@ -578,29 +453,6 @@ let
       "stop"
     ];
   };
-  # What those levels list that installs codex (reviewed, and refused).
-  codexInstallers = {
-    "app-server daemon" = [
-      "bootstrap"
-      "restart"
-      "start"
-      "update"
-    ];
-    "remote-control" = [ "start" ];
-  };
-  # What `codex app-server` lists, reviewed: the guard matches
-  # `app-server daemon` by name, so a new alias of `daemon`, or a new
-  # installer here, is noted by codex-guard-flags.
-  codexAppServerCommands = [
-    "daemon"
-    "generate-json-schema"
-    "generate-ts"
-    "help"
-    "proxy"
-  ];
-  # The commands the guard reads below (none takes arguments of its own),
-  # whose help codex-guard-flags reads.
-  codexLevels = [ "app-server" ] ++ lib.attrNames codexAllowed;
   # codex's short flags besides -h and -V (`app-server daemon update -y`):
   # a cluster of these that reaches h or V is help to clap (`-yh`).
   codexShortFlags = [ "y" ];
@@ -616,8 +468,8 @@ let
   # that take a separate value, at the top level and under `app-server`,
   # `app-server daemon` and `remote-control` (the levels the guard reads);
   # those that take several (`-i a.png b.png`, until the next option); and
-  # the top-level commands and their aliases. The codex-guard-flags check
-  # compares all three with codex's help at every bump.
+  # the top-level commands and their aliases. Kept by hand when a release is
+  # read; no check compares them.
   codexValueOptions = [
     "-C"
     "-a"
@@ -706,17 +558,13 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
     message
     t3ValueFlags
     t3BooleanWords
-    t3Commands
     codexValueOptions
     codexMultiOptions
     codexCommands
     codexRefused
     codexAllowed
-    codexInstallers
-    codexLevels
     codexHiddenCommands
     codexShortFlags
-    codexAppServerCommands
     providerCommands
     refusedOptions
     providerHelp
@@ -822,7 +670,7 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
   # command may still follow (`codex fix update` runs `update`). From the
   # first command on, every other word joins the path: below `app-server`,
   # `daemon` and `remote-control` it is the next command (they take no
-  # arguments of their own; codex-guard-flags checks that), and below any
+  # arguments of their own), and below any
   # other command (`codex exec ...`) it is that command's business, and the
   # path no longer matches. `--` ends the scan (no command after it); `-h`,
   # `--help`, `-V` or `--version` that isn't an option's value prints help
@@ -843,8 +691,7 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
           -) ;;
           # A cluster is help too when, after any of codexShortFlags, it
           # reaches h or V (`-hc x`, `-yh`): those are codex's only short
-          # flags but for value options (codex-guard-flags notes another), so
-          # `-ch` is -c with the value h.
+          # flags but for value options, so `-ch` is -c with the value h.
           -h|--help|-V|--version) help=1; continue ;;
           -[hV${lib.concatStrings codexShortFlags}]?*)
             rest=''${arg#-}

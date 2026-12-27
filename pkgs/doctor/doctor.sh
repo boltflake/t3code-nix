@@ -23,7 +23,10 @@
 # NIXOS_MODULE (yes when this flake's NixOS module is in that system config
 # too), and TELEMETRY_APP and TELEMETRY_CLI (on, off or unknown: whether the
 # app's and the CLI's wrappers leave usage data on; the app's is none when the
-# module installs no app), and CLI_UNWRAPPED (the CLI's unwrapped package:
+# module installs no app), BROWSER_APP and BROWSER_CLI (on, off or unknown:
+# whether the app's and the CLI's wrappers bundle the preview browser; the
+# app's is none when the module installs no app), and CLI_UNWRAPPED (the CLI's
+# unwrapped package:
 # a server running from it honours DO_NOT_TRACK, which T3 Code before 0.1.12
 # ignored).
 # T3CODE_DOCTOR_ROOT (tests only) is prefixed to the system paths it reads;
@@ -174,11 +177,15 @@ tstate() { # value, exact|loose
     *) REPLY=rejected ;;
   esac
 }
-# The fix that turns usage data off, in the installing module's terms.
+# Fixes in the installing module's terms (or package overrides when standalone).
 if [ -n "$MODULE" ]; then
   telemetryfix="set $ns.telemetry.enable = false"
+  browserfix="set $ns.previewBrowser.enable = true"
+  providersfix="set $ns.providers = [ \"codex\" \"claude\" ]"
 else
-  telemetryfix="use the package with .override { telemetry = false; }, or set T3CODE_TELEMETRY_ENABLED=false"
+  telemetryfix="drop telemetry = true from the package's .override, or set T3CODE_TELEMETRY_ENABLED=false"
+  browserfix="use the package with .override { withPreviewBrowser = true; }"
+  providersfix="use the package with .override { providers = [ \"codex\" \"claude\" ]; }"
 fi
 # Whether this configuration turns usage data off (the app's or the CLI's),
 # and what a t3code.service it doesn't configure is told.
@@ -205,6 +212,9 @@ else
 fi
 [ -z "${ELECTRON:-}" ] || echo "$ELECTRON"
 echo
+# The flake's own doctor (no module) knows only its default packages.
+standalone=''
+[ -n "$MODULE" ] || standalone="; this doctor knows this flake's default packages, not one you overrode"
 echo "Providers (looked up on this terminal's PATH; T3 Code takes yours from your login"
 echo "shell, which is usually the same, and falls back to the ones it bundles):"
 while read -r driver name pver path command; do
@@ -277,6 +287,10 @@ while read -r driver name pver path command; do
       "install T3 Code ($ns.enable, or this flake's t3code package) and run the doctor that comes with it"
   fi
 done <<< "$PROVIDERS"
+if [ "${BUNDLED_COUNT:-0}" -eq 0 ]; then
+  ok "no providers are bundled in this build; T3 Code uses the ones on your PATH$standalone" \
+    "to bundle some, $providersfix"
+fi
 for h in "${homes[@]}"; do
   [ ! -e "$h/tools/codex/active.json" ] ||
     echo "  (T3 Code also has its own Codex download in $h/tools/codex, used when the codex above doesn't fit it.)"
@@ -906,9 +920,6 @@ fi
 echo
 echo "Usage data (product events and relay traces T3 Code sends; warnings only):"
 # This build's setting, for the app and the CLI apart (they can differ).
-# The flake's own doctor (no module) knows only its default packages.
-standalone=''
-[ -n "$MODULE" ] || standalone="; this doctor knows this flake's default packages, not one you overrode"
 progs=()
 [ "${TELEMETRY_APP:-unknown}" = none ] || progs+=(app)
 # The CLI only when this configuration installs one (or may: the flake's
@@ -918,8 +929,8 @@ progs=()
 for prog in "${progs[@]}"; do
   if [ "$prog" = app ]; then what="the app" b=${TELEMETRY_APP:-unknown}; else what="t3 (the CLI and server)" b=${TELEMETRY_CLI:-unknown}; fi
   case $b in
-    off) ok "$what: off (this build's telemetry setting)" ;;
-    on) ok "$what: on (T3 Code's default)$standalone" "to turn it off, $telemetryfix" ;;
+    off) ok "$what: off (this build's telemetry setting)$standalone" ;;
+    on) ok "$what: on (this build's telemetry setting)" "to turn it off, $telemetryfix" ;;
     *) ok "$what: unknown (a package without t3code-nix's telemetry setting)" ;;
   esac
 done
@@ -1043,6 +1054,20 @@ if [ -n "$running" ] && [ -n "$serverours" ]; then
 fi
 senv='' sdnt=''
 if [ -n "$xtrace" ]; then set -x; fi
+
+echo
+echo "Preview browser (HTML previews, screenshots and recordings):"
+bprogs=()
+[ "${BROWSER_APP:-unknown}" = none ] || bprogs+=(app)
+[ "${CLI_INSTALLED:-unknown}" = no ] || bprogs+=(cli)
+for prog in "${bprogs[@]}"; do
+  if [ "$prog" = app ]; then what="the app" b=${BROWSER_APP:-unknown}; else what="t3 (the CLI and server)" b=${BROWSER_CLI:-unknown}; fi
+  case $b in
+    on) ok "$what: bundled" ;;
+    off) ok "$what: not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld$standalone" "to bundle it (recommended), $browserfix" ;;
+    *) ok "$what: unknown (a package without t3code-nix's preview browser setting)" ;;
+  esac
+done
 
 echo
 if [ "$problems" -gt 0 ]; then
