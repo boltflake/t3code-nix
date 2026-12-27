@@ -1,38 +1,38 @@
 {
   "name": "t3",
-  "version": "0.1.17",
-  "tag": "v0.1.17",
+  "version": "0.1.18",
+  "tag": "v0.1.18",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-x64.tar.gz",
-      "hash": "sha256-v09ftCfMxE2YD2eIQlL+vI809ZAqwHc0wcrCsrM/My4=",
-      "assetId": 904171352,
-      "digest": "sha256:bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz",
+      "hash": "sha256-8OEXyh/ZMZphYdtDL5nbf1HvJtWeHv213TAB6rl/dbI=",
+      "assetId": 943588055,
+      "digest": "sha256:f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/t3-0.1.17-linux-arm64.tar.gz",
-      "hash": "sha256-FuPyLcrQoyY9jIkIlhqwhafM38vGmr2UAPJip97w+TE=",
-      "assetId": 904171350,
-      "digest": "sha256:16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-arm64.tar.gz",
+      "hash": "sha256-LKcEN/o+WrAdsMn5eo1KjpzV93SBVSKBZTbxum7Qm7U=",
+      "assetId": 943588052,
+      "digest": "sha256:2ca70437fa3e5ab01db0c9f97a8d4a8e9cd5f774815522816536f1ba6ed09bb5"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
-    "version": "158.0.8127.88",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/preview/PreviewBrowser.ts",
+    "version": "159.0.8154.112",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip",
-        "hash": "sha256-Y0ATM8xYdkW/rup/DJCVizJ9JJJR4jlUpH8wESyiPVs="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+        "hash": "sha256-aY4YLU4RREdqduFFMFenzYtKVTInD/iBOULfYgsCqAI="
       },
       "aarch64-linux": {
-        "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/linux-arm64/chrome-headless-shell-linux-arm64.zip",
-        "hash": "sha256-n4m372V05Lv23dqfF/H6tWJuk9b32FJlMjLQ01VN+XU="
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+        "hash": "sha256-yRM9Pyqxk8JmtrVhHmXTCBPIFoiW4V0ARA30AwdXvQA="
       }
     }
   },
@@ -43,13 +43,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/54edf6af83e72fefa86c2977afdd762b9075101c/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
-  "electron": "44.12.2",
+  "electron": "44.13.3",
   "released": {
-    "at": "2026-12-19T03:06:50.000Z",
+    "at": "2026-12-26T00:39:33.000Z",
     "kind": "published"
   }
 }
