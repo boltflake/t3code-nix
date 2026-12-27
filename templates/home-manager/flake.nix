@@ -53,12 +53,15 @@
 
             programs.t3code-nix = {
               enable = true; # the desktop app and `t3code-nix doctor`
+              providers = [
+                "antigravity"
+                "claude"
+                "codex"
+              ]; # the agents T3 Code bundles (yours on PATH still work)
+              previewBrowser.enable = true; # recommended: HTML previews and recordings (unfree Chrome build, ~290 MB)
 
               # Optional: uncomment what you need. All the options are
               # under "The Home Manager module" in t3code-nix's README.
-              # providers = [ "codex" "claude" ];   # the agents T3 Code bundles (none by default; yours on PATH still work)
-              # excludeProviders = [ "muse" ];      # leave some of that list out
-              # previewBrowser.enable = true;       # recommended: HTML previews and recordings (unfree Chrome build, ~290 MB)
               # telemetry.enable = true;            # send T3 Code's usage data (off by default)
               # channel = "nightly";                # T3 Code nightly (built on your machine)
               # cli.enable = true;                  # the headless `t3` CLI too

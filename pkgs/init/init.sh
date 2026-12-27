@@ -81,7 +81,13 @@ Add T3 Code to it by hand, two additions:
 and, in your nixosSystem's modules:
 
   t3code-nix.nixosModules.default
-  { programs.t3code.enable = true; }
+  {
+    programs.t3code = {
+      enable = true;
+      providers = [ "antigravity" "claude" "codex" ];
+      previewBrowser.enable = true;
+    };
+  }
 
 (with t3code-nix in your outputs' arguments). Then rebuild as you do now.
 EOF
@@ -192,12 +198,11 @@ BRANCH=$branch HOST=$host SAID=$said HEADER=$header REBUILD=$rebuild awk '
   NR == 1 { print header; skiphead = 1; next }
   skiphead && /^#/ { next }
   { skiphead = 0 }
-  /^    # Check this line\./ { skipping = 1; next }
+  /^    # Set this to your NixOS release / { skipping = 1; next }
   skipping && /^    #/ { next }
   { skipping = 0 }
   /^    nixpkgs\.url = "github:NixOS\/nixpkgs\/nixos-unstable";$/ {
     print said
-    print "    # (This flake'"'"'s packages bring their own nixpkgs either way.)"
     print "    nixpkgs.url = \"github:NixOS/nixpkgs/" branch "\";"
     url++; next
   }
@@ -467,7 +472,7 @@ echo
 echo "Next, build your system with it:"
 echo "  $rebuild"
 [ "$fellBack" = 0 ] || echo "(Your host name, ${current:-unknown}, can't be a configuration's name, so it's \`nixos\`.)"
-echo "Providers and the preview browser are opt-in: uncomment \`providers\` and"
-echo "\`previewBrowser.enable\` (recommended) in flake.nix, along with other options."
+echo "Edit \`providers\` or \`previewBrowser.enable\` in flake.nix to change bundled"
+echo "agents or the preview browser, along with other options."
 echo "To go back before rebuilding, delete $dir/flake.nix. After rebuilding, delete it"
 echo "(and flake.lock) and rebuild again, or boot the previous generation."

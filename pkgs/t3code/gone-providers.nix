@@ -2,10 +2,8 @@
 # longer has, by channel: each with the first release without it (`since`,
 # compared with builtins.compareVersions within the channel) and why. That
 # channel's packages from `since` on leave it out, so its smoke test no
-# longer expects that driver. Naming one in `excludeProviders`
-# there is accepted and does nothing (a configuration shared by both
-# channels keeps working); naming it in `providers` is an error that gives
-# the reason (select-providers.nix).
+# longer expects that driver. Naming one in `providers` is an error that
+# gives the reason (select-providers.nix).
 #
 # Add a driver here when a channel's smoke test reports it `gone`; drop it
 # from providers.nix (and provider-names.json) once no channel has it.

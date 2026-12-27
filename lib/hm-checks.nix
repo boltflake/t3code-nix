@@ -207,11 +207,7 @@ let
   serverOnly = ours { server.enable = true; };
   picked = ours {
     enable = true;
-    providers = [
-      "codex"
-      "claude"
-    ];
-    excludeProviders = [ "claude" ];
+    providers = [ "codex" ];
   };
   nightly = ours {
     enable = true;
@@ -325,6 +321,10 @@ let
   updateCheckRemoved = ours {
     enable = true;
     updateCheck.enable = false;
+  };
+  excludeProvidersRemoved = ours {
+    enable = true;
+    excludeProviders = [ "codex" ];
   };
   loupeAlone = ours { loupe.enable = true; };
   nixosOnly =
@@ -580,8 +580,7 @@ in
         "the bundled providers go on PATH at low priority" =
           has withCodex packages.codex
           && builtins.all (p: p.meta.priority or 5 == 10) (installed withCodex "codex");
-        "providers and excludeProviders apply to the app" =
-          map providersOf (installed picked "t3code") == [ [ "codex" ] ];
+        "providers applies to the app" = map providersOf (installed picked "t3code") == [ [ "codex" ] ];
         "the nightly channel installs t3code-nightly and t3-nightly" =
           !(packages ? t3code-nightly)
           || (has nightly packages.t3code-nightly && installed nightly "t3-nightly" != [ ]);
@@ -833,6 +832,8 @@ in
           && browserOf browserOptDefaultTrue "t3" == [ true ]
           && noneFailed browserOptDefaultTrue;
         "updateCheck.enable is a removed option" = failsWith updateCheckRemoved "update notice was removed";
+        "excludeProviders is a removed option" =
+          failsWith excludeProvidersRemoved "excludeProviders was removed";
         "with nixGL the doctor gets the app's usage data and browser settings from before nixGL wraps it" =
           let
             gl = withGL {
@@ -1082,11 +1083,16 @@ in
         && tpl.inputs.home-manager.url == "github:nix-community/home-manager"
         && tpl.inputs.home-manager.inputs.nixpkgs.follows == "nixpkgs"
         && !(tpl.inputs.t3code-nix ? inputs);
-      "it enables T3 Code for the user it names, with providers, browser and telemetry off" =
+      "it enables T3 Code, providers and browser for the user it names, with telemetry off" =
         you.config.programs.t3code-nix.enable
         && you.config.home.username == "you"
-        && you.config.programs.t3code-nix.providers == null
-        && !you.config.programs.t3code-nix.previewBrowser.enable
+        &&
+          you.config.programs.t3code-nix.providers == [
+            "antigravity"
+            "claude"
+            "codex"
+          ]
+        && you.config.programs.t3code-nix.previewBrowser.enable
         && !you.config.programs.t3code-nix.telemetry.enable;
       "the whole configuration evaluates" = lib.hasSuffix ".drv" you.activationPackage.drvPath;
     }) "";

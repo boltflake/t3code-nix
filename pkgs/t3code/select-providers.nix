@@ -1,9 +1,8 @@
-# Turns wrap.nix's `providers` and `excludeProviders` into a list of
-# packages. A provider is named by its t3code driver (providers.nix), by
-# "claude", or by its package name here; a package is taken as it is.
+# Turns wrap.nix's `providers` into a list of packages. A provider is named
+# by its t3code driver (providers.nix), by "claude", or by its package name
+# here; a package is taken as it is.
 # `gone`: drivers this channel's T3 Code no longer has (gone-providers.nix),
-# driver -> why. Excluding one is accepted and does nothing; asking for one
-# is an error with the reason.
+# driver -> why. Asking for one is an error with the reason.
 {
   lib,
   available,
@@ -17,7 +16,6 @@ let
   }
   // lib.mapAttrs' (d: p: lib.nameValuePair (lib.getName p) d) available;
   names = builtins.attrNames available ++ builtins.attrNames aliases;
-  driverOrNull = name: if available ? ${name} then name else aliases.${name} or null;
   # A gone driver by its own name or its package's (provider-names.json).
   goneNames =
     let
@@ -57,24 +55,13 @@ let
     + didYouMean name names
     + " The providers are: ${lib.concatStringsSep ", " (builtins.attrNames available)}."
     + " See the README, \"Agent providers\".";
-  # A name in `excludeProviders`: a gone one is accepted (it matches
-  # nothing).
-  driver =
-    name:
-    if !builtins.isString name then
-      throw "t3code: excludeProviders takes provider names, not packages"
-    else
-      let
-        d = driverOrNull name;
-      in
-      if d != null then d else goneNames.${name} or (throw (unknown name));
   # A name in `providers`: a gone one is an error with its reason.
   wanted =
     name:
-    let
-      d = driverOrNull name;
-    in
-    if d == null && goneNames ? ${name} then throw (goneMessage name) else driver name;
+    if available ? ${name} then
+      name
+    else
+      aliases.${name} or (throw (if goneNames ? ${name} then goneMessage name else unknown name));
 in
 {
   inherit unknown didYouMean goneMessage;
@@ -88,14 +75,6 @@ in
     + " See the README, \"ACP registry agents\".";
 
   select =
-    { providers, excludeProviders }:
-    let
-      excluded = map driver excludeProviders;
-      packages = map (p: if builtins.isString p then available.${wanted p} else p) providers;
-    in
-    # Every exclusion is checked, whether or not anything matches it. A
-    # package of ours counts as its driver, so it can be excluded too.
-    builtins.deepSeq excluded (
-      lib.unique (builtins.filter (p: !builtins.elem (driverOrNull (lib.getName p)) excluded) packages)
-    );
+    { providers }:
+    lib.unique (map (p: if builtins.isString p then available.${wanted p} else p) providers);
 }

@@ -15,11 +15,15 @@ service (see [The server under Home Manager](home-manager.md#the-server-under-ho
 Example:
 
 ```nix
-programs.t3code.server = {
-  enable = true;
-  users = [ "amber" ];
-  lan = true;
-  openFirewall = true;
+programs.t3code = {
+  providers = [ "antigravity" "claude" "codex" ];
+  previewBrowser.enable = true;
+  server = {
+    enable = true;
+    users = [ "amber" ];
+    lan = true;
+    openFirewall = true;
+  };
 };
 # Start at boot and keep running after logout:
 users.users.amber.linger = true;

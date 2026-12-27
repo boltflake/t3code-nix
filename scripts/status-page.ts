@@ -435,11 +435,22 @@ export const siteUrl = (repo: string) => {
 /** The words of the link preview (Open Graph and X's card), with
  * docs/social-card.png as its image; previews need absolute addresses. */
 export const PREVIEW = {
-  title: "Package status · t3code-nix",
-  description: "T3 Code and all agent providers, packaged for Nix within minutes: each package's version, and how soon after upstream's release it reached main.",
+  title: "t3code-nix — T3 Code Nix Flake & Live Package Status",
+  description: "Nix flake & NixOS module for T3 Code and all coding agent providers, auto-updated within minutes: live package versions and delivery times.",
   image: "social-card.png",
   alt: "t3code-nix, Package status: T3 Code and all agent providers, packaged for Nix within minutes",
 };
+
+/** robots.txt pointing crawlers at the site's sitemap. */
+export function robotsTxt(repo: string): string {
+  return `User-agent: *\nAllow: /\n\nSitemap: ${siteUrl(repo)}sitemap.xml\n`;
+}
+
+/** Deterministic sitemap.xml (omits optional lastmod, since live status and
+ * page-text changes don't map cleanly to a single commit timestamp). */
+export function sitemapXml(repo: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>${escape(siteUrl(repo))}</loc>\n  </url>\n</urlset>\n`;
+}
 
 export function html(list: Row[], repo: string, live: Live | null = null, id = "", stable: StableView | null = null, delivery: DeliveryFigure | null = null): string {
   const by = new Map(list.map((r) => [r.name, r]));
@@ -471,6 +482,7 @@ ${ul(c.names, 4).replace('<ul class="pkgs"', '<ul class="pkgs kids"')}
 <meta name="color-scheme" content="light dark">
 <title>${escape(PREVIEW.title)}</title>
 <meta name="description" content="${escape(PREVIEW.description)}">
+<link rel="canonical" href="${escape(site)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="t3code-nix">
 <meta property="og:title" content="${escape(PREVIEW.title)}">
@@ -500,7 +512,7 @@ ${activity(list, live)}${sections}
 <h2 class="sr">About this page</h2>
 <ul class="legend" aria-label="Delivery bands">${legend}</ul>
 <p>Delivery is the time from upstream's release to the commit on <code>main</code>, for each version. The page is rebuilt every hour and on every update run; its data counts as out of date 2 hours after the last check.${live ? ` Last checked against upstream: <time id="checked-exact" datetime="${escape(live.checked)}">${escape(utc(live.checked))}</time>.` : ""}</p>
-<p><a class="hit" href="${repoUrl}">t3code-nix on GitHub</a></p>
+<p>Try with <code>nix run github:${escape(repo)}</code> — <a class="hit" href="${repoUrl}">t3code-nix (T3 Code Nix flake &amp; NixOS module) on GitHub</a>.</p>
 </footer>
 </div>
 <div class="tip" id="tip" aria-hidden="true"></div>

@@ -8,9 +8,9 @@
 //
 // Reads the pins and their history at REF (default HEAD) from git, and the
 // watcher's /health reply and the live job's reads (status-reads.ts) when
-// given. Writes OUT_DIR/index.html, OUT_DIR/status.json, OUT_DIR/live.json,
-// OUT_DIR/social-card.png (the link preview's image) and
-// OUT_DIR/badges/<package>.json, and prints {digest, live, error, deploy,
+// given. Writes OUT_DIR/index.html, OUT_DIR/robots.txt, OUT_DIR/sitemap.xml,
+// OUT_DIR/status.json, OUT_DIR/live.json, OUT_DIR/social-card.png (the link
+// preview's image) and OUT_DIR/badges/<package>.json, and prints {digest, live, error, deploy,
 // fail} as JSON: `live` false when the reads were missing or unusable, with
 // why, and whether to deploy against the live site's status.json (--site;
 // see decide()). The output is deterministic (no generation time; the clock
@@ -24,7 +24,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { git, releaseNotes, tryRun, type Pin, type Released, shownVersion } from "./lib/util.ts";
 import { REPO } from "./ci/gh.ts";
-import { html, KIND, median, PREVIEW } from "./status-page.ts";
+import { html, KIND, median, PREVIEW, robotsTxt, sitemapXml } from "./status-page.ts";
 import { liveView, type OpenIssue, type Run } from "./status-live.ts";
 import { differing, SNAPSHOT } from "./lib/snapshot.ts";
 import { CHANNELS, electronNote, type Channel, type Reader } from "./lib/electron-fallback.ts";
@@ -334,7 +334,11 @@ export function build(out: string, ref = "HEAD", repo = REPO, reads: LiveReads |
   const stable = stableView(ref, reads?.issues ?? null);
   const base = { packages: list, live, stable, delivery: medianDelivery(all) };
   const id = dataId(base);
-  const files: Record<string, string | Buffer> = { "index.html": html(list, repo, live, id, stable, base.delivery) };
+  const files: Record<string, string | Buffer> = {
+    "index.html": html(list, repo, live, id, stable, base.delivery),
+    "robots.txt": robotsTxt(repo),
+    "sitemap.xml": sitemapXml(repo),
+  };
   // The link preview's image, from this checkout like the page's code
   // (scripts/social-card.sh renders it).
   files[PREVIEW.image] = readFileSync(new URL("../docs/social-card.png", import.meta.url));

@@ -643,7 +643,7 @@ let
             "codex"
           ];
         }).override
-          { excludeProviders = [ "codex" ]; };
+          { providers = [ "pi" ]; };
       noBrowser = w.override { withPreviewBrowser = false; };
       # No browser at all: neither browser is needed.
       bare = packages.t3code.override {
@@ -671,12 +671,17 @@ let
           && !forced (packages.t3.override { enableCodex = true; }).drvPath
           && !forced (packages.t3code.override { provders = [ ]; }).drvPath
           && !forced (packages.t3code.override { updateCheck = false; }).drvPath
+          && !forced (packages.t3code.override { excludeProviders = [ ]; }).drvPath
+          && !forced (packages.t3.override { excludeProviders = [ "codex" ]; }).drvPath
           && lib.hasInfix "providers = [" (packages.t3code.unknownArgMessage "t3code" [ "enableClaude" ])
           && lib.hasInfix "README, \"Agent providers\"" (
             packages.t3code.unknownArgMessage "t3code" [ "enableClaude" ]
           )
           && lib.hasInfix "update notice was removed" (
             packages.t3code.unknownArgMessage "t3code" [ "updateCheck" ]
+          )
+          && lib.hasInfix "excludeProviders: removed" (
+            packages.t3code.unknownArgMessage "t3code" [ "excludeProviders" ]
           );
         "withCli is the desktop app's only" = !forced (packages.t3.override { withCli = true; }).drvPath;
         "without the preview browser, the CLI's isn't needed" = forced bare.drvPath;
@@ -699,7 +704,7 @@ let
         grep -q "t3codeLinkPreviewBrowser 0 ${appBrowser}/" ${w}/bin/t3code && ! grep -q "${cliBrowser}" ${w}/bin/t3code \
           || { echo "bin/t3code doesn't use the app's browser in app mode"; exit 1; }
         # A chained override reaches the CLI inside: no codex there.
-        ! grep -q "${packages.codex}/bin" ${chained}/bin/t3 || { echo "an excluded provider is still on bin/t3's PATH"; exit 1; }
+        ! grep -q "${packages.codex}/bin" ${chained}/bin/t3 || { echo "a provider a later override dropped is still on bin/t3's PATH"; exit 1; }
         grep -q "${packages.pi}/bin" ${chained}/bin/t3 || { echo "bin/t3 lacks the chosen provider"; exit 1; }
         # The bundled providers, on the CLI's PATH too.
         for p in ${lib.concatMapStringsSep " " toString w.providers}; do
@@ -736,8 +741,7 @@ let
     );
   fails = value: !(builtins.tryEval (builtins.deepSeq value value)).success;
 
-  # `providers` and `excludeProviders` on the wrapped packages
-  # (pkgs/t3code/select-providers.nix).
+  # `providers` on the wrapped packages (pkgs/t3code/select-providers.nix).
   provider-selection =
     let
       pick = args: map lib.getName (packages.t3.override args).providers;
@@ -832,49 +836,8 @@ let
             packages.claude-code
           ];
         } == [ "claude-code" ];
-      "excludeProviders" =
-        pick {
-          providers = builtins.attrNames t3Drivers;
-          excludeProviders = [
-            "muse"
-            "kiro-cli"
-          ];
-        } == lib.subtractLists [ "muse" "kiro-cli" ] allNames
-        &&
-          pick {
-            excludeProviders = [
-              "muse"
-              "kiro-cli"
-            ];
-          } == [ ];
-      "excludeProviders also removes a provider given as a package" =
-        pick {
-          providers = [
-            packages.codex
-            "pi"
-          ];
-          excludeProviders = [ "codex" ];
-        } == [ "pi" ];
       "a typo is an error" = fails (pick {
         providers = [ "codx" ];
-      });
-      "a typo in excludeProviders is an error" = fails (pick {
-        excludeProviders = [ "gork" ];
-      });
-      "so is one nothing reaches: no providers, or after a match" =
-        fails (pick {
-          providers = [ ];
-          excludeProviders = [ "gork" ];
-        })
-        && fails (pick {
-          providers = [ "codex" ];
-          excludeProviders = [
-            "codex"
-            "gork"
-          ];
-        });
-      "a package in excludeProviders is an error" = fails (pick {
-        excludeProviders = [ packages.grok ];
       });
       # gone-providers.nix: a channel's packages from a driver's `since` on
       # leave it out (the stable set has no nightly packages).
@@ -902,34 +865,21 @@ let
           ]
         )
         && !(packages.t3code.availableProviders ? grok);
-      "excluding a gone driver does nothing; asking for one is an error that says why" =
+      "asking for a gone driver is an error that says why" =
         let
           helper = import ../pkgs/t3code/select-providers.nix {
             inherit lib;
             available = builtins.removeAttrs drivers [ "grok" ];
             gone.grok = "the reason";
           };
-          sel = args: map lib.getName (helper.select ({ excludeProviders = [ ]; } // args));
+          sel = providers: map lib.getName (helper.select { inherit providers; });
           all = builtins.attrNames (builtins.removeAttrs drivers [ "grok" ]);
         in
-        sel {
-          providers = all;
-          excludeProviders = [ "grok" ];
-        } == sel { providers = all; }
-        &&
-          sel {
-            providers = [ "codex" ];
-            excludeProviders = [ "grok" ];
-          } == [ "codex" ]
-        && fails (sel {
-          providers = [ "grok" ];
-        })
-        && fails (sel {
-          providers = [
-            "codex"
-            "grok"
-          ];
-        })
+        fails (sel [ "grok" ])
+        && fails (sel [
+          "codex"
+          "grok"
+        ])
         &&
           helper.goneMessage "grok"
           == ''t3code: "grok" isn't a provider of this T3 Code release: the reason. The providers are: ${lib.concatStringsSep ", " all}. See the README, "Agent providers".'';
@@ -1188,11 +1138,7 @@ let
           null;
       picked = system self.nixosModules.default {
         enable = true;
-        providers = [
-          "codex"
-          "claude"
-        ];
-        excludeProviders = [ "claude-code" ];
+        providers = [ "codex" ];
         cli.enable = true;
       };
       explicitPicked = system self.nixosModules.default {
@@ -1228,7 +1174,7 @@ let
       unwrapped = system self.nixosModules.default {
         enable = true;
         package = packages.t3code-unwrapped;
-        excludeProviders = [ "grok" ];
+        providers = [ "codex" ];
       };
       # acpRuntimes: set, kept from the package, cleared, on another package.
       acpSet = system self.nixosModules.default {
@@ -1583,7 +1529,7 @@ let
         telemetry.enable = lib.mkOptionDefault true;
         previewBrowser.enable = lib.mkOptionDefault true;
       };
-      # Removed option: updateCheck.enable fails in both namespaces.
+      # Removed options: updateCheck.enable and excludeProviders fail in both namespaces.
       updRemovedDirect = system self.nixosModules.default {
         enable = true;
         updateCheck.enable = false;
@@ -1591,6 +1537,14 @@ let
       updRemovedAlias = aliasedSystem {
         enable = true;
         updateCheck.enable = false;
+      };
+      exclRemovedDirect = system self.nixosModules.default {
+        enable = true;
+        excludeProviders = [ "codex" ];
+      };
+      exclRemovedAlias = aliasedSystem {
+        enable = true;
+        excludeProviders = [ "codex" ];
       };
       # The desktop app's port (openFirewall, port).
       portOf = c: name: map (p: p.passthru.port) (installed c name);
@@ -1920,6 +1874,13 @@ let
         && builtins.any (
           a: !a.assertion && lib.hasInfix "update notice was removed" a.message
         ) updRemovedAlias.assertions;
+      "excludeProviders is a removed option in both namespaces" =
+        builtins.any (
+          a: !a.assertion && lib.hasInfix "excludeProviders was removed" a.message
+        ) exclRemovedDirect.assertions
+        && builtins.any (
+          a: !a.assertion && lib.hasInfix "excludeProviders was removed" a.message
+        ) exclRemovedAlias.assertions;
       "the doctor gets the app's and the CLI's usage data and preview browser settings" =
         (doctorOf real).appTelemetry == false
         && (doctorOf real).cliTelemetry == false
@@ -2153,7 +2114,7 @@ let
         );
       "cli.enable installs the CLI package, with its completions" =
         map (p: p.drvPath) (installed nightly "t3-nightly") == [ nightlyCli.drvPath or null ];
-      "providers and excludeProviders pick the app's and the CLI's providers" =
+      "providers picks the app's and the CLI's providers" =
         providersOf picked "t3code" == [ [ "codex" ] ] && providersOf picked "t3" == [ [ "codex" ] ];
       "they override whatever package is" =
         providersOf explicitPicked "t3code" == [ [ "codex" ] ] && !failedAssertion explicitPicked;
@@ -4408,9 +4369,9 @@ let
         # Nix parses it.
         nix-instantiate --parse $etc/flake.nix > /dev/null
         # Everything else is the template's: only its opening comment (5
-        # lines), the comment over the nixpkgs line (8), that line, the
+        # lines), the comment over the nixpkgs line (2), that line, the
         # comment over the configuration (2) and its first line are gone.
-        [ "$(grep -vxFf $etc/flake.nix $tpl | wc -l)" = 17 ] || { echo "more of the template changed"; exit 1; }
+        [ "$(grep -vxFf $etc/flake.nix $tpl | wc -l)" = 11 ] || { echo "more of the template changed"; exit 1; }
         grep -vxFf $tpl $etc/flake.nix > $work/added
         [ "$(wc -l < $work/added)" = 6 ] || { echo "more lines added than expected"; cat $work/added; exit 1; }
 
@@ -4418,6 +4379,8 @@ let
         cp $etc/flake.nix $work/before
         run exists 0
         has 'exists already'
+        has 'providers = [ "antigravity" "claude" "codex" ];'
+        has 'previewBrowser.enable = true;'
         cmp $work/before $etc/flake.nix
 
         # nixos-unstable, from a channel build's version.
@@ -4852,10 +4815,15 @@ let
         tpl.inputs.t3code-nix.url == "github:boltflake/t3code-nix"
         && tpl.inputs.nixpkgs.url == "github:NixOS/nixpkgs/nixos-unstable"
         && !(tpl.inputs.t3code-nix ? inputs);
-      "it imports the user's configuration.nix and enables T3 Code, with providers, browser and telemetry off" =
+      "it imports the user's configuration.nix and enables T3 Code, providers and browser, with telemetry off" =
         host.programs.t3code.enable
-        && host.programs.t3code.providers == null
-        && !host.programs.t3code.previewBrowser.enable
+        &&
+          host.programs.t3code.providers == [
+            "antigravity"
+            "claude"
+            "codex"
+          ]
+        && host.programs.t3code.previewBrowser.enable
         && !host.programs.t3code.telemetry.enable
         && host.fileSystems."/".device == "/dev/sda1";
       "the whole system evaluates" = lib.hasSuffix ".drv" host.system.build.toplevel.drvPath;
