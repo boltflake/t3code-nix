@@ -65,6 +65,12 @@ let
     cli.enable = true;
     telemetry.enable = false;
   };
+  telemetryOn = eval {
+    enable = true;
+    nixpkgs = "stable";
+    cli.enable = true;
+    telemetry.enable = true;
+  };
   firewall = eval {
     enable = true;
     nixpkgs = "stable";
@@ -99,6 +105,10 @@ let
       drvs (installed telemetryOff "t3code") == [ (set.t3code.override { telemetry = false; }).drvPath ]
       && drvs (installed telemetryOff "t3") == [ (stableCli.override { telemetry = false; }).drvPath ]
       && !failedAssertion telemetryOff;
+    "telemetry.enable = true gives the stable set's app and CLI, on" =
+      drvs (installed telemetryOn "t3code") == [ (set.t3code.override { telemetry = true; }).drvPath ]
+      && drvs (installed telemetryOn "t3") == [ (stableCli.override { telemetry = true; }).drvPath ]
+      && !failedAssertion telemetryOn;
     "openFirewall pins the stable set's app and opens its port" =
       drvs (installed firewall "t3code") == [ (set.t3code.override { port = 3773; }).drvPath ]
       && drvs (installed firewall "t3") == [ stableCli.drvPath ]

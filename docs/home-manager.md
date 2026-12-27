@@ -4,8 +4,8 @@
 `homeManagerModules`) provides the NixOS module's single-user options with
 the same names, defaults, and meaning: `enable`, `channel`, `nixpkgs`,
 `providers`, `excludeProviders`, `providersOnPath`, `electron`,
-`acpRuntimes`, `telemetry.enable` ([Usage data](details.md#usage-data)),
-`updateCheck.enable` ([Update notices](details.md#update-notices)),
+`acpRuntimes`, `previewBrowser.enable` ([The preview browser](details.md#the-preview-browser)),
+`telemetry.enable` ([Usage data](details.md#usage-data)),
 `cli.*`, `loupe.enable`, `package`, and `server.*` without `users` and
 `openFirewall`.
 

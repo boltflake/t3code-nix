@@ -57,15 +57,18 @@ up-to-date `tested` checks (`strict_required_status_checks_policy: true`).
 
 **The binary cache.** The update run's cache job runs only once the
 variable `CACHIX_CACHE` (the cache's name) is set, and needs the secret
-`CACHIX_AUTH_TOKEN` to push. When `t3code-unwrapped` runs on nixpkgs'
-Electron, its split `t3code-electron-<version>` runtime
-(`pkgs/t3code/electron.nix`, exposed only as `passthru.electronRuntime` and not
-as a top-level package) is pushed automatically through `t3code-unwrapped`'s
-closure and verified in `manifest-*.json` alongside the allowlisted packages.
-Because its derivation name tracks nixpkgs' Electron version rather than a
-pin in `versions/`, `OWN_BUILDS` in `scripts/lib/nixcache.ts` recognizes
-`t3code-electron-X.Y.Z` as one of our own builds during nixpkgs bumps (while
-still checking that its `electron_N-bin` input is on `cache.nixos.org`).
+`CACHIX_AUTH_TOKEN` to push. `ci/cache-allowlist.json` lists the cached
+latest-channel free packages (`t3code`, `t3`, `t3code-unwrapped`,
+`t3-unwrapped`, `codex`, `fx`, `opencode`, `pi`, `loupe`). When
+`t3code-unwrapped` runs on nixpkgs' Electron, its split
+`t3code-electron-<version>` runtime (`pkgs/t3code/electron.nix`, exposed
+only as `passthru.electronRuntime` and not as a top-level package) is pushed
+automatically through `t3code-unwrapped`'s closure and verified in
+`manifest-*.json` alongside the allowlisted packages. Because its derivation
+name tracks nixpkgs' Electron version rather than a pin in `versions/`,
+`OWN_BUILDS` in `scripts/lib/nixcache.ts` recognizes `t3code-electron-X.Y.Z`
+as one of our own builds during nixpkgs bumps (while still checking that its
+`electron_N-bin` input is on `cache.nixos.org`).
 
 **Security settings.** Turn on, in the repository's Settings under "Advanced
 Security": secret scanning with push protection, private vulnerability
@@ -78,14 +81,19 @@ unit check, already lints the workflows and fails the change.
 The update runs, the hourly health check and the weekly tooling check
 (`tooling.yml`) open issues and close them by themselves; every kind is
 listed in `PROBLEMS` in `scripts/ci/issues.ts`. Closed issues stay closed as
-history — a recurrence opens a new issue. These seven need explaining:
+history — a recurrence opens a new issue. Open issues receive no daily
+reminder comments; an issue is updated only when its details change or when
+it closes. Transient upstream errors (HTTP 5xx, 429, network errors, and
+timeouts) are logged as run-summary `note` observations instead of opening
+`resolve-failed` issues; 4xx errors and malformed replies still open
+`resolve-failed`, and the hourly `update-lag` check alerts if a new upstream
+release stays unlanded for over an hour. These six need explaining:
 
 | Issue | What it means | What to do | It closes when |
 | --- | --- | --- | --- |
 | `bump-waiting` | nixpkgs or the NixOS stable pin hasn't moved on `main` for 14 days | Read what it names | The pin moves on `main` |
 | `downgrade` | Upstream pulled a release, and `main` followed it back | Nothing; it blocks no update | That pin is back at the pulled version or higher |
 | `integrity` | A pin's file changed without a new version | Nothing when the vendor's checksum vouches for the new file, which is then pinned; for grok, which publishes none, check the file, then re-pin it | `main` pins the new file |
-| `guard-review` | A release's help doesn't match the lists in `lib/guard.nix` | Update the lists | A later published run matches |
 | `watcher-auth` | The watcher's GitHub token was refused: reading GitHub, dispatching the update run, or starting `pages.yml` or `health.yml` (opened by the hourly health check) | Rotate the token | Three health checks in a row find the watcher healthy |
 | `watcher-stalled` | `/health` didn't answer, either cron key's state wasn't saved in the last 30 minutes, or a source, the update dispatch, or the hourly start of `pages.yml` or `health.yml` has failed for over 6 hours (a disabled `pages.yml` shows here after 6 hours; a disabled `health.yml` can't report itself, and once the update run re-enables it, the next successful send can clear the error before health reads it. After a rollback to a watcher version without the hourly starts, a start error saved before it stays in `/health` until the next deploy) | Look at the watcher (`/health`, the Worker's logs) | Three health checks in a row find the watcher healthy |
 | `tooling-outdated` | The CI's own tooling has a newer version that nothing else updates (weekly): a GitHub Ubuntu runner image, a Node LTS line, or the pinned actionlint knowing the labels `.github/actionlint.yaml` names | Do what it says, as an ordinary change | The weekly check finds it current |
@@ -115,9 +123,6 @@ without a new version, the updater keeps the old pin. After checking the
 new file, re-pin it on a branch with `node scripts/pin.ts vendor grok` and
 land it like any change.
 
-**`guard-review`.** See [A new command or option in a
-provider](#a-new-command-or-option-in-a-provider) below.
-
 **A T3 Code release fails to build in `asar-patch`.** The desktop app's
 build swaps upstream's reason for its updates being off ("Automatic updates
 are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.") for ours, in
@@ -129,45 +134,6 @@ sentence in upstream's `apps/desktop/src/updates/DesktopUpdates.ts` and put
 it in `pkgs/t3code/desktop.nix`. If it is no longer a plain returned
 string, change `swapReason` in `scripts/asar-patch.ts` to match, or drop
 the swap.
-
-**`update-notice-off`.** A published desktop app was built without the
-[update notice](docs/details.md#update-notices): upstream changed code it checks
-or patches, in the web UI or the main process (its build log and the issue
-say which check or edit didn't match, on which system). The release ships
-anyway, as before the notice. Find the code again in that release's
-`app.asar` (`apps/server/dist/client/assets/`: the sidebar's update button,
-`main-*.js`, and `desktopUpdate.logic-*.js`; or `boot.cjs` and `main.cjs`
-for the shim's hooks), adjust the shapes in `patchSidebar`, `patchTooltip`
-or `applyNotice`, and cut a fixture of the new release into
-`tests/fixtures/update-notice/` beside the others. The issue closes when the
-next publish of that package has it (`on`), or by hand once the fix has
-landed (its branch CI's smoke says `on`).
-
-**`update-feed`.** One of the notice's version files on the site
-(`updates/*.json`, written by `scripts/status.ts`: T3 Code's version and
-the set's bundled-provider pins) is missing, redirects, isn't the file the
-app expects, or has an entry other than `main`'s (T3 Code's version, a
-provider missing or different, or one whose pin or name left `main`)
-once that change has been on `main` for over two hours (for a provider
-still bundled, from the later of its pin's version change and its name's
-addition; for one gone, from its pin's deletion or its name's removal);
-or `main` pins a provider version the app can't compare
-(`scripts/ci/feeds.ts`, in the hourly health run; the issue lists every
-wrong entry). The provider names are `pkgs/t3code/provider-names.json`'s.
-Rebuild the pages
-(`pages.yml`; with `force` when the run says the site is unchanged but the
-file is gone from it); if they deploy and the file is still wrong, check
-`UPDATE_FEEDS` in `scripts/status.ts` against `pkgs/t3code/desktop.nix`'s
-`updateUrl`. A custom domain for the Pages site makes every `github.io` URL
-redirect: then the apps' URL has to move with it. Right after a change that
-adds a version file lands, run `pages.yml` by hand, so the hourly health run
-doesn't find it missing. A forced run that a newer pages run replaced while
-it waited (it shows as cancelled) didn't deploy: start it again. For a
-provider version the app can't compare, rebuilding doesn't help: fix the
-pin (`versions/<name>.json`) if its version is wrong, or, for a real new
-version format, teach `parseLoose` in `pkgs/t3code/update-notice.cjs` (and
-`compareVersions` in `scripts/update.ts`, which the tests keep in step) to
-read it.
 
 **`watcher-auth`.** Make a new GitHub token the same way as the first one.
 Then, in `watcher/` with `CLOUDFLARE_ACCOUNT_ID` set, run
@@ -216,13 +182,15 @@ the checks, the updater and the docs treat it like the others.
 
 1. **Only T3 Code's own providers.** A provider is added when a T3 Code
    release adds a built-in driver for it, never otherwise.
-   `pkgs/t3code/providers.nix` lists exactly those drivers, and the t3
-   smoke test fails when T3 Code has one that isn't there. The package is
-   named after the vendor's program (`claude-code`, `kiro-cli`), and
-   `providers.nix` maps T3 Code's driver name to it. When a channel's
-   T3 Code drops a driver (its smoke test reports it `gone`), list it for
-   that channel in `pkgs/t3code/gone-providers.nix`, with why; remove the
-   provider once no channel has it.
+   `pkgs/t3code/providers.nix` lists the packaged drivers. The `t3-smoke`
+   test (which runs on a full build with all packaged providers and the
+   preview browser) logs any new upstream driver it sees without failing
+   and fails only when a packaged driver is dropped (`driver-gone`). The
+   package is named after the vendor's program (`claude-code`, `kiro-cli`),
+   and `providers.nix` maps T3 Code's driver name to it. When a channel's
+   T3 Code drops a driver (its smoke test reports `driver-gone`), list it
+   for that channel in `pkgs/t3code/gone-providers.nix`, with why; remove
+   the provider once no channel has it.
 2. **The vendor's prebuilt release, as shipped.** No package is built
    from source or from npm (the one build tool compiled is wrap-buddy, for
    opencode). The package installs the vendor's own Linux build
@@ -266,13 +234,14 @@ the checks, the updater and the docs treat it like the others.
 8. **`meta` in full.** `description`, `homepage`, `license`,
    `sourceProvenance`, `platforms` (from the pin) and `mainProgram`. An
    unfree provider is also listed in `pkgs/unfree.nix` and in `UNFREE` in
-   `scripts/lib/packages.ts`.
+   `scripts/lib/packages.ts`; a free provider is added to
+   `ci/cache-allowlist.json` alongside `t3code`, `t3`, and the other free
+   latest-channel packages.
 9. **Documented like the others.** It gets an entry in
    `docs/acceptance-matrix.md` in the same form (version source, asset,
-   checksum, version probe) and a row in the [README](README.md)'s provider table. The
-   README's provider counts change too: "all ten", "the other eight" and
-   the free and unfree counts, also in `templates/default/flake.nix` and
-   `nixos/module.nix`.
+   checksum, version probe) and a row in the [README](README.md)'s provider
+   table. Update the provider and free/unfree counts in [README.md](README.md)
+   and [docs/details.md](docs/details.md).
 
 ### Adding a provider
 
@@ -289,8 +258,9 @@ done):
    `VENDOR_URLS` in `shared/sources.ts`, a resolver in
    `scripts/lib/vendors.ts`, a watcher source in `CRONS` in
    `watcher/src/watcher.ts`, and the first pin from
-   `node scripts/pin.ts vendor <name>`. If T3 Code's update notice checks an
-   npm package for it, also its entry in `NPM` in `scripts/update.ts`.
+   `node scripts/pin.ts vendor <name>`. If upstream T3 Code compares that
+   provider against an npm package, also add its entry to `NPM` in
+   `scripts/update.ts`.
 2. `pkgs/<name>/package.nix`, modelled on a provider of the same kind
    (grok: one static binary; claude-code: one patched binary; pi: a whole
    tree; muse: one static binary with no wrapper): `versions.asset` and
@@ -301,18 +271,18 @@ done):
    go in `lib/guard.nix` (`providerRefused`, `providerHelp`,
    `providerCommands`; a wrapper using `guard.refuse` fails without the
    first two).
-3. `pkgs/default.nix`, `pkgs/unfree.nix` if it's unfree, and its T3 Code
-   driver in `pkgs/t3code/providers.nix`.
+3. `pkgs/default.nix`, `pkgs/unfree.nix` if it's unfree (or
+   `ci/cache-allowlist.json` if it's free), and its T3 Code driver in
+   `pkgs/t3code/providers.nix` (and `pkgs/t3code/provider-names.json`).
 4. In `lib/checks.nix`: `provider-wrappers`' `bins` (fails without it),
-   its switch in `updater-switches`, its help anchors in
-   `provider-commands`, `licences`, and `as-shipped` or `completions` when
-   they apply.
+   its switch in `updater-switches`, `licences`, and `as-shipped` or
+   `completions` when they apply.
 5. The command T3 Code looks for, in `commands` in
    `pkgs/doctor/package.nix`, and its name in `lib/overlay.nix`
    (`candidates`, or `notTopLevel`) and `lib/stable-suite.nix` (all three
    fail until they list it).
 6. Its name on the status page (`scripts/lib/packages.ts`), in
-   `nixos/module.nix`'s provider option, the README's provider list and
+   `lib/module-core.nix`'s provider option, the README's provider list and
    `docs/acceptance-matrix.md`.
 
 ### Companion tools
@@ -327,53 +297,38 @@ rule 6; `loupe` has no self-update) and touch `pkgs/default.nix`,
 `lib/overlay.nix`, `lib/stable-suite.nix`, `lib/checks.nix` (`licences`,
 smoke check, `module-eval`), `lib/module-core.nix` / `nixos/module.nix` /
 `home-manager/module.nix` (plus `lib/hm-checks.nix` and
-`lib/stable-module-eval.nix`), `ci/cache-allowlist.json` if free,
+`lib/stable-module-eval.nix`), `ci/cache-allowlist.json` if free (alongside `t3code`, `t3`, and the other free latest-channel packages),
 `scripts/lib/packages.ts` (`TOOLS`) and `scripts/status-page.ts`, and docs
 (`README.md`, `docs/acceptance-matrix.md`, `docs/details.md`,
 `docs/home-manager.md`, templates).
 
 ### A new command or option in a provider
 
-The update guards depend on lists in `lib/guard.nix`, and three checks
-compare those lists with each release's help. None of them holds a
-release: a mismatch opens a `guard-review` issue for that package once the
-release is published. Branch CI fails on a mismatch only when the commit
-changes `lib/guard.nix`. That way a wrong edit to the lists can't land, and
-an issue already open on `main` doesn't block other changes. (A change to
-the checks themselves in `lib/checks.nix` is covered by their self-tests.)
+The update guards depend on lists in `lib/guard.nix`. Those lists are
+reviewed by hand when reading a provider or `t3` release (no automated drift
+check compares them against `--help`), and `update-guards` (along with
+`guard-environment`) tests on every release that the refused commands stay
+refused and allowed commands still run.
 
-If the two t3 channels disagree about an option (one has turned a value
-option into a flag, say), the list can't be right for both. Leave the
-issue open until they agree.
+- **`t3` (`refuseT3`):** `t3ValueFlags`, `t3BooleanWords`,
+  `t3ConnectSubcommands`, and `t3ConnectRefused`. If a release adds a value
+  option or a `t3 connect` subcommand, update those lists; any new command
+  that installs upstream's own `t3` or service should be refused in
+  `refuseT3` (or `t3ConnectRefused` under `connect`).
+- **`codex` (`refuseCodex`):** `codexRefused`, `codexAllowed`,
+  `codexShortFlags`, `codexHiddenCommands`, `codexValueOptions`,
+  `codexMultiOptions`, and `codexCommands`. Commands under `app-server
+  daemon` and `remote-control` are refused by default until listed in
+  `codexAllowed`.
+- **Other providers (`refuse`):** `providerRefused`, `providerHelp`,
+  `providerCommands`, and `refusedOptions`. The guard lets a line starting
+  with a listed command in `providerCommands` through whatever follows
+  (`claude plugin install x`), so read what a new command does first: if it
+  installs or updates the provider, add it to `providerRefused`; otherwise
+  add it to `providerCommands`.
 
-- `t3-guard-flags`: every command `t3` lists at any depth
-  (`auth pairing create`), the options that take a value, and the words a
-  boolean option takes (a name only one channel lists is fine). For a new
-  command, read what it does in the bundle: if it installs upstream's own
-  `t3` or service, refuse it in `refuseT3`; then add it to `t3Commands`.
-  A `connect` subcommand goes in `t3ConnectSubcommands` if it's safe or
-  `t3ConnectRefused` if it installs, not in `t3Commands` (which lists
-  both).
-- `codex-guard-flags`: codex's top-level commands, its hidden ones, and the
-  options that take one value or several, at the top level and under
-  `app-server`, `app-server daemon` and `remote-control`, and its short
-  flags there and on every installer command (`codexShortFlags`). A new
-  command under `app-server daemon` or `remote-control` is refused until it
-  is reviewed: list it in `codexAllowed` if it's safe, or in
-  `codexInstallers` if it installs codex (it stays refused).
-- `provider-commands`: the other providers' top-level commands
-  (`providerCommands`). The guard lets a line that starts with a listed
-  command through whatever follows (`claude plugin install x`), so read
-  what a new one does first: if it installs or updates the provider,
-  refuse it in its package; otherwise add it.
-
-Commands left out of a help aren't compared; read the bundle for those.
-
-Each issue says in plain words what changed, what could go wrong and how
-to fix it (`scripts/ci/guard-issue.ts`, one text per kind of item the
-checks note), and its title follows what it lists: `<package>: new command
-not checked yet`, say, or `<package>: 3 things to check`. A new kind of
-note needs its text there first.
+Add regression cases to `update-guards` in `lib/checks.nix` whenever you
+update a guard list.
 
 **codex's daemon records.** The doctor's check for codex's background
 server and update loop follows how codex records them

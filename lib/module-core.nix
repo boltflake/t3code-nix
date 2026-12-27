@@ -42,7 +42,7 @@ in
         lib.types.addCheck lib.types.str (p: builtins.match pattern p != null) // { inherit description; };
     in
     {
-      enable = lib.mkEnableOption "T3 Code with the providers it supports";
+      enable = lib.mkEnableOption "T3 Code, with the providers you list in `providers`";
 
       nixpkgs = lib.mkOption {
         type = lib.types.enum [
@@ -89,14 +89,12 @@ in
           `claudeAgent` or `claude`, `cursor`, `fx`, `kiro`, `muse`,
           `opencode`, `antigravity`, `pi`) or this flake's package name
           (`claude-code`, `cursor-agent`, `kiro-cli`). `null` keeps the
-          package's own set: all nine for `t3code`, the four free ones for
-          `t3code-free`. A misspelt name fails the build with the nearest
-          match. T3 Code dropped `grok` in 0.1.14 (and nightlies from
-          0.1.14-nightly.20261201.5530 on); asking for it there is an error
-          and excluding it does nothing. Applies as an override of
-          `package` (and of the CLI), so
-          `package` must be one of this flake's `t3code*` or `t3*` packages
-          with providers.
+          package's own set: none for this flake's packages. A misspelt name
+          fails the build with the nearest match. T3 Code dropped `grok` in
+          0.1.14 (and nightlies from 0.1.14-nightly.20261201.5530 on); asking
+          for it there is an error and excluding it does nothing. Applies as
+          an override of `package` (and of the CLI), so `package` must be one
+          of this flake's `t3code*` or `t3*` packages with providers.
         '';
       };
 
@@ -105,8 +103,9 @@ in
         default = [ ];
         example = [ "muse" ];
         description = ''
-          Providers to leave out, named as for `providers`. Applies the same
-          way, after `providers`.
+          Providers to leave out of the `providers` list, named as for
+          `providers`. Applies the same way, after `providers`; on its own
+          (with `providers` unset) it bundles nothing.
         '';
       };
 
@@ -146,41 +145,41 @@ in
         '';
       };
 
-      telemetry.enable = lib.mkOption {
+      previewBrowser.enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        example = false;
+        default = false;
+        example = true;
         description = ''
-          Whether T3 Code sends its usage data: product usage events and
-          T3 Connect relay connection traces, from the desktop app and the
-          server (upstream's docs/user/telemetry.md). `false` starts the app,
-          the CLI and the server with `T3CODE_TELEMETRY_ENABLED=false` unless
-          the environment already sets it to something; `true` keeps the
-          package's own setting (on, unless overridden with
-          `telemetry = false`). It doesn't touch OpenTelemetry export to
-          endpoints you configure. Applies as an override of `package`, and the
-          CLI and server get the same. Running programs keep their setting
-          until they restart. See the README, "Usage data".
+          Whether to bundle the release's pinned `chrome-headless-shell` for
+          HTML previews, screenshots and recordings, for the app and the CLI
+          and server alike. Recommended for everyone; it is unfree (Google
+          Chrome terms) and about 290 MB (400 MB for `t3`), which is why it
+          isn't the default. Without it T3 Code downloads its own copy on
+          first use, which can't start on NixOS without `nix-ld`. Left unset
+          (or set below `mkDefault`), an explicitly given `package` keeps its
+          own setting; set with `mkDefault` or stronger to override `package`.
+          Applies as an override of `package`, and the CLI and server get the
+          same. See the README, "The preview browser".
         '';
       };
 
-      updateCheck.enable = lib.mkOption {
+      telemetry.enable = lib.mkOption {
         type = lib.types.bool;
-        default = true;
-        example = false;
+        default = false;
+        example = true;
         description = ''
-          Whether the desktop app checks t3code-nix for a newer T3 Code and
-          newer versions of the providers it bundles: then its sidebar's update
-          icon shows, and clicking it lists them and says how to get them
-          (update t3code-nix and rebuild your system). It fetches one small
-          file from t3code-nix's site (boltflake.github.io) at start and every
-          4 hours, with no ID or version sent. `false` starts the app with
-          `T3CODE_NIX_UPDATE_URL` and `T3CODE_NIX_PROVIDERS` set blank, over
-          any value it inherits: no check, and the icon only for updates
-          upstream offers itself (a self-updating server, a provider installed
-          outside Nix). Desktop
-          app only; the CLI and the server don't check. Applies as an
-          override of `package`. See the README, "Update notices".
+          Whether T3 Code sends its usage data: product usage events and
+          T3 Connect relay connection traces, from the app, the CLI and the
+          server (upstream's docs/user/telemetry.md). Off by default: `true`
+          sends T3 Code's usage data from the app, the CLI and the server;
+          `false` starts them with `T3CODE_TELEMETRY_ENABLED=false` unless
+          the environment already holds a non-blank value. Left unset (or set
+          below `mkDefault`), an explicitly given `package` keeps its own
+          setting; set with `mkDefault` or stronger to override `package`. It
+          doesn't touch OpenTelemetry export to endpoints you configure.
+          Applies as an override of `package`, and the CLI and server get the
+          same. Running programs keep their setting until they restart. See
+          the README, "Usage data".
         '';
       };
 
@@ -364,11 +363,13 @@ in
         description = ''
           The T3 Code package to install; `providers` and `excludeProviders`
           apply to it as an override. The default is the t3code-nix
-          flake's own `t3code`: built on the flake's pinned nixpkgs, with
-          exactly its bundled unfree packages allowed, and the build whose
-          free parts the binary cache holds. Other choices: the flake's
-          `t3code-free` or `t3`, an `.override { … }` of one of them, or
-          `pkgs.t3code` through the flake's overlay, which builds on ${text "this system's nixpkgs" "your Home Manager's nixpkgs"} and follows its `allowUnfree`. The overlay's
+          flake's own `t3code`: built on the flake's pinned nixpkgs, with no
+          providers and no preview browser by default, 100% free and in the
+          binary cache (when you opt into unfree providers or the preview
+          browser, the flake's nixpkgs allows exactly its bundled unfree
+          packages). Other choices: the flake's `t3`, an `.override { … }` of
+          one of them, or `pkgs.t3code` through the flake's overlay, which
+          builds on ${text "this system's nixpkgs" "your Home Manager's nixpkgs"} and follows its `allowUnfree`. The overlay's
           `pkgs.t3code` has its own `t3` (`withCli`); with `cli.enable` or the
           server, the module's `t3` is installed at high priority over it. For
           nightly, set `channel` instead, which also picks the CLI.${text "" " With Home Manager's nixGL set up (`targets.genericLinux.nixGL`), a desktop app is run through it."}
@@ -394,6 +395,10 @@ in
       # The desktop app's port, pinned (T3CODE_PORT) for a port opened in the
       # firewall (the NixOS module's openFirewall); null: upstream's scan.
       appPort ? null,
+      # Whether the user explicitly set telemetry.enable / previewBrowser.enable
+      # (highestPrio < 1500), so unset leaves an explicitly given package as it is.
+      telemetrySet ? false,
+      previewBrowserSet ? false,
       # What the app is installed as (Home Manager: through nixGL).
       wrapApp ? (p: p),
       # More for the doctor: which module installed it.
@@ -406,7 +411,8 @@ in
       # so; until then the defaults resolve to it, so evaluation gets that far).
       nightly = cfg.channel == "nightly" && !onStable;
 
-      # `providers`, `excludeProviders` and `acpRuntimes`, as an override of a
+      # `providers`, `excludeProviders`, `acpRuntimes`, `electron`,
+      # `telemetry.enable` and `previewBrowser.enable`, as an override of a
       # wrapped package (pkgs/t3code/wrap.nix): only what was set, so defaults
       # stay the package's.
       selection =
@@ -414,8 +420,8 @@ in
         // lib.optionalAttrs (cfg.excludeProviders != [ ]) { inherit (cfg) excludeProviders; }
         // lib.optionalAttrs (cfg.acpRuntimes != null) { inherit (cfg) acpRuntimes; }
         // lib.optionalAttrs (cfg.electron != null) { inherit (cfg) electron; }
-        // lib.optionalAttrs (!cfg.telemetry.enable) { telemetry = false; }
-        // lib.optionalAttrs (!cfg.updateCheck.enable) { updateCheck = false; }
+        // lib.optionalAttrs telemetrySet { telemetry = cfg.telemetry.enable; }
+        // lib.optionalAttrs previewBrowserSet { withPreviewBrowser = cfg.previewBrowser.enable; }
         // lib.optionalAttrs (appPort != null) { port = appPort; };
       canSelect = p: p ? override && p ? passthru.providers;
       # acpRuntimes needs a wrapper that has it (a t3code-nix from before it
@@ -426,11 +432,10 @@ in
       # telemetry needs a wrapper that has it (a t3code-nix from before it
       # doesn't); without, it's left out here and the assertion below says so.
       canTelemetry = p: canSelect p && p ? passthru.telemetry;
+      # previewBrowser needs a wrapper that has it.
+      canBrowser = p: canSelect p && p ? passthru.previewBrowser;
       # port needs this flake's desktop app from a t3code-nix that has it.
       canPort = p: canElectron p && p ? passthru.port;
-      # updateCheck too, and a desktop app with the update notice.
-      canUpdateCheck =
-        p: canElectron p && p ? passthru.updateCheck && (p.passthru.updateUrl or null) != null;
 
       srv = cfg.server;
       # systemd expands `%` specifiers in Environment=: a value meant as it is
@@ -460,8 +465,8 @@ in
               lib.optional (!canRuntimes cfg.package) "acpRuntimes"
               ++ lib.optional (!canElectron cfg.package) "electron"
               ++ lib.optional (!canTelemetry cfg.package) "telemetry"
+              ++ lib.optional (!canBrowser cfg.package) "withPreviewBrowser"
               ++ lib.optional (!canPort cfg.package) "port"
-              ++ lib.optional (!canUpdateCheck cfg.package) "updateCheck"
             )
           )
         else
@@ -470,10 +475,10 @@ in
       # doctor reads it on a server-only host too.
       installedApp = if cfg.enable then wrapApp app else app;
       # The CLI bundles what the app bundles: its providers, its ACP runtimes
-      # and, if it has one, its preview browser; and it has the app's usage
-      # data setting (off when telemetry.enable is, as for a server without
-      # the app). With a package of another kind, the full CLI, with
-      # telemetry.enable's.
+      # and, if it has one (or previewBrowser.enable is set), its preview
+      # browser; and it follows telemetry.enable (or the app's own setting
+      # when unset). With a package of another kind, the default CLI (no
+      # providers), with telemetry.enable's and previewBrowser.enable's.
       cli =
         let
           base = ours.${if nightly then "t3-nightly" else "t3"};
@@ -482,18 +487,23 @@ in
           base.override {
             inherit (app) providers;
             acpRuntimes = app.passthru.acpRuntimes or [ ];
-            withPreviewBrowser = app.passthru.previewBrowser or null != null;
-            telemetry = cfg.telemetry.enable && (app.passthru.telemetry or true);
+            withPreviewBrowser =
+              if previewBrowserSet then
+                cfg.previewBrowser.enable
+              else
+                (app.passthru.previewBrowser or null) != null;
+            telemetry = if telemetrySet then cfg.telemetry.enable else app.passthru.telemetry or false;
             inherit (cfg.cli) allowUpstreamService;
           }
         else
           base.override {
-            telemetry = cfg.telemetry.enable;
+            telemetry = if telemetrySet then cfg.telemetry.enable else false;
+            withPreviewBrowser = if previewBrowserSet then cfg.previewBrowser.enable else false;
             inherit (cfg.cli) allowUpstreamService;
           };
       # The providers bundled by what the module installs: the app, or the CLI
-      # (the server's, or cli.enable's), which is the full t3 when the app is a
-      # package of another kind.
+      # (the server's, or cli.enable's), which bundles no providers when the
+      # app is a package of another kind.
       bundled = lib.unique (
         lib.optionals cfg.enable (app.providers or [ ])
         ++ lib.optionals (srv.enable || cfg.cli.enable) (cli.providers or [ ])
@@ -523,10 +533,16 @@ in
           module = kind;
           # From the app before nixGL wraps it; none without the app.
           appTelemetry = if cfg.enable then app.passthru.telemetry or null else "none";
+          appBrowser =
+            if cfg.enable then
+              if app ? passthru.previewBrowser then app.passthru.previewBrowser != null else null
+            else
+              "none";
           appInstalled = cfg.enable;
           # (A store path given as a string has no outPath: compared as one.)
           appInner = if toString installedApp == toString app then null else app;
           cliTelemetry = cli.passthru.telemetry or null;
+          cliBrowser = if cli ? passthru.previewBrowser then cli.passthru.previewBrowser != null else null;
         }
         // doctorArgs
       );
@@ -549,16 +565,16 @@ in
             removeAttrs selection [
               "telemetry"
               "port"
-              "updateCheck"
+              "withPreviewBrowser"
             ] == { }
             || canSelect cfg.package;
-          message = "${ns}: providers, excludeProviders and acpRuntimes need a package from this flake with providers (t3code, t3code-nightly, t3code-free, t3 …), not ${
+          message = "${ns}: providers, excludeProviders and acpRuntimes need a package from this flake with providers (t3code, t3code-nightly, t3 …), not ${
             cfg.package.name or "this package"
           }; or leave them unset and set them with .override.";
         }
         {
           assertion = cfg.electron == null || canElectron cfg.package;
-          message = "${ns}: electron needs this flake's desktop app (t3code, t3code-nightly, t3code-free or an .override of one), not ${
+          message = "${ns}: electron needs this flake's desktop app (t3code, t3code-nightly or an .override of one), not ${
             cfg.package.name or "this package"
           }; or leave it unset and use .override { electron = …; }.";
         }
@@ -570,16 +586,18 @@ in
         }
         {
           # The app's only: the CLI and the server take it either way.
-          assertion = cfg.telemetry.enable || !cfg.enable || canTelemetry cfg.package;
-          message = "${ns}: telemetry.enable = false needs a package from a t3code-nix that has it (t3code, t3code-nightly, t3code-free, t3 … or an .override of one), not ${
+          assertion = !telemetrySet || cfg.telemetry.enable || !cfg.enable || canTelemetry cfg.package;
+          message = "${ns}: telemetry.enable = false needs a package from a t3code-nix that has it (t3code, t3code-nightly, t3 … or an .override of one), not ${
             cfg.package.name or "this package"
           }; or set T3CODE_TELEMETRY_ENABLED=false in its environment yourself.";
         }
         {
-          assertion = cfg.updateCheck.enable || !cfg.enable || canUpdateCheck cfg.package;
-          message = "${ns}: updateCheck.enable = false needs this flake's desktop app from a t3code-nix that has it (t3code, t3code-nightly, t3code-free … or an .override of one), not ${
+          # The app's only: the CLI and the server take it either way.
+          assertion =
+            !previewBrowserSet || !cfg.previewBrowser.enable || !cfg.enable || canBrowser cfg.package;
+          message = "${ns}: previewBrowser.enable needs a package from this flake with providers (t3code, t3code-nightly, t3 … or an .override of one), not ${
             cfg.package.name or "this package"
-          }.";
+          }; or leave it unset and use .override { withPreviewBrowser = true; }.";
         }
       ];
       serverAssertions = [

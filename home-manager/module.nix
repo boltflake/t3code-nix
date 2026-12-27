@@ -46,6 +46,8 @@ let
       ;
     kind = "home-manager";
     tailscale = if osTailscale then osConfig.services.tailscale.package else null;
+    telemetrySet = options.programs.t3code-nix.telemetry.enable.highestPrio < 1500;
+    previewBrowserSet = options.programs.t3code-nix.previewBrowser.enable.highestPrio < 1500;
     doctorArgs = {
       nixosModule = ourNixos;
       asNixosModule = onNixos;
@@ -125,6 +127,15 @@ let
 in
 {
   _file = ./module.nix;
+
+  imports = [
+    (lib.mkRemovedOptionModule [
+      "programs"
+      "t3code-nix"
+      "updateCheck"
+      "enable"
+    ] "The desktop app's update notice was removed; it no longer checks t3code-nix.")
+  ];
 
   options.programs.t3code-nix = shared // {
     server = shared.server // {

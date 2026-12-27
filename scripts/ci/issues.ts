@@ -9,15 +9,13 @@
 // stay closed as history. The body also records the version and detail it's
 // about, and for watcher issues a count of healthy checks.
 //   new problem      open an issue
-//   same again       nothing, except one reminder comment a day (a new version
-//                    with the same detail updates the body and metadata quietly)
+//   same again       nothing (a new version with the same detail updates the
+//                    body and metadata quietly)
 //   changed problem  a comment (different detail; names the version if it moved)
 //   recovery         close with a comment, only on positive evidence that
 //                    proves the fix; errors and skipped checks are "unknown"
 //   recurrence       open a new issue, unless this run read upstream before
 //                    the previous one was closed (meta.seen or closed_at)
-// A guard-review's title, body and comments say what the guard checks found
-// in plain words (guard-issue.ts), and its title follows what it lists.
 //
 // --run-ok: the run had no infrastructure failure (closes update-failed).
 // --moved: main moved past the checkout this run tested; drop stale base
@@ -36,19 +34,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { ALL, compareVersions, type Observation } from "../update.ts";
 import { client, type Client, type Issue } from "./gh.ts";
-import * as guard from "./guard-issue.ts";
 import { inline, shown } from "./markdown.ts";
 
 export const PROBLEMS = new Set(["test-failed", "combination-failed", "integrity", "no-match", "env-broken",
   "nondeterministic", "update-failed", "latest-mismatch", "resolve-failed", "tag-mismatch",
-  "watcher-stalled", "watcher-auth", "update-lag", "guard-review", "bump-waiting",
+  "watcher-stalled", "watcher-auth", "update-lag", "bump-waiting",
   "stable-behind", "stable-broken", "stable-unfetchable", "electron-fallback", "downgrade",
   // The project's own CI tooling (tooling.ts, weekly).
-  "tooling-outdated",
-  // The desktop app's update notice: its version file on the site is wrong
-  // or unreachable (health), or a published build came out without the
-  // notice (publish; upstream's built app changed shape, asar-patch.ts).
-  "update-feed", "update-notice-off"]);
+  "tooling-outdated"]);
 
 // Positive evidence: the problem kinds an observation closes, and the fields
 // that must match. Evidence only closes what it proves. A resolver `pass`
@@ -91,8 +84,6 @@ export const CLOSES: Record<string, Rule | Rule[]> = {
   "tag-ok": { kinds: new Set(["tag-mismatch"]), match: [] },
   "watcher-healthy": { kinds: new Set(["watcher-stalled", "watcher-auth"]), match: [] },
   "lag-ok": { kinds: new Set(["update-lag"]), match: ["package"] },
-  // A published set whose guard checks noted nothing for the package.
-  "guard-reviewed": { kinds: new Set(["guard-review"]), match: ["package"] },
   // NixOS stable: the snapshot equals main's pins (publish, or resolve's
   // file comparison); a complete pass of main's stable set on both systems;
   // every download the snapshot pins answered.
@@ -104,25 +95,20 @@ export const CLOSES: Record<string, Rule | Rule[]> = {
   "electron-ok": { kinds: new Set(["electron-fallback"]), match: ["package"] },
   // The item (runner-image, nodejs, actionlint-labels) is current again.
   "tooling-ok": { kinds: new Set(["tooling-outdated"]), match: ["package"] },
-  // The version file answered as the app reads it, with main's version.
-  "update-feed-ok": { kinds: new Set(["update-feed"]), match: ["package", "channel"] },
-  // A published build of that package and set has the notice again.
-  "update-notice-on": { kinds: new Set(["update-notice-off"]), match: ["package", "channel"] },
 };
 // A resolver `pass` closes test failures of its package too (see above).
 const CLOSED_BY_PASS = new Set(["test-failed", "combination-failed"]);
 // Issue kinds about one package; only these close when the package is gone.
 const PACKAGE_SCOPED = new Set(["test-failed", "combination-failed", "integrity", "latest-mismatch", "resolve-failed", "update-lag",
-  "guard-review", "no-match", "bump-waiting", "downgrade", "update-feed", "update-notice-off"]);
+  "no-match", "bump-waiting", "downgrade"]);
 // Retired issue kinds: never opened again, closed if any linger open.
-const RETIRED_KINDS = new Set(["browser-waiting", "browser-failed"]);
+export const RETIRED_KINDS = new Set(["browser-waiting", "browser-failed", "update-notice-off", "update-feed", "guard-review"]);
 // Valid inputs that aren't packages in versions/.
 const NON_PACKAGE_INPUTS = new Set(["nixpkgs", "t3code-releases"]);
 const WATCHER = new Set(["watcher-stalled", "watcher-auth"]);
 // About the run itself, not about what it read upstream.
 const RUN_SCOPED = new Set(["update-failed"]);
 export const WATCHER_CLEAN_CHECKS = 3;
-const REMIND_AFTER_MS = 24 * 60 * 60 * 1000;
 const META = /<!-- t3code-nix: (\{.*?\}) -->/s;
 
 interface Meta {
@@ -130,7 +116,6 @@ interface Meta {
   version: string | null;
   detail: string;
   clean: number;
-  reminded: string | null;
   /** When the latest run that reported or closed it read upstream, or null. */
   seen: string | null;
   /** A downgrade's last move (`version` is the tracked, pulled version). */
@@ -187,13 +172,14 @@ export const metaOf = (i: Issue): Meta | null => {
     const ok = str(raw?.key) && raw.key.split("/").length === 3
       && (raw.version === null || str(raw.version))
       && (raw.detail == null || str(raw.detail))
-      && (raw.reminded == null || (str(raw.reminded) && !Number.isNaN(Date.parse(raw.reminded))))
       && (raw.clean == null || (Number.isInteger(raw.clean) && raw.clean >= 0 && raw.clean <= WATCHER_CLEAN_CHECKS))
       && (raw.seen == null || (str(raw.seen) && !Number.isNaN(Date.parse(raw.seen))))
       && (raw.from == null || str(raw.from)) && (raw.to == null || str(raw.to));
-    // Only known, checked fields are kept (a downgrade's move only when set).
+    // Only known, checked fields are kept (a downgrade's move only when set;
+    // legacy `reminded` keys in older issue bodies are ignored and dropped on
+    // the next edit).
     if (ok) {
-      return { key: raw.key, version: raw.version, detail: raw.detail ?? "", clean: raw.clean ?? 0, reminded: raw.reminded ?? null, seen: raw.seen ?? null,
+      return { key: raw.key, version: raw.version, detail: raw.detail ?? "", clean: raw.clean ?? 0, seen: raw.seen ?? null,
         ...(raw.from != null ? { from: raw.from } : {}), ...(raw.to != null ? { to: raw.to } : {}) };
     }
   } catch { /* fall through */ }
@@ -210,29 +196,14 @@ export const DETAIL_MAX = 2000;
 // A detail is shown in code (markdown.ts), so Markdown and @mentions in
 // upstream's text do nothing.
 
-/** What some kinds of issue mean, in their body. */
-const EXPLAINED: Record<string, string> = {
-  "update-notice-off": "This release was published without the desktop app's update notice (README, \"Update notices\"): "
-    + "its built app (web UI or main process) no longer fits the checks and edits in `scripts/asar-patch.ts` (above: which one, per system). It ships anyway, as "
-    + "before the notice. MAINTAINING.md, `update-notice-off`, says how to fix it; this closes with the next publish that has it.",
-  "update-feed": "The desktop app reads this file to learn of a newer T3 Code and newer versions of the providers it bundles (README, \"Update notices\"); "
-    + "until it answers with main's versions, the apps don't hear of them. MAINTAINING.md, `update-feed`, says what to check.",
-};
-
-/** An issue's body. A guard-review's names the run that found what it
- * lists. */
-function render(o: Observation, meta: Meta, runUrl = ""): string {
+/** An issue's body. */
+function render(o: Observation, meta: Meta): string {
   if (o.kind === "downgrade") return renderDowngrade(o, meta);
-  if (o.kind === "guard-review") {
-    return [`<!-- t3code-nix: ${sorted(meta)} -->`, guard.body(o.package ?? "-", meta.version, o.detail ?? "", runUrl)].join("\n");
-  }
   let who = o.package ?? "all packages";
   if (o.channel) who += ` (${o.channel})`;
   return [`<!-- t3code-nix: ${sorted(meta)} -->`,
     `**${o.kind}** for ${who}${o.version ? `, version ${inline(o.version)}` : ""}`, "", shown(o.detail ?? ""), "",
-    ...(EXPLAINED[o.kind] ? [EXPLAINED[o.kind], ""] : []),
     o.kind === "tooling-outdated" ? "Opened and closed by t3code-nix's weekly tooling check."
-      : o.kind === "update-feed" ? "Opened and closed by t3code-nix's hourly health check."
       : "Opened and closed by t3code-nix's update workflow."].join("\n");
 }
 /** A downgrade's body: the move, the version it waits for, what to expect. */
@@ -247,7 +218,6 @@ function renderDowngrade(o: Observation, meta: Meta): string {
 }
 const title = (o: Observation, meta?: Meta) => o.kind === "downgrade"
   ? `downgrade: ${o.package ?? "all"} (${meta?.version ?? o.from ?? o.version} pulled)`
-  : o.kind === "guard-review" ? guard.title(o.package ?? "-", o.detail ?? "")
   : `${o.kind}: ${o.package ?? "all"}${o.channel ? ` (${o.channel})` : ""}`;
 /** Whether a pin at `at` (its `pass`) is back from a downgrade: at or above
  * the tracked version, or not orderable against it but above the last
@@ -264,8 +234,8 @@ const tracked = (old: string | null, pulled: string) => old === null || compareV
 // A function, not a replacement string: `$&` and the like in a detail stay.
 const withMeta = (body: string, meta: Meta) => body.replace(META, () => `<!-- t3code-nix: ${sorted(meta)} -->`);
 const RUN_TRAILER = /\n\n(?:First seen in ([^\n]+)(?:\nLatest seen in ([^\n]+))?|Latest seen in ([^\n]+))$/;
-/** Keep a non-guard issue's original run link on re-render, and add the latest
- * run's link when it differs so silent version bumps still point to a run. */
+/** Keep an issue's original run link on re-render, and add the latest run's
+ * link when it differs so silent version bumps still point to a run. */
 const withRunTrailer = (rendered: string, oldBody: string, runUrl: string) => {
   const m = RUN_TRAILER.exec(oldBody);
   const first = m?.[1] ?? "";
@@ -274,18 +244,14 @@ const withRunTrailer = (rendered: string, oldBody: string, runUrl: string) => {
   return latest ? `${rendered}\n\nLatest seen in ${latest}` : rendered;
 };
 
-export async function apply(observations: Observation[], gh: Client, now: Date, runUrl = "", packages: Set<string> | null = null,
+export async function apply(observations: Observation[], gh: Client, _now: Date, runUrl = "", packages: Set<string> | null = null,
   seenAt: string | null = null) {
   // When this run read upstream; an earlier reading never changes an issue
   // (see the top).
   const seen = seenAt !== null && Number.isFinite(Date.parse(seenAt)) ? new Date(Date.parse(seenAt)).toISOString() : null;
   const counts = (meta: Meta) => seen === null || meta.seen === null || Date.parse(seen) >= Date.parse(meta.seen);
   const newest = (meta: Meta) => (seen !== null && counts(meta) ? seen : meta.seen);
-  // A guard-review's detail is put in one form and cut between its items, so
-  // the same items always keep the same ones.
-  const cut = (o: Observation, text: string, max: number) =>
-    (o.kind === "guard-review" ? guard.clip(guard.canonical(text), max) : text.slice(0, max));
-  observations = observations.map((o) => ({ ...o, detail: cut(o, o.detail ?? "", DETAIL_MAX) }));
+  observations = observations.map((o) => ({ ...o, detail: (o.detail ?? "").slice(0, DETAIL_MAX) }));
   // At most one open issue per key; closed ones stay closed as history (the
   // newest closed one still guards against stale runs). Should two open ones
   // share a key (a hand-edited body fixed after a replacement was opened), the
@@ -319,17 +285,15 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     await gh.comment(issue.number, `Closing: a duplicate of #${kept.number}, which tracks this now.`);
     await gh.editIssue(issue.number, { state: "closed" });
   }
-  const stamp = now.toISOString();
   // The run's link after the note; on its own line after a code block.
   const say = (text: string) => (runUrl ? `${text}${text.includes("\n") ? "\n\n" : " "}${runUrl}` : text);
-  // `reason` after "Closing: ", or `text` in its place.
-  const close = async (key: string, reason: string, text = `Closing: ${reason}.`) => {
+  const close = async (key: string, reason: string) => {
     const { issue, meta } = byKey.get(key)!;
     // The closing reading is recorded too, so an earlier run's late report
     // can't open a new issue for it.
     const closed = { ...meta, seen: newest(meta) };
     const body = withMeta(issue.body, closed);
-    await gh.comment(issue.number, say(text));
+    await gh.comment(issue.number, say(`Closing: ${reason}.`));
     await gh.editIssue(issue.number, body === issue.body ? { state: "closed" } : { body, state: "closed" });
     byKey.set(key, { issue: { ...issue, body, state: "closed" }, meta: closed });
   };
@@ -361,18 +325,16 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     if (!details.has(key)) details.set(key, new Set());
     if (o.detail) details.get(key)!.add(o.detail);
     const all = [...details.get(key)!];
-    problems.set(key, { ...o, detail: all.length > 1 ? cut(o, all.sort().join("\n\n"), 3 * DETAIL_MAX) : all[0] ?? "" });
+    problems.set(key, { ...o, detail: all.length > 1 ? all.sort().join("\n\n").slice(0, 3 * DETAIL_MAX) : all[0] ?? "" });
   }
 
   for (const [key, o] of problems) {
     // A downgrade tracks the version upstream pulled, and its last move.
     const down = o.kind === "downgrade";
-    const review = o.kind === "guard-review";
-    const pkg = o.package ?? "-";
     const to = o.to ?? o.version ?? undefined;
     const fresh: Meta = down
-      ? { key, version: o.from ?? o.version, detail: o.detail, clean: 0, reminded: stamp, seen, ...(o.from ? { from: o.from } : {}), ...(to ? { to } : {}) }
-      : { key, version: o.version, detail: o.detail, clean: 0, reminded: stamp, seen };
+      ? { key, version: o.from ?? o.version, detail: o.detail, clean: 0, seen, ...(o.from ? { from: o.from } : {}), ...(to ? { to } : {}) }
+      : { key, version: o.version, detail: o.detail, clean: 0, seen };
     const found = byKey.get(key);
     // An earlier reading: nothing changes. A run's own failure (no channel)
     // ignores reading order (see the top); the cache job's verdicts (a system
@@ -385,7 +347,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       // Carry the latest known reading forward so an earlier run's late
       // recovery can't close the newly opened issue.
       const meta = found ? { ...fresh, seen: newest(found.meta) } : fresh;
-      const body = review ? render(o, meta, runUrl) : render(o, meta) + (runUrl ? `\n\nFirst seen in ${runUrl}` : "");
+      const body = render(o, meta) + (runUrl ? `\n\nFirst seen in ${runUrl}` : "");
       const created = await gh.createIssue(title(o, meta), body);
       byKey.set(key, { issue: { ...created, state: "open", body }, meta });
       continue;
@@ -393,13 +355,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     const { issue, meta: old } = found;
     // A downgrade changes only with a different move (its detail follows
     // the move); then it keeps the higher pulled version.
-    // A guard-review changes with its items, however its lines group them.
-    const sameItems = (a: string, b: string) => {
-      const [x, y] = [guard.items(a), guard.items(b)];
-      return x.size === y.size && [...x].every((i) => y.has(i)) && guard.cutShort(a) === guard.cutShort(b);
-    };
-    const detailChanged = down ? old.from !== fresh.from || old.to !== fresh.to
-      : review ? !sameItems(old.detail ?? "", o.detail) : old.detail !== o.detail;
+    const detailChanged = down ? old.from !== fresh.from || old.to !== fresh.to : old.detail !== o.detail;
     const versionChanged = !down && old.version !== o.version;
     const nextVersion = versionChanged ? o.version : old.version;
     let meta: Meta | null = null;
@@ -407,10 +363,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
     if (detailChanged) {
       const at = !down && versionChanged && o.version ? ` at ${inline(o.version)}` : "";
       [meta, note] = [down ? { ...fresh, version: tracked(old.version, fresh.version!) } : fresh,
-        review ? guard.changed(pkg, o.version, o.detail) : o.detail ? `Changed${at}:\n\n${shown(o.detail)}` : `Changed${at}.`];
-    } else if (now.getTime() - Date.parse(old.reminded ?? stamp) >= REMIND_AFTER_MS) {
-      [meta, note] = [{ ...old, version: nextVersion, clean: 0, reminded: stamp },
-        review ? guard.reminder(pkg, nextVersion, old.detail) : "Still happening."];
+        o.detail ? `Changed${at}:\n\n${shown(o.detail)}` : `Changed${at}.`];
     } else if (versionChanged || old.clean) {
       meta = { ...old, version: nextVersion, clean: 0 };
     }
@@ -421,12 +374,10 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       // Re-rendered when what it's about or its version changed; otherwise
       // only its hidden metadata moves.
       const body = detailChanged || versionChanged
-        ? (review ? render(o, meta, runUrl) : withRunTrailer(render(o, meta, runUrl), issue.body, runUrl))
+        ? withRunTrailer(render(o, meta), issue.body, runUrl)
         : withMeta(issue.body, meta);
-      // A downgrade's title names the version it tracks; a guard-review's,
-      // what it lists.
-      const retitle = (down && meta.version !== old.version) || (review && detailChanged && title(o, meta) !== issue.title)
-        ? { title: title(o, meta) } : {};
+      // A downgrade's title names the version it tracks.
+      const retitle = down && meta.version !== old.version ? { title: title(o, meta) } : {};
       await gh.editIssue(issue.number, { ...retitle, body });
       if (note) await gh.comment(issue.number, say(note));
       byKey.set(key, { issue: { ...issue, ...retitle, body }, meta });
@@ -480,7 +431,7 @@ export async function apply(observations: Observation[], gh: Client, now: Date, 
       }
       const superseded = (o.kind === "pass" || o.kind === "test-passed") && meta.version && o.version && meta.version !== o.version;
       const reason = rule.caughtUp ? `back at ${o.version}` : superseded ? `superseded by ${o.version}` : rule.otherVersion ? `${pkg} moved on to ${o.version}` : "fixed";
-      await close(key, reason, ...(kind === "guard-review" ? [guard.closed(pkg, o.version)] : []));
+      await close(key, reason);
     }
   }
 }

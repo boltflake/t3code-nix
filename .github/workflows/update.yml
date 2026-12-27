@@ -649,13 +649,12 @@ jobs:
             echo "published=$(jq -r '[.observations[] | select(.kind == "published") | .version][0] // ""' "$out")"
             echo "published-tree=$(jq -r '.trees.published // ""' "$out")"
           } >> "$GITHUB_OUTPUT"
-      # The guard checks' notes (guard-review issues), and whether the
-      # desktop apps have the update notice (update-notice-off), only for
-      # what reached main: a run that published (a dry run: that would have).
-      - name: Guard notes, once published
+      # Electron fallback observations (electron-fallback, electron-ok), only
+      # for what reached main: a run that published (a dry run: that would have).
+      - name: Notes for after the publish
         if: steps.publish.outcome == 'success' && (steps.publish.outputs.published != '' || inputs.dry_run)
         run: |
-          jq '{observations: .guard}' "$RUNNER_TEMP/obs/observations-verdict.json" > "$RUNNER_TEMP/obs/observations-guard.json"
+          jq '{observations: .afterPublish}' "$RUNNER_TEMP/obs/observations-verdict.json" > "$RUNNER_TEMP/obs/observations-after-publish.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: obs-artifact
         if: always()
@@ -930,7 +929,7 @@ jobs:
             gh issue comment "$existing" --body "The issues job failed again: $RUN_URL"
           else
             gh issue create --label t3code-nix --title "update-failed: issues job" --body \
-              "<!-- t3code-nix: {\"clean\": 0, \"detail\": \"issues job failed\", \"key\": \"$key\", \"reminded\": null, \"version\": null} -->
+              "<!-- t3code-nix: {\"clean\": 0, \"detail\": \"issues job failed\", \"key\": \"$key\", \"version\": null} -->
           The issues job of $RUN_URL failed, so that run's observations weren't applied."
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

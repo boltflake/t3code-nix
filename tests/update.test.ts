@@ -295,7 +295,7 @@ test("npm: started before the resolves finish, compared only for packages that r
   assert.deepEqual(withPi.observations.map((o) => [o.kind, o.channel, o.detail]), [["resolve-failed", "npm", "npm @earendil-works/pi-coding-agent: npm down"]]);
 });
 
-test("npm: HTTP 429 is noted and skipped, neither opening nor closing npm issues; other errors still fail", async () => {
+test("npm: transient errors (429, 5xx) are noted and skipped, neither opening nor closing npm issues; 4xx still fails", async () => {
   const real = { fetch: globalThis.fetch, sleep: timing.sleep };
   globalThis.fetch = (async (url: string) => {
     const u = String(url);
@@ -320,27 +320,95 @@ test("npm: HTTP 429 is noted and skipped, neither opening nor closing npm issues
     assert.equal(byPkg("opencode")[0].kind, "resolve-failed");
     assert.equal(byPkg("opencode")[0].channel, "npm");
     assert.match(byPkg("opencode")[0].detail, /HTTP 404/);
-    assert.equal(byPkg("claude-code")[0].kind, "resolve-failed");
+    assert.equal(byPkg("claude-code")[0].kind, "note");
     assert.equal(byPkg("claude-code")[0].channel, "npm");
-    assert.match(byPkg("claude-code")[0].detail, /HTTP 503/);
+    assert.match(byPkg("claude-code")[0].detail, /couldn't read upstream this run.*HTTP 503/);
     assert.deepEqual(byPkg("pi").map((o) => o.kind).sort(), ["latest-match", "npm-ok"]);
 
-    // End-to-end with issues.ts: a 429 note opens nothing, and leaves existing
-    // open npm issues open (it is not positive evidence of recovery).
+    // End-to-end with issues.ts: transient notes open nothing, and leave existing
+    // open npm issues open (not positive evidence of recovery).
     const gh = new Fake();
     const t0 = new Date("2026-12-15T06:00:00Z");
     const t1 = new Date("2026-12-15T07:00:00Z");
-    const codexObs = r.observations.filter((o) => o.package === "codex");
-    await issues.apply(codexObs, gh, t0);
+    const transientObs = r.observations.filter((o) => o.package === "codex" || o.package === "claude-code");
+    await issues.apply(transientObs, gh, t0);
     assert.equal(gh.issueList.length, 0);
 
     await issues.apply([u.obs("resolve-failed", "codex", null, "prev error", "npm"),
-      u.obs("latest-mismatch", "codex", "0.177.3", "behind", "npm")], gh, t0);
-    await issues.apply(codexObs, gh, t1);
-    assert.deepEqual(gh.issueList.map((i) => i.state), ["open", "open"]);
+      u.obs("latest-mismatch", "codex", "0.177.3", "behind", "npm"),
+      u.obs("resolve-failed", "claude-code", null, "prev error", "npm")], gh, t0);
+    await issues.apply(transientObs, gh, t1);
+    assert.deepEqual(gh.issueList.map((i) => i.state), ["open", "open", "open"]);
   } finally {
     globalThis.fetch = real.fetch;
     timing.sleep = real.sleep;
+    clearFetched();
+  }
+});
+
+test("npm: malformed replies report resolve-failed and emit neither npm-ok nor latest-match", async () => {
+  for (const doc of [{}, { version: "" }, { version: "   " }, { version: 1 }]) {
+    const r = new u.Report();
+    r.resolved.set("codex", "0.177.4");
+    await u.checkNpm(r, new Set(["codex"]), async () => doc);
+    assert.deepEqual(r.observations.map((o) => [o.kind, o.package, o.channel]), [["resolve-failed", "codex", "npm"]], JSON.stringify(doc));
+    assert.match(r.observations[0].detail, /has no version/, JSON.stringify(doc));
+  }
+});
+
+test("resolve: transient upstream errors become notes in resolveT3code and resolveAll; non-transient errors still fail", async () => {
+  const real = { fetch: globalThis.fetch, log: console.log, sleep: timing.sleep };
+  const prevToken = process.env.GH_TOKEN;
+  process.env.GH_TOKEN = "test";
+  timing.sleep = async () => {};
+  clearFetched();
+  try {
+    // resolveT3code: 503 on download/metadata -> note; 404 -> resolve-failed.
+    const d = doc([rel("v0.1.9", false, "2026-11-11T00:00:00Z")]);
+    globalThis.fetch = (async () => new Response("unavailable", { status: 503 })) as typeof fetch;
+    const r503 = new u.Report(dir);
+    await u.resolveT3code(r503, new Set(), false, new Set(["t3code"]), new Date("2026-11-12T00:00:00Z"), async () => d);
+    const t3Note = r503.observations.find((o) => o.package === "t3code")!;
+    assert.equal(t3Note.kind, "note");
+    assert.equal(t3Note.version, "v0.1.9");
+    assert.match(t3Note.detail, /^couldn't read upstream this run \(.*HTTP 503\); the next run tries again$/);
+    assert.ok(!r503.observations.some((o) => o.kind === "resolve-failed"));
+
+    clearFetched();
+    globalThis.fetch = (async () => new Response("not found", { status: 404 })) as typeof fetch;
+    const r404 = new u.Report(dir);
+    await u.resolveT3code(r404, new Set(), false, new Set(["t3code"]), new Date("2026-11-12T00:00:00Z"), async () => d);
+    const t3Fail = r404.observations.find((o) => o.package === "t3code")!;
+    assert.equal(t3Fail.kind, "resolve-failed");
+    assert.match(t3Fail.detail, /HTTP 404/);
+
+    // resolveAll via main: 503 -> note (no issue opened); 404 -> resolve-failed.
+    clearFetched();
+    let out = "";
+    console.log = (s: string) => { out += s; };
+    globalThis.fetch = (async (url: string) => {
+      const s = String(url);
+      if (s.includes("openai/codex")) return new Response("bad gateway", { status: 502 });
+      if (s.includes("grok")) return new Response("missing", { status: 404 });
+      return Response.json({ version: "1.0.0" });
+    }) as typeof fetch;
+    assert.equal(await u.main(["--only", "codex,grok"]), 0);
+    const report = JSON.parse(out);
+    const codexObs = report.observations.filter((o: any) => o.package === "codex");
+    const grokObs = report.observations.filter((o: any) => o.package === "grok");
+    assert.deepEqual(codexObs.map((o: any) => [o.kind, o.version]), [["note", null]]);
+    assert.match(codexObs[0].detail, /^couldn't read upstream this run \(.*HTTP 502\); the next run tries again$/);
+    assert.deepEqual(grokObs.map((o: any) => [o.kind, o.version]), [["resolve-failed", null]]);
+    assert.match(grokObs[0].detail, /HTTP 404/);
+    // Passing the note to issues.apply opens nothing.
+    const gh = new Fake();
+    await issues.apply(codexObs, gh, new Date("2026-12-15T06:00:00Z"));
+    assert.equal(gh.issueList.length, 0);
+  } finally {
+    globalThis.fetch = real.fetch;
+    console.log = real.log;
+    timing.sleep = real.sleep;
+    if (prevToken === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = prevToken;
     clearFetched();
   }
 });

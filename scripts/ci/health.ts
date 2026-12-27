@@ -34,7 +34,11 @@ import { CRONS } from "../../watcher/src/watcher.ts";
 import { VERSIONS } from "../lib/util.ts";
 import { compareVersions, obs, type Observation } from "../update.ts";
 import { client, type Issue, type UpdateRun } from "./gh.ts";
-import { metaOf } from "./issues.ts";
+import { metaOf, RETIRED_KINDS } from "./issues.ts";
+
+/** Whether an open issue kind explains nothing about why a version hasn't
+ * landed: a lag, a downgrade or a retired kind explains nothing. */
+export const explainsNothing = (kind: string) => kind === "update-lag" || kind === "downgrade" || RETIRED_KINDS.has(kind);
 
 export const STALE_MS = 30 * 60_000;
 export const STUCK_MS = 6 * 60 * 60_000;
@@ -107,13 +111,10 @@ export function assess(health: any, error: string | null, pins: Record<string, s
   }
   // What explains a lag: an open issue about that package's pin (no
   // channel) and that version, or a resolve failure (it may name no version).
-  // Not a guard review: that version ships anyway. Not a downgrade: it
-  // holds nothing, so a pin still on the pulled version lags as usual. Nor
-  // the update notice's: they hold nothing either.
+  // A lag, a downgrade or a retired kind explains nothing.
   const explained = (pkg: string, version: string) => open.some((m) => {
     const [kind, p, channel] = m.key.split("/");
-    return p === pkg && channel === "-" && kind !== "update-lag" && kind !== "guard-review" && kind !== "downgrade"
-      && kind !== "update-feed" && kind !== "update-notice-off"
+    return p === pkg && channel === "-" && !explainsNothing(kind)
       && ((m.version !== null && versionOfTag(m.version) === version) || (kind === "resolve-failed" && m.version === null));
   });
   // Still on its way: a run is going (or waiting just after one that ran

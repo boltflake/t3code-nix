@@ -56,12 +56,19 @@
   # the app, "none" (the module installs no app). The module passes the app's
   # from the package before nixGL wraps it.
   appTelemetry ? t3code.passthru.telemetry or null,
+  # Whether the app and the CLI bundle the preview browser (their wrappers'
+  # `previewBrowser`): true, false, null (a package without the setting) or,
+  # for the app, "none" (the module installs no app). The module passes the
+  # app's from the package before nixGL wraps it.
+  appBrowser ?
+    if t3code ? passthru.previewBrowser then t3code.passthru.previewBrowser != null else null,
   # Whether the app is installed (false on a server-only host, whose app's
   # store path is then never read).
   appInstalled ? true,
   # The app inside Home Manager's nixGL wrapper (null: not wrapped).
   appInner ? null,
   cliTelemetry ? t3.passthru.telemetry or null,
+  cliBrowser ? if t3 ? passthru.previewBrowser then t3.passthru.previewBrowser != null else null,
   # The CLI's unwrapped package, which a running server of this build runs
   # (only its path is compared, so it's not part of the doctor's closure).
   cliUnwrapped ? t3.passthru.unwrapped or null,
@@ -187,9 +194,12 @@ let
     UNIT_DESCRIPTION=${lib.escapeShellArg unitDescription}
     CACHE_URL=${lib.escapeShellArg cache.url}
     CACHE_KEY=${lib.escapeShellArg (if cache.publicKey == null then "" else cache.publicKey)}
+    BUNDLED_COUNT=${lib.escapeShellArg (toString (builtins.length (t3code.passthru.providers or [ ])))}
     PROVIDERS=${lib.escapeShellArg providers}
     TELEMETRY_APP=${lib.escapeShellArg (onOff appTelemetry)}
     TELEMETRY_CLI=${lib.escapeShellArg (onOff cliTelemetry)}
+    BROWSER_APP=${lib.escapeShellArg (onOff appBrowser)}
+    BROWSER_CLI=${lib.escapeShellArg (onOff cliBrowser)}
     CLI_UNWRAPPED=${lib.escapeShellArg cliUnwrappedPath}
   '';
   doctor = writeShellApplication {
@@ -233,6 +243,8 @@ doctor.overrideAttrs (old: {
       cliInstalled
       appTelemetry
       cliTelemetry
+      appBrowser
+      cliBrowser
       appInner
       cliUnwrappedPath
       userUnits

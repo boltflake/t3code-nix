@@ -31,6 +31,10 @@ pkgs.testers.runNixOSTest {
         users.alice = {
           imports = [ self.homeModules.default ];
           home.stateVersion = "26.05";
+          programs.t3code-nix.providers = lib.mkDefault [
+            "claude"
+            "codex"
+          ];
           programs.t3code-nix.telemetry.enable = lib.mkDefault false;
           programs.t3code-nix.server = {
             enable = lib.mkDefault true;

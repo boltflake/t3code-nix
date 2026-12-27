@@ -80,7 +80,7 @@
           config.allowUnfreePredicate = pkg: builtins.elem (lib.getName pkg) unfreePackages;
           overlays = [ ];
         };
-      # NixOS stable without unfree packages allowed (free-variant's twin).
+      # NixOS stable without unfree packages allowed (default-free's twin).
       stableFreePkgsFor =
         system:
         import stableSrc {
@@ -113,7 +113,6 @@
           packages,
           pinsDir,
           system,
-          stable ? false,
           freeSet ? null,
           noFallback ? packages,
         }:
@@ -123,7 +122,6 @@
             cache
             packages
             pinsDir
-            stable
             freeSet
             noFallback
             ;
@@ -160,8 +158,7 @@
           checks = checksWith {
             inherit system packages pinsDir;
             pkgs = stablePkgsFor system;
-            stable = true;
-            # The same set without unfree packages allowed (free-variant).
+            # The same set without unfree packages allowed (default-free).
             freeSet = import ./pkgs {
               pkgs = stableFreePkgsFor system;
               inherit pinsDir;
@@ -245,7 +242,7 @@
             # callPackage adds override helpers; keep only the checks themselves.
             // lib.filterAttrs (_: lib.isDerivation) (defaultChecks system);
           suite = import ./lib/stable-suite.nix;
-          listed = with suite; twinnedPackages ++ twinnedChecks ++ nightly ++ guards ++ flakeLevel;
+          listed = with suite; twinnedPackages ++ twinnedChecks ++ nightly ++ flakeLevel;
           names = builtins.attrNames own ++ [ "stable-names" ];
           unlisted = builtins.filter (n: !builtins.elem n listed) names;
           gone = builtins.filter (n: !builtins.elem n names) listed;

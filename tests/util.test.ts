@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearFetched, Failed, getJson, getText, nixCalls, nixClock, request, retryAfterMs, RETRIES, run, timing, tryRun } from "../scripts/lib/util.ts";
+import { clearFetched, fail, Failed, getJson, getText, nixCalls, nixClock, request, retryAfterMs, RETRIES, run, timing, tryRun } from "../scripts/lib/util.ts";
 
 const realFetch = globalThis.fetch;
 const realSleep = timing.sleep;
@@ -74,11 +74,19 @@ test("other errors fail at once", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("HTTP failures carry status; network errors do not", async () => {
+test("HTTP failures carry status; network errors do not; transient marks 429/5xx/network/timeout only", async () => {
   replies(429);
-  await assert.rejects(getJson("https://x/rate-limited"), (e: unknown) => e instanceof Failed && e.status === 429 && /HTTP 429/.test(e.message));
+  await assert.rejects(getJson("https://x/rate-limited"), (e: unknown) => e instanceof Failed && e.status === 429 && e.transient === true && /HTTP 429/.test(e.message));
+  replies(503);
+  await assert.rejects(getJson("https://x/unavailable"), (e: unknown) => e instanceof Failed && e.status === 503 && e.transient === true && /HTTP 503/.test(e.message));
   replies(new TypeError("socket closed"));
-  await assert.rejects(getJson("https://x/net-err"), (e: unknown) => e instanceof Failed && e.status === undefined && /socket closed/.test(e.message));
+  await assert.rejects(getJson("https://x/net-err"), (e: unknown) => e instanceof Failed && e.status === undefined && e.transient === true && /socket closed/.test(e.message));
+  replies(404);
+  await assert.rejects(getJson("https://x/not-found"), (e: unknown) => e instanceof Failed && e.status === 404 && e.transient === undefined && /HTTP 404/.test(e.message));
+  replies(400);
+  await assert.rejects(getJson("https://x/bad-req"), (e: unknown) => e instanceof Failed && e.status === 400 && e.transient === undefined && /HTTP 400/.test(e.message));
+  assert.throws(() => fail("bad json"), (e: unknown) => e instanceof Failed && e.status === undefined && e.transient === undefined);
+  assert.throws(() => fail("temporary", 503, true), (e: unknown) => e instanceof Failed && e.status === 503 && e.transient === true);
 });
 
 test("a POST is retried only when it's a read", async () => {
@@ -123,7 +131,7 @@ test("timeoutMs is one deadline across all attempts", async () => {
     return new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new TypeError("aborted"))));
   }) as typeof fetch;
   const start = Date.now();
-  await assert.rejects(request("https://x/big", { timeoutMs: 100 }), /aborted/);
+  await assert.rejects(request("https://x/big", { timeoutMs: 100 }), (e: unknown) => e instanceof Failed && e.transient === true && /aborted/.test(e.message));
   assert.equal(n, 1);
   assert.ok(Date.now() - start < 1000);
 });

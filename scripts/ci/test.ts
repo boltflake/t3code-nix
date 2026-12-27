@@ -1,7 +1,7 @@
 // Run the full test suite for one system and record the result as data (the
 // test, narrow and final jobs, and branch CI).
 //
-//   node test.ts SET SYSTEM OUT_DIR [--desktop] [--strict-guards] [--part=PART]
+//   node test.ts SET SYSTEM OUT_DIR [--desktop] [--part=PART]
 //
 // With --part (branch CI, and the update runs' test and final jobs), only
 // that part of the suite (scripts/lib/parts.ts: desktop, rest1 or rest2),
@@ -20,15 +20,13 @@
 // t3code-nightly, already built: one whose output isn't there fails its
 // smoke.
 //
-// Writes OUT_DIR/SET-SYSTEM.json ({set, system, passed, failed, checked,
-// notes}: the guard checks' notes, which hold no release; see lib/checks.nix
-// `notes`, narrow.ts and failedOnNotes; and nixCalls, every Nix call it made,
-// util.ts's NixCall) and
+// Writes OUT_DIR/SET-SYSTEM.json ({set, system, passed, failed}, plus
+// electron evidence and nixCalls, every Nix call it made, util.ts's NixCall) and
 // OUT_DIR/manifest-SET-SYSTEM.json (store path and narHash of every package in
 // ci/cache-allowlist.json, plus any split `electronRuntime` it carries, which
 // the cache job compares before uploading).
 // Exits 0 whatever the tests say; only a broken runner or Nix fails it.
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { narHashes, nixCalls, readJson, rewriteJson, ROOT, run, tryRun } from "../lib/util.ts";
 import { desktopSmoke } from "../desktop-smoke.ts";
@@ -44,39 +42,6 @@ function valid(path: string): boolean {
  * choice, split Electron runtime output (when swapped), and whether a forced
  * variant is "not applicable". */
 export interface Check { out: string; drv: string; electron?: string | null; runtime?: string | null; na?: boolean }
-
-export interface Note { package: string; detail: string }
-
-/** The desktop apps whose build says whether the update notice fitted
- * (share/t3code-nix/<package>/update-notice: `on`, or `off: <why>`). */
-export const NOTICE_PACKAGES = ["t3code", "t3code-nightly"] as const;
-
-/** Each built desktop app's notice line, read from its output. */
-export function noticeOf(outs: Record<string, string>): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const p of NOTICE_PACKAGES) {
-    const out = outs[p];
-    const file = out && join(out, "share/t3code-nix", p, "update-notice");
-    if (file && existsSync(file)) found[p] = readFileSync(file, "utf8").split("\n")[0];
-  }
-  return found;
-}
-
-/** What the guard checks among `outs` (directories with `checked` and
- * `notes`; other checks' outputs are files) compared, and what they noted. */
-export function notesOf(outs: string[]): { checked: string[]; notes: Note[] } {
-  const lines = (f: string) => (existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
-  const checked = new Set<string>();
-  const notes: Note[] = [];
-  for (const out of outs) {
-    for (const p of lines(join(out, "checked"))) checked.add(p);
-    for (const l of lines(join(out, "notes"))) {
-      const tab = l.indexOf("\t");
-      if (tab > 0) notes.push({ package: l.slice(0, tab), detail: l.slice(tab + 1) });
-    }
-  }
-  return { checked: [...checked].sort(), notes };
-}
 
 /** Checks only branch CI builds: they're about the repository's own files,
  * not a candidate, so a version or nixpkgs bump never fails on them (a new
@@ -436,13 +401,6 @@ async function branchReported(e: ElectronEvidence, failed: string[], checks: Rec
   }
 }
 
-/** With --strict-guards (branch CI, for a commit that changes lib/guard.nix)
- * a check that wrote a note fails: the change leaves the lists wrong.
- * Otherwise a note fails nothing: a release's become guard-review issues,
- * and one main already has blocks no unrelated branch. */
-export const failedOnNotes = (strict: boolean, names: string[], out: (name: string) => string) =>
-  strict ? names.filter((n) => notesOf([out(n)]).notes.length > 0) : [];
-
 /** Whether the desktop smoke runs for this result: in the whole suite or
  * the desktop part, whether it ran; in another part, whether the run asked
  * for it (--desktop), since the desktop part runs it. Each part then
@@ -476,7 +434,7 @@ export function evaluateChecks(system: string, part: (typeof TEST_PARTS)[number]
 export async function main(argv: string[]): Promise<void> {
   const positional = argv.filter((a) => !a.startsWith("--"));
   if (positional.length !== 3) {
-    console.error("usage: test.ts SET SYSTEM OUT_DIR [--desktop] [--strict-guards] [--part=PART]");
+    console.error("usage: test.ts SET SYSTEM OUT_DIR [--desktop] [--part=PART]");
     process.exit(2);
   }
   const [set, system, outDir] = positional;
@@ -513,10 +471,6 @@ export async function main(argv: string[]): Promise<void> {
     const hashes = narHashes(info.stdout);
     for (const [key, path] of entries) if (hashes.has(path)) manifest[key] = { path, narHash: hashes.get(path)! };
   }
-  const { checked, notes } = notesOf(names.filter((n) => !failed.includes(n)).map((n) => checks[n].out));
-  const updateNotice = noticeOf(Object.fromEntries(names.filter((n) => !failed.includes(n)).map((n) => [n, checks[n].out])));
-  for (const n of notes) console.log(`note for ${n.package}: ${n.detail.replaceAll("\t", " | ")}`);
-  failed.push(...failedOnNotes(set === "branch" && argv.includes("--strict-guards"), names.filter((n) => !failed.includes(n)), (n) => checks[n].out));
   const electron = electronEvidence(checks, failed, smokes, ROOT, undefined, part === undefined ? undefined : new Set(names));
   // Only where it can matter: a fallback needs the smoke to have run, and
   // branch CI never uses one.
@@ -534,7 +488,7 @@ export async function main(argv: string[]): Promise<void> {
   // Written again after NixOS stable's evaluations below: atomically.
   const suffix = part === undefined ? "" : `-${part}`;
   const write = () => rewriteJson(join(outDir, `${set}-${system}${suffix}.json`),
-    { set, system, passed: failed.length === 0, failed, checked, notes, ...(Object.keys(updateNotice).length ? { updateNotice } : {}), electron,
+    { set, system, passed: failed.length === 0, failed, electron,
       ...(reported.length ? { reported } : {}), nixCalls });
   // The manifest first: a saved result always has its manifest beside it
   // (the cache job needs both).

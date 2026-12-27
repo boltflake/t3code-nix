@@ -24,10 +24,7 @@
   # Where the pins are read from: versions/, or versions/stable/ for the
   # NixOS-stable suite (the same checks on the stable set, see flake.nix).
   pinsDir ? ../versions,
-  # Whether this is a NixOS-stable suite (stable or stable-next), rather than
-  # the default unstable suite.
-  stable ? false,
-  # The same set built without allowing unfree packages, for free-variant;
+  # The same set built without allowing unfree packages, for default-free;
   # null: the overlay without allowUnfree (the default suite).
   freeSet ? null,
   # The flake's packages with ci/electron-fallback.json ignored, for the
@@ -51,115 +48,118 @@ let
   # (the stable set's may be older): both are set.
   telemetrySends =
     t3:
-    let
-      listen = pkgs.writeText "listen.py" ''
-        import http.server, sys
-        log = open(sys.argv[2], "ab", buffering=0)
-        class H(http.server.BaseHTTPRequestHandler):
-            # Every request is recorded once parsed, before its method is
-            # dispatched (any method), but the probe, GET /__listening.
-            def parse_request(self):
-                ok = super().parse_request()
-                if ok and (self.command, self.path) != ("GET", "/__listening"):
-                    log.write(self.command.encode() + b" " + self.path.encode() + b"\n")
-                return ok
-            def do_GET(self):
-                if self.path == "/__listening":
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b"listening")
-                else:
-                    self.do_POST()
-            def do_POST(self):
-                # The body read with a bound.
-                self.connection.settimeout(10)
-                body = self.rfile.read(int(self.headers.get("content-length", 0)))
-                log.write(self.path.encode() + b" " + body + b"\n")
-                self.send_response(200)
-                self.send_header("content-type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"status":1}')
-            do_PUT = do_PATCH = do_HEAD = do_OPTIONS = do_DELETE = do_POST
-            def log_message(self, *a):
-                pass
-        server = http.server.HTTPServer(("127.0.0.1", 0), H)
-        open(sys.argv[1], "w").write(str(server.server_address[1]))
-        server.serve_forever()
-      '';
-      off = t3.override { telemetry = false; };
-    in
-    runCommand "${lib.getName t3}-telemetry-sends"
-      {
-        nativeBuildInputs = [
-          pkgs.python3
-          pkgs.curl
-        ];
-      }
-      ''
-        # The listener answers (a GET it doesn't record).
-        listening() { [ "$(curl -sf --noproxy '*' --max-time 2 http://127.0.0.1:$1/__listening)" = listening ]; }
-        freeport() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
-        # $1 the t3, $2 a name. Sets server, listener, lport, and ready (the
-        # time, in s, the server first answered).
-        start() {
-          local home=$PWD/$2 port
-          mkdir -p $home
-          : > $home/sent
-          python3 -I ${listen} $home/lport $home/sent &
-          listener=$!
-          for i in $(seq 100); do [ -s $home/lport ] && break; sleep 0.1; done
-          lport=$(cat $home/lport)
-          listening $lport || { echo "$2: the listener didn't start"; exit 1; }
-          port=$(freeport)
-          env -i HOME=$home PATH=${lib.makeBinPath [ pkgs.coreutils ]} T3CODE_HOME=$home/.t3 \
-            T3CODE_PORT=$port T3CODE_NO_BROWSER=1 \
-            T3CODE_TELEMETRY_HOST=http://127.0.0.1:$lport T3CODE_POSTHOG_HOST=http://127.0.0.1:$lport \
-            $1/bin/t3 serve > $home/log 2>&1 &
-          server=$!
-          for i in $(seq 120); do
-            if curl -sf --noproxy '*' --max-time 5 -o /dev/null http://127.0.0.1:$port/; then
-              ready=$(date +%s)
-              return
-            fi
-            kill -0 $server 2>/dev/null || { echo "$2: t3 serve exited"; cat $home/log; exit 1; }
-            sleep 1
-          done
-          echo "$2: no answer on $port"; cat $home/log; exit 1
+    if t3 == null then
+      null
+    else
+      let
+        listen = pkgs.writeText "listen.py" ''
+          import http.server, sys
+          log = open(sys.argv[2], "ab", buffering=0)
+          class H(http.server.BaseHTTPRequestHandler):
+              # Every request is recorded once parsed, before its method is
+              # dispatched (any method), but the probe, GET /__listening.
+              def parse_request(self):
+                  ok = super().parse_request()
+                  if ok and (self.command, self.path) != ("GET", "/__listening"):
+                      log.write(self.command.encode() + b" " + self.path.encode() + b"\n")
+                  return ok
+              def do_GET(self):
+                  if self.path == "/__listening":
+                      self.send_response(200)
+                      self.end_headers()
+                      self.wfile.write(b"listening")
+                  else:
+                      self.do_POST()
+              def do_POST(self):
+                  # The body read with a bound.
+                  self.connection.settimeout(10)
+                  body = self.rfile.read(int(self.headers.get("content-length", 0)))
+                  log.write(self.path.encode() + b" " + body + b"\n")
+                  self.send_response(200)
+                  self.send_header("content-type", "application/json")
+                  self.end_headers()
+                  self.wfile.write(b'{"status":1}')
+              do_PUT = do_PATCH = do_HEAD = do_OPTIONS = do_DELETE = do_POST
+              def log_message(self, *a):
+                  pass
+          server = http.server.HTTPServer(("127.0.0.1", 0), H)
+          open(sys.argv[1], "w").write(str(server.server_address[1]))
+          server.serve_forever()
+        '';
+        on = t3.override { telemetry = true; };
+      in
+      runCommand "${lib.getName t3}-telemetry-sends"
+        {
+          nativeBuildInputs = [
+            pkgs.python3
+            pkgs.curl
+          ];
         }
-        # Stopped as systemd stops it: SIGTERM, a clean exit (130, as the
-        # unit's SuccessExitStatus, or 0), with the listener still up.
-        stop() { # name
-          listening $lport || { echo "$1: the listener stopped answering"; exit 1; }
-          kill -TERM $server
-          for i in $(seq 30); do kill -0 $server 2>/dev/null || break; sleep 0.5; done
-          ! kill -0 $server 2>/dev/null || { echo "$1: t3 serve didn't stop"; exit 1; }
-          rc=0; wait $server || rc=$?
-          [ "$rc" = 0 ] || [ "$rc" = 130 ] || { echo "$1: t3 serve exited with $rc"; cat $1/log; exit 1; }
-          # Still answering after the server's exit: anything it sent is in.
-          listening $lport || { echo "$1: the listener stopped answering"; exit 1; }
-          kill $listener; wait $listener 2>/dev/null || true
-        }
+        ''
+          # The listener answers (a GET it doesn't record).
+          listening() { [ "$(curl -sf --noproxy '*' --max-time 2 http://127.0.0.1:$1/__listening)" = listening ]; }
+          freeport() { python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+          # $1 the t3, $2 a name. Sets server, listener, lport, and ready (the
+          # time, in s, the server first answered).
+          start() {
+            local home=$PWD/$2 port
+            mkdir -p $home
+            : > $home/sent
+            python3 -I ${listen} $home/lport $home/sent &
+            listener=$!
+            for i in $(seq 100); do [ -s $home/lport ] && break; sleep 0.1; done
+            lport=$(cat $home/lport)
+            listening $lport || { echo "$2: the listener didn't start"; exit 1; }
+            port=$(freeport)
+            env -i HOME=$home PATH=${lib.makeBinPath [ pkgs.coreutils ]} T3CODE_HOME=$home/.t3 \
+              T3CODE_PORT=$port T3CODE_NO_BROWSER=1 \
+              T3CODE_TELEMETRY_HOST=http://127.0.0.1:$lport T3CODE_POSTHOG_HOST=http://127.0.0.1:$lport \
+              $1/bin/t3 serve > $home/log 2>&1 &
+            server=$!
+            for i in $(seq 120); do
+              if curl -sf --noproxy '*' --max-time 5 -o /dev/null http://127.0.0.1:$port/; then
+                ready=$(date +%s)
+                return
+              fi
+              kill -0 $server 2>/dev/null || { echo "$2: t3 serve exited"; cat $home/log; exit 1; }
+              sleep 1
+            done
+            echo "$2: no answer on $port"; cat $home/log; exit 1
+          }
+          # Stopped as systemd stops it: SIGTERM, a clean exit (130, as the
+          # unit's SuccessExitStatus, or 0), with the listener still up.
+          stop() { # name
+            listening $lport || { echo "$1: the listener stopped answering"; exit 1; }
+            kill -TERM $server
+            for i in $(seq 30); do kill -0 $server 2>/dev/null || break; sleep 0.5; done
+            ! kill -0 $server 2>/dev/null || { echo "$1: t3 serve didn't stop"; exit 1; }
+            rc=0; wait $server || rc=$?
+            [ "$rc" = 0 ] || [ "$rc" = 130 ] || { echo "$1: t3 serve exited with $rc"; cat $1/log; exit 1; }
+            # Still answering after the server's exit: anything it sent is in.
+            listening $lport || { echo "$1: the listener stopped answering"; exit 1; }
+            kill $listener; wait $listener 2>/dev/null || true
+          }
 
-        # On: something is sent (any request: an upstream rename of its
-        # events doesn't fail this), and how long after the first answer.
-        start ${t3} on
-        for i in $(seq 120); do [ -s on/sent ] && break; sleep 1; done
-        [ -s on/sent ] || { echo "on: nothing sent in 120 s"; cat on/log; exit 1; }
-        took=$(($(date +%s) - ready))
-        stop on
+          # On: something is sent (any request: an upstream rename of its
+          # events doesn't fail this), and how long after the first answer.
+          start ${on} on
+          for i in $(seq 120); do [ -s on/sent ] && break; sleep 1; done
+          [ -s on/sent ] || { echo "on: nothing sent in 120 s"; cat on/log; exit 1; }
+          took=$(($(date +%s) - ready))
+          stop on
 
-        # Off: up at least as long as the on run took to send, plus a
-        # margin, and past the 10 s flush interval (15 s at least); stopped
-        # (its shutdown flush); nothing sent.
-        wait=$((took + 10)); [ "$wait" -ge 15 ] || wait=15
-        echo "on: sent $took s after its first answer; off waits $wait s"
-        start ${off} off
-        sleep $wait
-        kill -0 $server 2>/dev/null || { echo "off: t3 serve exited"; cat off/log; exit 1; }
-        stop off
-        [ -e off/sent ] && [ ! -s off/sent ] || { echo "off: sent usage data:"; cut -c1-300 off/sent; exit 1; }
-        touch $out
-      '';
+          # Off (the default): up at least as long as the on run took to send,
+          # plus a margin, and past the 10 s flush interval (15 s at least);
+          # stopped (its shutdown flush); nothing sent.
+          wait=$((took + 10)); [ "$wait" -ge 15 ] || wait=15
+          echo "on: sent $took s after its first answer; off waits $wait s"
+          start ${t3} off
+          sleep $wait
+          kill -0 $server 2>/dev/null || { echo "off: t3 serve exited"; cat off/log; exit 1; }
+          stop off
+          [ -e off/sent ] && [ ! -s off/sent ] || { echo "off: sent usage data:"; cut -c1-300 off/sent; exit 1; }
+          touch $out
+        '';
   # A set without nightly packages (the stable set) leaves their entries out.
   present = builtins.filter (x: x != null);
   presentRows = builtins.filter (r: builtins.head r != null);
@@ -176,6 +176,14 @@ let
   guard = import ./guard.nix { inherit lib; };
   # t3code driver id -> the bundled package that provides it.
   drivers = import ../pkgs/t3code/providers.nix packages;
+  # A wrapper with every provider its channel supports and the preview browser:
+  # what the smoke test exercises, since the default packages bundle neither.
+  full =
+    t3:
+    t3.override {
+      providers = builtins.attrNames t3.availableProviders;
+      withPreviewBrowser = true;
+    };
   # What a wrapped t3's smoke expects: its channel's drivers (providers.nix
   # less gone-providers.nix's), at their versions.
   expected =
@@ -191,22 +199,28 @@ let
     cp ${../scripts/lib/proc.ts} $out/lib/proc.ts
   '';
   smoke =
-    t3:
-    runCommand "${t3.name}-smoke"
-      {
-        nativeBuildInputs = [
-          nodejs_26
-          git
-          openssh
-          fontconfig # fc-match, for `t3 browser setup`
-          pkgs.util-linux # unshare: the smoke runs in a PID namespace of its own
-        ];
-        FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
-      }
-      ''
-        node ${smokeScripts}/t3-smoke.ts ${t3}/bin/t3 ${expected t3} ${t3.previewBrowser.platform} ${t3.previewBrowser.version}
-        touch $out
-      '';
+    raw:
+    if raw == null then
+      null
+    else
+      let
+        t3 = full raw;
+      in
+      runCommand "${t3.name}-smoke"
+        {
+          nativeBuildInputs = [
+            nodejs_26
+            git
+            openssh
+            fontconfig # fc-match, for `t3 browser setup`
+            pkgs.util-linux # unshare: the smoke runs in a PID namespace of its own
+          ];
+          FONTCONFIG_FILE = makeFontsConf { fontDirectories = [ dejavu_fonts ]; };
+        }
+        ''
+          node ${smokeScripts}/t3-smoke.ts ${t3}/bin/t3 ${expected t3} ${t3.previewBrowser.platform} ${t3.previewBrowser.version}
+          touch $out
+        '';
 
   # The bundled server pins exactly the browser archive we ship: its
   # PreviewBrowser.ts version and SHA-256, compiled into the CLI and into the
@@ -476,10 +490,8 @@ let
       apps = present [
         packages.t3code
         (packages.t3code-nightly or null)
-        packages.t3code-free
         packages.t3
         (packages.t3-nightly or null)
-        packages.t3-free
       ];
     in
     runCommand "loupe-smoke" { } (
@@ -584,16 +596,17 @@ let
     touch $out
   '';
 
-  # Leaving the browser out drops it from the closure.
+  # The preview browser is opt-in: absent from the default closure, present
+  # with withPreviewBrowser = true.
   preview-browser-optional =
     let
-      without = packages.t3.override { withPreviewBrowser = false; };
+      withBrowser = packages.t3.override { withPreviewBrowser = true; };
     in
     runCommand "preview-browser-optional" { } ''
-      if grep -q chrome-headless-shell ${writeClosure [ without ]}; then
-        echo "withPreviewBrowser = false still has the browser in its closure"; exit 1
+      if grep -q chrome-headless-shell ${writeClosure [ packages.t3 ]}; then
+        echo "the default t3 still has the browser in its closure"; exit 1
       fi
-      grep -q chrome-headless-shell ${writeClosure [ packages.t3 ]}
+      grep -q chrome-headless-shell ${writeClosure [ withBrowser ]}
       touch $out
     '';
 
@@ -610,8 +623,13 @@ let
         };
       appBrowser = standInBrowser "stand-in-app-browser" "pa" "1";
       cliBrowser = standInBrowser "stand-in-cli-browser" "pc" "2";
-      w = packages.t3code.override {
+      w = overlayPkgs.t3code-nix.t3code.override {
         withCli = true;
+        providers = [
+          "codex"
+          "opencode"
+        ];
+        withPreviewBrowser = true;
         previewBrowser = appBrowser;
         cliPreviewBrowser = cliBrowser;
       };
@@ -627,7 +645,6 @@ let
         }).override
           { excludeProviders = [ "codex" ]; };
       noBrowser = w.override { withPreviewBrowser = false; };
-      free = overlayPkgs.t3code-nix.t3code-free.override { withCli = true; };
       # No browser at all: neither browser is needed.
       bare = packages.t3code.override {
         withCli = true;
@@ -644,18 +661,24 @@ let
         "the CLI's preview browser is its own pin's" =
           packages.t3code.cliPreviewBrowser == null
           &&
-            (packages.t3code.override { withCli = true; }).cliPreviewBrowser.version
-            == packages.t3.previewBrowser.version;
+            (packages.t3code.override {
+              withCli = true;
+              withPreviewBrowser = true;
+            }).cliPreviewBrowser.version == (packages.t3.override { withPreviewBrowser = true; })
+            .previewBrowser.version;
         "nixpkgs-style arguments fail, and the message names providers and the README" =
           !forced (packages.t3code.override { enableClaude = true; }).drvPath
           && !forced (packages.t3.override { enableCodex = true; }).drvPath
           && !forced (packages.t3code.override { provders = [ ]; }).drvPath
+          && !forced (packages.t3code.override { updateCheck = false; }).drvPath
           && lib.hasInfix "providers = [" (packages.t3code.unknownArgMessage "t3code" [ "enableClaude" ])
           && lib.hasInfix "README, \"Agent providers\"" (
             packages.t3code.unknownArgMessage "t3code" [ "enableClaude" ]
+          )
+          && lib.hasInfix "update notice was removed" (
+            packages.t3code.unknownArgMessage "t3code" [ "updateCheck" ]
           );
         "withCli is the desktop app's only" = !forced (packages.t3.override { withCli = true; }).drvPath;
-        "a free app with its CLI needs no allowUnfree" = forced free.drvPath;
         "without the preview browser, the CLI's isn't needed" = forced bare.drvPath;
       }
       ''
@@ -719,6 +742,7 @@ let
     let
       pick = args: map lib.getName (packages.t3.override args).providers;
       t3Drivers = packages.t3.availableProviders;
+      allNames = map lib.getName (builtins.attrValues t3Drivers);
       inherit
         (import ../pkgs/t3code/select-providers.nix {
           inherit lib;
@@ -762,9 +786,7 @@ let
             "uv"
           ]
         );
-      "every provider by default" =
-        pick { } == map lib.getName (builtins.attrValues t3Drivers)
-        && builtins.length (builtins.attrNames drivers) == 10;
+      "no provider by default" = pick { } == [ ] && builtins.length (builtins.attrNames drivers) == 10;
       "by driver name, in the order given" =
         pick {
           providers = [
@@ -788,8 +810,8 @@ let
           "claude-code"
         ];
       "every driver name and every package name is a provider" =
-        pick { providers = builtins.attrNames t3Drivers; } == pick { }
-        && pick { providers = pick { }; } == pick { };
+        pick { providers = builtins.attrNames t3Drivers; } == allNames
+        && pick { providers = allNames; } == allNames;
       "packages still work, mixed with names" =
         pick {
           providers = [
@@ -812,11 +834,19 @@ let
         } == [ "claude-code" ];
       "excludeProviders" =
         pick {
+          providers = builtins.attrNames t3Drivers;
           excludeProviders = [
             "muse"
             "kiro-cli"
           ];
-        } == lib.subtractLists [ "muse" "kiro-cli" ] (pick { });
+        } == lib.subtractLists [ "muse" "kiro-cli" ] allNames
+        &&
+          pick {
+            excludeProviders = [
+              "muse"
+              "kiro-cli"
+            ];
+          } == [ ];
       "excludeProviders also removes a provider given as a package" =
         pick {
           providers = [
@@ -859,7 +889,7 @@ let
               );
             in
             builtins.attrNames p.availableProviders == builtins.attrNames (builtins.removeAttrs drivers left)
-            && map lib.getName p.providers == map lib.getName (builtins.attrValues p.availableProviders);
+            && map lib.getName (full p).providers == map lib.getName (builtins.attrValues p.availableProviders);
         in
         builtins.all (check "latest") [
           packages.t3
@@ -900,12 +930,6 @@ let
             "grok"
           ];
         })
-        && fails (
-          helper.named {
-            providers = [ "grok" ];
-            excludeProviders = [ ];
-          }
-        )
         &&
           helper.goneMessage "grok"
           == ''t3code: "grok" isn't a provider of this T3 Code release: the reason. The providers are: ${lib.concatStringsSep ", " all}. See the README, "Agent providers".'';
@@ -918,43 +942,60 @@ let
         && lib.hasInfix "antigravity, claudeAgent, codex" (unknown "gemini");
     } "";
 
-  # t3code-free and t3-free: free packages only, all the way down, so the
-  # binary cache may hold them.
-  free-variant =
+  # The default wrappers bundle no providers and no preview browser, and
+  # leave usage data off: free packages only, all the way down, so the
+  # binary cache may hold t3code and t3.
+  default-free =
     let
-      free = [
-        packages.t3code-free
-        packages.t3-free
+      wrappers = present [
+        packages.t3code
+        packages.t3
+        (packages.t3code-nightly or null)
+        (packages.t3-nightly or null)
+      ];
+      unfree = import ../pkgs/unfree.nix;
+      freeTarget = if freeSet == null then overlayPkgs.t3code-nix else freeSet;
+      closure = writeClosure [
+        packages.t3
+        packages.t3code
       ];
     in
-    conditions "free-variant" {
-      # The set's free providers (four in the flake's; the stable set may
-      # lack one until its snapshot moves).
-      "the free providers" =
-        map lib.getName packages.t3-free.providers == map lib.getName (
-          builtins.filter (p: !builtins.elem (lib.getName p) (import ../pkgs/unfree.nix)) (
-            builtins.attrValues drivers
-          )
-        );
-      "no preview browser" = builtins.all (p: p.previewBrowser == null) free;
-      "named -free, apart from the full packages" =
-        lib.getName packages.t3code-free == "t3code-free" && lib.getName packages.t3-free == "t3-free";
-      "the full packages are not free to an overlay user" =
-        if freeSet == null then
-          fails overlayPkgs.t3code.drvPath && fails overlayPkgs.t3code-nix.t3.drvPath
-        else
-          fails freeSet.t3code.drvPath && fails freeSet.t3.drvPath;
-      # Evaluating them without allowUnfree proves nothing unfree is anywhere
-      # in their build graph (cache.ts checks the closure again before each
-      # push).
-      "an overlay user without allowUnfree gets the same derivations" =
-        if freeSet == null then
-          overlayPkgs.t3code-free.drvPath == noFallback.t3code-free.drvPath
-          && overlayPkgs.t3code-nix.t3-free.drvPath == packages.t3-free.drvPath
-        else
-          freeSet.t3code-free.drvPath == packages.t3code-free.drvPath
-          && freeSet.t3-free.drvPath == packages.t3-free.drvPath;
-    } "";
+    conditions "default-free"
+      {
+        "no providers, no preview browser, telemetry off, substitutable, and free licence by default" =
+          builtins.all
+            (
+              p:
+              p.providers == [ ]
+              && p.previewBrowser == null
+              && p.passthru.telemetry == false
+              && p.allowSubstitutes
+              && p.meta.license.free
+            )
+            wrappers;
+        # Evaluating them without allowUnfree proves nothing unfree is anywhere
+        # in their build graph (cache.ts checks the closure again before each
+        # push).
+        "an overlay user without allowUnfree gets the same derivations" =
+          if freeSet == null then
+            overlayPkgs.t3code-nix.t3.drvPath == packages.t3.drvPath
+            && overlayPkgs.t3code-nix.t3code.drvPath == noFallback.t3code.drvPath
+            && !fails overlayPkgs.t3code.drvPath
+          else
+            freeSet.t3.drvPath == packages.t3.drvPath && freeSet.t3code.drvPath == packages.t3code.drvPath;
+        "an unfree provider or the preview browser is still refused without allowUnfree" =
+          fails (freeTarget.t3.override { providers = [ "claude" ]; }).drvPath
+          && fails (freeTarget.t3.override { withPreviewBrowser = true; }).drvPath;
+      }
+      ''
+        for name in ${lib.escapeShellArgs unfree}; do
+          if grep -qE -- "^/nix/store/[0-9a-z]+-$name(-|\$)" ${closure}; then
+            echo "default closure contains unfree package $name:"
+            grep -E -- "^/nix/store/[0-9a-z]+-$name(-|\$)" ${closure}
+            exit 1
+          fi
+        done
+      '';
 
   # No package depends on which commit it was built from (self.rev and the
   # like), so the paths the tests built are the published commit's paths and
@@ -1078,20 +1119,50 @@ let
         };
         cache = example;
       };
+      aliasedSystem =
+        settings:
+        (import (path + "/nixos/lib/eval-config.nix") {
+          system = null;
+          modules = [
+            self.nixosModules.default
+            {
+              nixpkgs.pkgs = pkgs;
+              programs.t3code-nix = settings;
+            }
+          ];
+        }).config;
+      # A distinct, free explicit package of this flake.
+      otherApp = packages.t3code.override { acpRuntimes = [ "uv" ]; };
       real = system self.nixosModules.default { enable = true; };
+      realCli = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+      };
+      withProviders = system self.nixosModules.default {
+        enable = true;
+        providers = [
+          "codex"
+          "claude"
+        ];
+      };
       on = system withCache { enable = true; };
       noCache = system withCache {
         enable = true;
         binaryCache = false;
         runtimeCompat = true;
-        package = packages.t3-free;
+        package = otherApp;
       };
       off = system withCache { };
       noPolicy = system self.nixosModules.default {
         enable = true;
+        providers = [ "claude" ];
         claudeCodePolicy = false;
       };
       serverOnly = system self.nixosModules.default {
+        providers = [
+          "codex"
+          "claude"
+        ];
         server.enable = true;
         server.users = [ "u" ];
       };
@@ -1124,14 +1195,14 @@ let
         excludeProviders = [ "claude-code" ];
         cli.enable = true;
       };
-      freePicked = system self.nixosModules.default {
+      explicitPicked = system self.nixosModules.default {
         enable = true;
-        package = packages.t3code-free;
+        package = otherApp;
         providers = [ "codex" ];
       };
-      freeCli = system self.nixosModules.default {
+      explicitCli = system self.nixosModules.default {
         enable = true;
-        package = packages.t3code-free;
+        package = otherApp;
         cli.enable = true;
       };
       customCli = system self.nixosModules.default {
@@ -1176,10 +1247,10 @@ let
         acpRuntimes = [ ];
         cli.enable = true;
       };
-      acpFree = system self.nixosModules.default {
+      acpExplicit = system self.nixosModules.default {
         enable = true;
-        package = packages.t3code-free;
-        acpRuntimes = [ "uv" ];
+        package = otherApp;
+        acpRuntimes = [ "nodejs" ];
       };
       acpServer = system self.nixosModules.default {
         server.enable = true;
@@ -1197,9 +1268,9 @@ let
         enable = true;
         electron = "bundled";
       };
-      electronFree = system self.nixosModules.default {
+      electronExplicit = system self.nixosModules.default {
         enable = true;
-        package = packages.t3code-free;
+        package = otherApp;
         electron = "bundled";
       };
       electronCli = system self.nixosModules.default {
@@ -1280,6 +1351,10 @@ let
       };
       offPath = system self.nixosModules.default {
         enable = true;
+        providers = [
+          "codex"
+          "claude"
+        ];
         providersOnPath = false;
       };
       cached = c: builtins.elem example.url c.nix.settings.substituters;
@@ -1314,29 +1389,42 @@ let
       };
       highPrio = p: (p.meta.priority or 5) < 5;
       doctorOf = c: builtins.head (installed c "t3code-nix-doctor");
-      # Usage data (telemetry.enable).
+      # Usage data (telemetry.enable) and preview browser (previewBrowser.enable).
       telemetryOf = c: name: map (p: p.passthru.telemetry) (installed c name);
-      telOff = system self.nixosModules.default {
+      browserOf = c: name: map (p: (p.passthru.previewBrowser or null) != null) (installed c name);
+      telOn = system self.nixosModules.default {
         enable = true;
         cli.enable = true;
-        telemetry.enable = false;
+        telemetry.enable = true;
       };
-      telServer = system self.nixosModules.default {
+      telServerOn = system self.nixosModules.default {
         server.enable = true;
         server.users = [ "u" ];
-        telemetry.enable = false;
+        telemetry.enable = true;
       };
-      telPicked = system self.nixosModules.default {
+      telPickedOn = system self.nixosModules.default {
         enable = true;
         cli.enable = true;
         providers = [ "codex" ];
         acpRuntimes = [ "nodejs" ];
-        telemetry.enable = false;
+        telemetry.enable = true;
       };
-      telKept = system self.nixosModules.default {
+      telKeptOn = system self.nixosModules.default {
         enable = true;
         cli.enable = true;
-        package = packages.t3code.override { telemetry = false; };
+        package = packages.t3code.override { telemetry = true; };
+      };
+      telForcedOff = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = packages.t3code.override { telemetry = true; };
+        telemetry.enable = false;
+      };
+      telOtherOn = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = pkgs.hello;
+        telemetry.enable = true;
       };
       telOther = system self.nixosModules.default {
         enable = true;
@@ -1345,13 +1433,31 @@ let
         acpRuntimes = [ "nodejs" ];
         telemetry.enable = false;
       };
-      # A wrapper from before telemetry: providers and acpRuntimes, no
-      # telemetry.
+      # A wrapper from before telemetry and previewBrowser: providers and
+      # acpRuntimes, neither newer passthru.
       telOlderPkg = plain // {
         providers = [ ];
         passthru.providers = [ ];
         passthru.acpRuntimes = [ ];
-        override = args: if args ? telemetry then throw "unexpected argument telemetry" else telOlderPkg;
+        override =
+          args:
+          if args ? telemetry then
+            throw "unexpected argument telemetry"
+          else if args ? withPreviewBrowser then
+            throw "unexpected argument withPreviewBrowser"
+          else
+            telOlderPkg;
+      };
+      telOlderOn = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = telOlderPkg;
+        telemetry.enable = true;
+      };
+      telOlderUnset = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = telOlderPkg;
       };
       # The server without the app, whatever `package` is: its t3 takes it.
       telServerOther = system self.nixosModules.default {
@@ -1380,38 +1486,112 @@ let
           !a.assertion
           &&
             a.message
-            == "programs.t3code: telemetry.enable = false needs a package from a t3code-nix that has it (t3code, t3code-nightly, t3code-free, t3 … or an .override of one), not ${
+            == "programs.t3code: telemetry.enable = false needs a package from a t3code-nix that has it (t3code, t3code-nightly, t3 … or an .override of one), not ${
               c.programs.t3code.package.name or "this package"
             }; or set T3CODE_TELEMETRY_ENABLED=false in its environment yourself."
         ) c.assertions;
-      # The update notice's check (updateCheck.enable).
-      updateCheckOf = c: name: map (p: p.passthru.updateCheck) (installed c name);
-      updOff = system self.nixosModules.default {
+      browserOn = system self.nixosModules.default {
         enable = true;
         cli.enable = true;
-        updateCheck.enable = false;
+        previewBrowser.enable = true;
       };
-      updOther = system self.nixosModules.default {
+      browserServerOn = system self.nixosModules.default {
+        server.enable = true;
+        server.users = [ "u" ];
+        previewBrowser.enable = true;
+      };
+      browserKeptOn = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = packages.t3code.override { withPreviewBrowser = true; };
+      };
+      browserForcedOff = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = packages.t3code.override { withPreviewBrowser = true; };
+        previewBrowser.enable = false;
+      };
+      browserUnwrapped = system self.nixosModules.default {
+        enable = true;
+        package = packages.t3code-unwrapped;
+        previewBrowser.enable = true;
+      };
+      browserOther = system self.nixosModules.default {
         enable = true;
         package = pkgs.hello;
-        updateCheck.enable = false;
+        previewBrowser.enable = true;
       };
-      updOlder = system self.nixosModules.default {
+      browserOlder = system self.nixosModules.default {
         enable = true;
         package = telOlderPkg;
-        updateCheck.enable = false;
+        previewBrowser.enable = true;
       };
-      updateCheckFails =
+      browserServerOtherOn = system self.nixosModules.default {
+        package = pkgs.hello;
+        server.enable = true;
+        previewBrowser.enable = true;
+      };
+      browserServerOtherOff = system self.nixosModules.default {
+        package = pkgs.hello;
+        server.enable = true;
+        previewBrowser.enable = false;
+      };
+      browserFails =
         c:
         builtins.any (
           a:
           !a.assertion
           &&
             a.message
-            == "programs.t3code: updateCheck.enable = false needs this flake's desktop app from a t3code-nix that has it (t3code, t3code-nightly, t3code-free … or an .override of one), not ${
+            == "programs.t3code: previewBrowser.enable needs a package from this flake with providers (t3code, t3code-nightly, t3 … or an .override of one), not ${
               c.programs.t3code.package.name or "this package"
-            }."
+            }; or leave it unset and use .override { withPreviewBrowser = true; }."
         ) c.assertions;
+      browserAliased = aliasedSystem {
+        enable = true;
+        cli.enable = true;
+        previewBrowser.enable = true;
+      };
+      # Priority for telemetry.enable and previewBrowser.enable, through both
+      # programs.t3code and the programs.t3code-nix alias: plain and mkDefault
+      # count as set (turning an overridden-on package off), while
+      # mkOptionDefault ties the declared default (1500) and leaves the package
+      # alone.
+      bothOnPkg = packages.t3code.override {
+        telemetry = true;
+        withPreviewBrowser = true;
+      };
+      prioWith =
+        eval: val:
+        eval {
+          enable = true;
+          cli.enable = true;
+          package = bothOnPkg;
+          telemetry.enable = val;
+          previewBrowser.enable = val;
+        };
+      prioDirectPlain = prioWith (system self.nixosModules.default) false;
+      prioDirectMkDefault = prioWith (system self.nixosModules.default) (lib.mkDefault false);
+      prioDirectOptDefault = prioWith (system self.nixosModules.default) (lib.mkOptionDefault true);
+      prioAliasPlain = prioWith aliasedSystem false;
+      prioAliasMkDefault = prioWith aliasedSystem (lib.mkDefault false);
+      prioAliasOptDefault = prioWith aliasedSystem (lib.mkOptionDefault true);
+      prioOtherOptDefault = system self.nixosModules.default {
+        enable = true;
+        cli.enable = true;
+        package = pkgs.hello;
+        telemetry.enable = lib.mkOptionDefault true;
+        previewBrowser.enable = lib.mkOptionDefault true;
+      };
+      # Removed option: updateCheck.enable fails in both namespaces.
+      updRemovedDirect = system self.nixosModules.default {
+        enable = true;
+        updateCheck.enable = false;
+      };
+      updRemovedAlias = aliasedSystem {
+        enable = true;
+        updateCheck.enable = false;
+      };
       # The desktop app's port (openFirewall, port).
       portOf = c: name: map (p: p.passthru.port) (installed c name);
       opened = c: c.networking.firewall.allowedTCPPorts;
@@ -1488,7 +1668,7 @@ let
       portFails =
         c:
         failed c == [
-          "programs.t3code: openFirewall needs this flake's desktop app from a t3code-nix that has `port` (t3code, t3code-nightly, t3code-free or an .override of one), not ${c.programs.t3code.package.name}; or open the app's port with networking.firewall.allowedTCPPorts yourself."
+          "programs.t3code: openFirewall needs this flake's desktop app from a t3code-nix that has `port` (t3code, t3code-nightly or an .override of one), not ${c.programs.t3code.package.name}; or open the app's port with networking.firewall.allowedTCPPorts yourself."
         ];
       # Whether evaluating it (all of it) fails.
       throws = x: !(builtins.tryEval (builtins.deepSeq x x)).success;
@@ -1526,7 +1706,6 @@ let
           (builtins.head (installed fwPicked "t3code")).drvPath == (withCliApp.override {
             providers = [ "codex" ];
             electron = "bundled";
-            telemetry = false;
             port = 3780;
           }).drvPath
         &&
@@ -1598,23 +1777,34 @@ let
             }).config;
         in
         portOf c "t3code" == [ 3790 ] && opened c == [ 3790 ];
-      "telemetry.enable = false reaches the app and the CLI" =
-        telemetryOf telOff "t3code" == [ false ] && telemetryOf telOff "t3" == [ false ];
-      "on by default, app and CLI" =
-        telemetryOf real "t3code" == [ true ] && telemetryOf srvDefault "t3" == [ true ];
-      "a server-only host's t3 has it, and the server runs that t3" =
-        telemetryOf telServer "t3" == [ false ]
-        && lib.hasPrefix "${(latestCli.override { telemetry = false; })}/bin/" (exec telServer);
-      "it goes with providers and acpRuntimes" =
-        telemetryOf telPicked "t3code" == [ false ]
-        && telemetryOf telPicked "t3" == [ false ]
-        && providersOf telPicked "t3code" == [ [ "codex" ] ]
-        && providersOf telPicked "t3" == [ [ "codex" ] ]
-        && acpOf telPicked "t3code" == [ [ "nodejs" ] ]
-        && acpOf telPicked "t3" == [ [ "nodejs" ] ]
-        && !failedAssertion telPicked;
-      "a package overridden off stays off with the option at its default, and the CLI follows" =
-        telemetryOf telKept "t3code" == [ false ] && telemetryOf telKept "t3" == [ false ];
+      "telemetry is off by default, app and CLI" =
+        telemetryOf realCli "t3code" == [ false ]
+        && telemetryOf realCli "t3" == [ false ]
+        && telemetryOf srvDefault "t3" == [ false ]
+        && !failedAssertion realCli;
+      "telemetry.enable = true reaches the app and the CLI" =
+        telemetryOf telOn "t3code" == [ true ]
+        && telemetryOf telOn "t3" == [ true ]
+        && !failedAssertion telOn;
+      "a server-only host's t3 has telemetry.enable, and the server runs that t3" =
+        telemetryOf telServerOn "t3" == [ true ]
+        && lib.hasPrefix "${(latestCli.override { telemetry = true; })}/bin/" (exec telServerOn)
+        && !failedAssertion telServerOn;
+      "telemetry.enable = true goes with providers and acpRuntimes" =
+        telemetryOf telPickedOn "t3code" == [ true ]
+        && telemetryOf telPickedOn "t3" == [ true ]
+        && providersOf telPickedOn "t3code" == [ [ "codex" ] ]
+        && providersOf telPickedOn "t3" == [ [ "codex" ] ]
+        && acpOf telPickedOn "t3code" == [ [ "nodejs" ] ]
+        && acpOf telPickedOn "t3" == [ [ "nodejs" ] ]
+        && !failedAssertion telPickedOn;
+      "a package overridden on stays on with telemetry.enable unset, and the CLI follows; explicit false beats it" =
+        telemetryOf telKeptOn "t3code" == [ true ]
+        && telemetryOf telKeptOn "t3" == [ true ]
+        && telemetryOf telForcedOff "t3code" == [ false ]
+        && telemetryOf telForcedOff "t3" == [ false ]
+        && !failedAssertion telKeptOn
+        && !failedAssertion telForcedOff;
       "an app given as a store path string still gives a doctor" =
         let
           # (lib.getName can't read the string: the doctor among the rest.)
@@ -1639,42 +1829,114 @@ let
         && telemetryOf telServerOlder "t3" == [ false ]
         && !failedAssertion telServerOther
         && !failedAssertion telServerOlder;
-      "telemetry: a package that can't take it fails with its own message" =
+      "telemetry: explicit false on a package that can't take it fails with its own message" =
         telemetryFails telOther && !failedAssertion other;
       "telemetry: so does a wrapper from before it, rather than an evaluation error" =
         telemetryFails telOlder
         && (builtins.tryEval (builtins.deepSeq (map (p: p.name) telOlder.environment.systemPackages) true))
           .success;
-      "telemetry: a foreign app with the option at its default still evaluates" =
-        !failedAssertion otherCli
+      "telemetry: true or unset on a foreign or older package evaluates without failing" =
+        telemetryOf telOtherOn "t3" == [ true ]
+        && telemetryOf telOlderOn "t3" == [ true ]
+        && telemetryOf telOlderUnset "t3" == [ false ]
+        && !failedAssertion telOtherOn
+        && !failedAssertion telOlderOn
+        && !failedAssertion telOlderUnset
+        && !failedAssertion otherCli
         && (builtins.tryEval (builtins.deepSeq (map (p: p.name) otherCli.environment.systemPackages) true))
-          .success;
-      "updateCheck.enable = false reaches the app, not the CLI; on by default" =
-        updateCheckOf updOff "t3code" == [ false ]
-        && updateCheckOf updOff "t3" == [ true ]
-        && updateCheckOf real "t3code" == [ true ]
-        && !failedAssertion updOff;
-      "updateCheck: the app's URL is its pins' file; the CLI has none and refuses it" =
-        packages.t3code.updateUrl == "https://boltflake.github.io/t3code-nix/updates/t3code.json"
-        &&
-          packages.t3code-nightly.updateUrl
-          == "https://boltflake.github.io/t3code-nix/updates/t3code-nightly.json"
-        && packages.t3code-free.updateUrl == packages.t3code.updateUrl
-        && packages.t3.updateUrl == null
-        && throws (packages.t3.override { updateCheck = false; }).drvPath
-        && throws (packages.t3code.override { updateCheck = "no"; }).drvPath
-        && !throws (packages.t3code.override { updateCheck = false; }).drvPath;
-      "updateCheck: a package that can't take it fails with its own message" =
-        updateCheckFails updOther
-        && updateCheckFails updOlder
-        && (builtins.tryEval (builtins.deepSeq (map (p: p.name) updOlder.environment.systemPackages) true))
-          .success;
-      "the doctor gets the app's and the CLI's usage data settings" =
-        (doctorOf telOff).appTelemetry == false
-        && (doctorOf telOff).cliTelemetry == false
-        && (doctorOf real).appTelemetry == true
-        && (doctorOf telServer).appTelemetry == "none"
-        && (doctorOf telServer).cliTelemetry == false;
+          .success
+        && (builtins.tryEval (
+          builtins.deepSeq (map (p: p.name) telOlderOn.environment.systemPackages) true
+        )).success;
+      "previewBrowser is off by default, app and CLI" =
+        browserOf realCli "t3code" == [ false ]
+        && browserOf realCli "t3" == [ false ]
+        && browserOf srvDefault "t3" == [ false ];
+      "previewBrowser.enable = true reaches the app, the CLI and the server's t3, and works via the alias" =
+        browserOf browserOn "t3code" == [ true ]
+        && browserOf browserOn "t3" == [ true ]
+        && browserOf browserServerOn "t3" == [ true ]
+        && lib.hasPrefix "${(latestCli.override { withPreviewBrowser = true; })}/bin/" (
+          exec browserServerOn
+        )
+        && browserOf browserAliased "t3code" == [ true ]
+        && browserOf browserAliased "t3" == [ true ]
+        && !failedAssertion browserOn
+        && !failedAssertion browserServerOn
+        && !failedAssertion browserAliased;
+      "previewBrowser follows an overridden package when unset, and explicit false beats it" =
+        browserOf browserKeptOn "t3code" == [ true ]
+        && browserOf browserKeptOn "t3" == [ true ]
+        && browserOf browserForcedOff "t3code" == [ false ]
+        && browserOf browserForcedOff "t3" == [ false ]
+        && !failedAssertion browserKeptOn
+        && !failedAssertion browserForcedOff;
+      "previewBrowser.enable = true fails with its own message on a package that can't take it" =
+        browserFails browserUnwrapped
+        && browserFails browserOther
+        && browserFails browserOlder
+        && (builtins.tryEval (
+          builtins.deepSeq (map (p: p.name) browserOlder.environment.systemPackages) true
+        )).success;
+      "previewBrowser on a server-only host with a foreign package evaluates for both true and explicit false" =
+        browserOf browserServerOtherOn "t3" == [ true ]
+        && browserOf browserServerOtherOff "t3" == [ false ]
+        && !failedAssertion browserServerOtherOn
+        && !failedAssertion browserServerOtherOff;
+      "telemetry and previewBrowser priority: plain and mkDefault win, mkOptionDefault ties the default, in both namespaces" =
+        telemetryOf prioDirectPlain "t3code" == [ false ]
+        && telemetryOf prioDirectPlain "t3" == [ false ]
+        && browserOf prioDirectPlain "t3code" == [ false ]
+        && browserOf prioDirectPlain "t3" == [ false ]
+        && telemetryOf prioDirectMkDefault "t3code" == [ false ]
+        && telemetryOf prioDirectMkDefault "t3" == [ false ]
+        && browserOf prioDirectMkDefault "t3code" == [ false ]
+        && browserOf prioDirectMkDefault "t3" == [ false ]
+        && telemetryOf prioDirectOptDefault "t3code" == [ true ]
+        && telemetryOf prioDirectOptDefault "t3" == [ true ]
+        && browserOf prioDirectOptDefault "t3code" == [ true ]
+        && browserOf prioDirectOptDefault "t3" == [ true ]
+        && !failedAssertion prioDirectOptDefault
+        && telemetryOf prioAliasPlain "t3code" == [ false ]
+        && telemetryOf prioAliasPlain "t3" == [ false ]
+        && browserOf prioAliasPlain "t3code" == [ false ]
+        && browserOf prioAliasPlain "t3" == [ false ]
+        && telemetryOf prioAliasMkDefault "t3code" == [ false ]
+        && telemetryOf prioAliasMkDefault "t3" == [ false ]
+        && browserOf prioAliasMkDefault "t3code" == [ false ]
+        && browserOf prioAliasMkDefault "t3" == [ false ]
+        && telemetryOf prioAliasOptDefault "t3code" == [ true ]
+        && telemetryOf prioAliasOptDefault "t3" == [ true ]
+        && browserOf prioAliasOptDefault "t3code" == [ true ]
+        && browserOf prioAliasOptDefault "t3" == [ true ]
+        && !failedAssertion prioAliasOptDefault
+        && telemetryOf prioOtherOptDefault "t3" == [ false ]
+        && browserOf prioOtherOptDefault "t3" == [ false ]
+        && !failedAssertion prioOtherOptDefault;
+      "updateCheck.enable is a removed option in both namespaces" =
+        builtins.any (
+          a: !a.assertion && lib.hasInfix "update notice was removed" a.message
+        ) updRemovedDirect.assertions
+        && builtins.any (
+          a: !a.assertion && lib.hasInfix "update notice was removed" a.message
+        ) updRemovedAlias.assertions;
+      "the doctor gets the app's and the CLI's usage data and preview browser settings" =
+        (doctorOf real).appTelemetry == false
+        && (doctorOf real).cliTelemetry == false
+        && (doctorOf real).appBrowser == false
+        && (doctorOf real).cliBrowser == false
+        && (doctorOf telOn).appTelemetry == true
+        && (doctorOf telOn).cliTelemetry == true
+        && (doctorOf srvDefault).appTelemetry == "none"
+        && (doctorOf srvDefault).cliTelemetry == false
+        && (doctorOf telServerOn).appTelemetry == "none"
+        && (doctorOf telServerOn).cliTelemetry == true
+        && (doctorOf browserOn).appBrowser == true
+        && (doctorOf browserOn).cliBrowser == true
+        && (doctorOf browserServerOn).appBrowser == "none"
+        && (doctorOf browserServerOn).cliBrowser == true
+        && (doctorOf otherCli).appTelemetry == null
+        && (doctorOf otherCli).appBrowser == null;
       "the server's unit carries the Description the doctor knows this flake's units by" =
         lib.hasInfix "\nDescription=${packages.doctor.unitDescription}\n"
           srvDefault.systemd.user.units."t3code-server.service".text;
@@ -1762,24 +2024,27 @@ let
         && (builtins.tryEval appServerOnly.system.path.drvPath).success;
       "enable installs this flake's t3code" =
         builtins.elem packages.t3code real.environment.systemPackages;
+      "nothing on PATH and no claude policy by default" = onPath real == [ ] && policy real == null;
       "the bundled providers go on PATH, at low priority, so the owner's own win" =
-        onPath real == sortedDrvs packages.t3code.providers
-        && builtins.all (p: (p.meta.priority or 5) > 5) (providersInstalled real);
+        onPath withProviders == sortedDrvs (builtins.head (installed withProviders "t3code")).providers
+        && providersInstalled withProviders != [ ]
+        && builtins.all (p: (p.meta.priority or 5) > 5) (providersInstalled withProviders);
       "only the selected providers go on PATH, as the app bundles them" =
         onPath picked == sortedDrvs (lib.concatMap (p: p.providers) (installed picked "t3code"))
         && names (providersInstalled picked) == [ "codex" ];
-      "a server-only host puts its server's providers on PATH, also when the app's package has none" =
-        onPath serverOnly == sortedDrvs latestCli.providers
-        && onPath otherPackage == sortedDrvs packages.t3.providers;
-      "with an app package that has no providers, cli.enable's t3 puts its providers on PATH and gets claude's policy" =
-        onPath otherCli == sortedDrvs packages.t3.providers && policy otherCli != null;
+      "a server-only host puts its server's providers on PATH, and a foreign package bundles none" =
+        onPath serverOnly == sortedDrvs (builtins.head (installed serverOnly "t3")).providers
+        && onPath serverOnly != [ ]
+        && onPath otherPackage == [ ];
+      "with an app package that has no providers, cli.enable's t3 bundles nothing and gets no policy" =
+        onPath otherCli == [ ] && policy otherCli == null;
       "cli.enable alone puts no providers on PATH either" = onPath cliAlone == [ ];
       "providersOnPath = false keeps them inside T3 Code, and the option adds nothing else" =
         onPath offPath == [ ]
-        && builtins.elem packages.t3code offPath.environment.systemPackages
+        && builtins.elem (builtins.head (installed withProviders "t3code")) offPath.environment.systemPackages
         &&
-          lib.subtractLists (sortedDrvs (providersInstalled real)) (
-            sortedDrvs real.environment.systemPackages
+          lib.subtractLists (sortedDrvs (providersInstalled withProviders)) (
+            sortedDrvs withProviders.environment.systemPackages
           ) == sortedDrvs offPath.environment.systemPackages;
       "cli.enable alone warns that it does nothing; with enable, it doesn't" =
         builtins.any (lib.hasPrefix "programs.t3code.cli.enable installs") cliAlone.warnings
@@ -1789,22 +2054,26 @@ let
         && (cache.publicKey == null || builtins.elem cache.publicKey real.nix.settings.trusted-public-keys);
       "nix-ld stays off by default" = !real.programs.nix-ld.enable;
       "claude's machine policy turns its updates off when claude is bundled, as a copied file" =
-        (policy real).mode == "0444"
+        (policy withProviders).mode == "0444"
         &&
-          (builtins.fromJSON (policy real).text).env == {
+          (builtins.fromJSON (policy withProviders).text).env == {
             DISABLE_UPDATES = "1";
             DISABLE_AUTOUPDATER = "1";
             DISABLE_INSTALLATION_CHECKS = "1";
           };
       "no claude policy without claude, or with claudeCodePolicy = false" =
-        policy noCache == null && policy picked == null && policy noPolicy == null;
-      "claude's policy is written for a server-only host, and when the server's t3 bundles claude though the app's package has no list" =
-        policy serverOnly != null && policy otherPackage != null;
+        policy real == null
+        && policy noCache == null
+        && policy picked == null
+        && policy noPolicy == null
+        && policy srvDefault == null;
+      "claude's policy is written for a server-only host that bundles claude, and not when the fallback t3 bundles none" =
+        policy serverOnly != null && policy otherPackage == null;
       "binaryCache adds the substituter and its key" = cached on && keyed on;
       "cache.nixos.org stays" = builtins.elem "https://cache.nixos.org/" on.nix.settings.substituters;
       "binaryCache = false adds neither" = !cached noCache && !keyed noCache;
       "package is installed instead of the default" =
-        builtins.elem packages.t3-free noCache.environment.systemPackages
+        builtins.elem otherApp noCache.environment.systemPackages
         && !builtins.elem packages.t3code noCache.environment.systemPackages;
       "runtimeCompat turns on nix-ld" = noCache.programs.nix-ld.enable;
       "runtimeCompat has every library t3 links against" =
@@ -1887,7 +2156,7 @@ let
       "providers and excludeProviders pick the app's and the CLI's providers" =
         providersOf picked "t3code" == [ [ "codex" ] ] && providersOf picked "t3" == [ [ "codex" ] ];
       "they override whatever package is" =
-        providersOf freePicked "t3code-free" == [ [ "codex" ] ] && !failedAssertion freePicked;
+        providersOf explicitPicked "t3code" == [ [ "codex" ] ] && !failedAssertion explicitPicked;
       "a misspelt provider fails the build" = fails (providersOf typo "t3code");
       "electron: unset, the package's own choice (auto)" =
         map (p: p.passthru.electron.reason) (installed electronUnset "t3code")
@@ -1896,15 +2165,15 @@ let
         map (p: p.passthru.electron.reason) (installed electronSet "t3code") == [ "set to bundled" ]
         && !failedAssertion electronSet;
       "electron: on an explicit package of this flake" =
-        map (p: p.passthru.electron.reason) (installed electronFree "t3code-free") == [ "set to bundled" ];
+        map (p: p.passthru.electron.reason) (installed electronExplicit "t3code") == [ "set to bundled" ];
       "electron: a package that can't take it fails an assertion" = failedAssertion electronCli;
       "acpRuntimes reaches the app and the CLI" =
         acpOf acpSet "t3code" == [ [ "nodejs" ] ] && acpOf acpSet "t3" == [ [ "nodejs" ] ];
       "unset, the package's own list stays, and the CLI follows the app" =
         acpOf acpKept "t3code" == [ [ "uv" ] ] && acpOf acpKept "t3" == [ [ "uv" ] ];
       "[ ] clears it" = acpOf acpCleared "t3code" == [ [ ] ] && acpOf acpCleared "t3" == [ [ ] ];
-      "it applies to t3code-free too" =
-        acpOf acpFree "t3code-free" == [ [ "uv" ] ] && !failedAssertion acpFree;
+      "it applies to an explicit package of this flake too" =
+        acpOf acpExplicit "t3code" == [ [ "nodejs" ] ] && !failedAssertion acpExplicit;
       "the server's t3 gets it" =
         lib.hasPrefix "${(latestCli.override { acpRuntimes = [ "nodejs" ]; })}/bin/" (exec acpServer);
       "a package that can't take it fails an assertion" = failedAssertion acpOther;
@@ -1999,8 +2268,8 @@ let
             "|3dprinter"
           ];
       "the CLI bundles what the app bundles" =
-        providersOf freeCli "t3" == providersOf freeCli "t3code-free"
-        && builtins.all (p: p.previewBrowser == null) (installed freeCli "t3")
+        providersOf explicitCli "t3" == providersOf explicitCli "t3code"
+        && builtins.all (p: p.previewBrowser == null) (installed explicitCli "t3")
         && providersOf customCli "t3" == [ [ "pi" ] ];
       "a package of another kind is installed as it is" =
         builtins.elem plain other.environment.systemPackages && !failedAssertion other;
@@ -2435,10 +2704,29 @@ let
       telemetryOff = telemetryWith "nixos" false false;
       telemetryOffHm = telemetryWith "home-manager" false false;
       telemetryMixed = telemetryWith "nixos" false true;
-      telemetryServerOnly = telemetryWith "nixos" "none" false;
+      telemetryServerOnly = (telemetryWith "nixos" "none" false).override { appBrowser = "none"; };
       telemetryStandalone = telemetryWith null false false;
       telemetryStandaloneOn = telemetryWith null true true;
       telemetryUnknown = telemetryWith "nixos" null null;
+      # Preview browser: this build's setting for the app and the CLI.
+      browserWith =
+        module: app: cli:
+        (doctorWith [ codex ] "on").override {
+          inherit module;
+          appBrowser = app;
+          cliBrowser = cli;
+        };
+      browserBundled = browserWith "nixos" true true;
+      browserMissing = browserWith "nixos" false false;
+      browserMissingHm = browserWith "home-manager" false false;
+      browserServerOnly = (browserWith "nixos" "none" false).override { appTelemetry = "none"; };
+      browserAppOnly = (browserWith "nixos" false false).override { cliInstalled = false; };
+      browserStandalone = browserWith null false false;
+      browserUnknown = browserWith "nixos" null null;
+      # No providers bundled at all.
+      noProvidersNixos = (doctorWith [ ] "on").override { module = "nixos"; };
+      noProvidersHm = (doctorWith [ ] "on").override { module = "home-manager"; };
+      noProvidersStandalone = doctorWith [ ] "on";
       telemetryServerOff = (telemetryWith "nixos" false false).override { server = "off"; };
       telemetryServerExcluded = (telemetryWith "nixos" false false).override { serverUsers = [ "bob" ]; };
       telemetryAppOnly = (telemetryWith "nixos" false false).override { cliInstalled = false; };
@@ -3744,9 +4032,9 @@ let
         # Usage data: this build's setting, app and CLI apart.
         scenario
         run ${telemetryOn} telemetry-on 0
-        has "OK       the app: on (T3 Code's default)"
+        has "OK       the app: on (this build's telemetry setting)"
         has "→ to turn it off, set programs.t3code.telemetry.enable = false"
-        has "OK       t3 (the CLI and server): on (T3 Code's default)"
+        has "OK       t3 (the CLI and server): on (this build's telemetry setting)"
         run ${telemetryOff} telemetry-off 0
         has "OK       the app: off (this build's telemetry setting)"
         has "OK       t3 (the CLI and server): off (this build's telemetry setting)"
@@ -3777,9 +4065,63 @@ let
         run ${telemetryOn} telemetry-t3-other-package-on 0
         hasnt "may not apply to it"
         scenario
-        run ${telemetryStandaloneOn} telemetry-standalone 0
-        has "on (T3 Code's default); this doctor knows this flake's default packages, not one you overrode"
-        has "→ to turn it off, use the package with .override { telemetry = false; }"
+        run ${telemetryStandalone} telemetry-standalone-off 0
+        has "OK       the app: off (this build's telemetry setting); this doctor knows this flake's default packages, not one you overrode"
+        has "OK       t3 (the CLI and server): off (this build's telemetry setting); this doctor knows this flake's default packages, not one you overrode"
+        run ${telemetryStandaloneOn} telemetry-standalone-on 0
+        has "OK       the app: on (this build's telemetry setting)"
+        has "→ to turn it off, drop telemetry = true from the package's .override, or set T3CODE_TELEMETRY_ENABLED=false"
+
+        # Preview browser: bundled, not bundled, unknown, server only, app only, standalone.
+        scenario
+        run ${browserBundled} browser-bundled 0
+        has "Preview browser (HTML previews, screenshots and recordings):"
+        has "OK       the app: bundled"
+        has "OK       t3 (the CLI and server): bundled"
+        hasnt "WARN"
+        run ${browserMissing} browser-missing 0
+        has "OK       the app: not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld"
+        has "→ to bundle it (recommended), set programs.t3code.previewBrowser.enable = true"
+        has "OK       t3 (the CLI and server): not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld"
+        hasnt "WARN"
+        run ${browserMissingHm} browser-missing-hm 0
+        has "→ to bundle it (recommended), set programs.t3code-nix.previewBrowser.enable = true"
+        run ${browserServerOnly} browser-server-only 0
+        hasnt "the app:"
+        has "OK       t3 (the CLI and server): not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld"
+        run ${browserAppOnly} browser-app-only 0
+        has "OK       the app: not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld"
+        hasnt "t3 (the CLI and server)"
+        run ${browserStandalone} browser-standalone 0
+        has "OK       the app: not bundled; T3 Code downloads its own on first use, which can't start on NixOS without nix-ld; this doctor knows this flake's default packages, not one you overrode"
+        has "→ to bundle it (recommended), use the package with .override { withPreviewBrowser = true; }"
+        run ${browserUnknown} browser-unknown 0
+        has "OK       the app: unknown (a package without t3code-nix's preview browser setting)"
+        has "OK       t3 (the CLI and server): unknown (a package without t3code-nix's preview browser setting)"
+
+        # No providers bundled: one OK line after the list, with the module's or standalone fix.
+        scenario
+        run ${noProvidersNixos} no-providers-nixos 0
+        has "OK       no providers are bundled in this build; T3 Code uses the ones on your PATH"
+        has '→ to bundle some, set programs.t3code.providers = [ "codex" "claude" ]'
+        hasnt "WARN"
+        run ${noProvidersHm} no-providers-hm 0
+        has "OK       no providers are bundled in this build; T3 Code uses the ones on your PATH"
+        has '→ to bundle some, set programs.t3code-nix.providers = [ "codex" "claude" ]'
+        run ${noProvidersStandalone} no-providers-standalone 0
+        has "OK       no providers are bundled in this build; T3 Code uses the ones on your PATH; this doctor knows this flake's default packages, not one you overrode"
+        has '→ to bundle some, '
+        has '.override { providers = [ "codex" "claude" ]; }'
+        run ${doctor} has-providers 0
+        hasnt "no providers are bundled in this build"
+        run ${
+          doctor.override {
+            t3code = packages.t3code.override {
+              providers = [ (runCommand "codex-custom-1.0" { } "mkdir -p $out/bin") ];
+            };
+          }
+        } has-custom-provider 0
+        hasnt "no providers are bundled in this build"
         # This shell's environment, judged per program.
         export T3CODE_TELEMETRY_ENABLED=true
         run ${telemetryOff} telemetry-env-on 0
@@ -4054,6 +4396,10 @@ let
         wrote '    #   the running system'"'"'s version (26.05.13936.ac588ef1c914).'
         has 'nixpkgs: nixos-26.05, from the running system'"'"'s version (26.05.13936.ac588ef1c914)'
         hasLine '  sudo nixos-rebuild switch'
+        has 'providers'
+        has 'previewBrowser.enable'
+        grep -qF 'previewBrowser.enable = true;' $etc/flake.nix || { echo "flake.nix lacks previewBrowser.enable comment"; exit 1; }
+        grep -qF 'telemetry.enable = true;' $etc/flake.nix || { echo "flake.nix lacks telemetry.enable comment"; exit 1; }
         has "To go back before rebuilding, delete $etc/flake.nix."
         hasnt "Flakes aren't"
         hasnt "configuration's name"
@@ -4506,8 +4852,12 @@ let
         tpl.inputs.t3code-nix.url == "github:boltflake/t3code-nix"
         && tpl.inputs.nixpkgs.url == "github:NixOS/nixpkgs/nixos-unstable"
         && !(tpl.inputs.t3code-nix ? inputs);
-      "it imports the user's configuration.nix and enables T3 Code" =
-        host.programs.t3code.enable && host.fileSystems."/".device == "/dev/sda1";
+      "it imports the user's configuration.nix and enables T3 Code, with providers, browser and telemetry off" =
+        host.programs.t3code.enable
+        && host.programs.t3code.providers == null
+        && !host.programs.t3code.previewBrowser.enable
+        && !host.programs.t3code.telemetry.enable
+        && host.fileSystems."/".device == "/dev/sda1";
       "the whole system evaluates" = lib.hasSuffix ".drv" host.system.build.toplevel.drvPath;
     } "";
 
@@ -4541,7 +4891,6 @@ let
           [
             "t3code"
             "t3"
-            "t3-free"
             "codex"
             "doctor"
           ];
@@ -4555,7 +4904,7 @@ let
       "its NixOS module installs T3 Code" = builtins.elem packages.t3code.drvPath (
         map drv nixos.environment.systemPackages
       );
-      "its overlay works" = overlaid.t3code-nix.t3-free.drvPath == packages.t3-free.drvPath;
+      "its overlay works" = overlaid.t3code-nix.t3.drvPath == packages.t3.drvPath;
       # NixOS stable through default.nix: the flake's stable package names
       # (listed from the snapshot's pin files alone, never importing its
       # nixpkgs), and nothing on a system without packages.
@@ -4603,7 +4952,6 @@ let
         '')
         (present [
           packages.t3
-          packages.t3-free
           (packages.t3-nightly or null)
         ])
     + "touch $out"
@@ -6110,429 +6458,6 @@ let
       allowLockOnly = lib.versionAtLeast packages.codex.version "0.174.0";
     }
   ];
-  # Every option of `t3`, `t3 connect` and `t3 service` that takes a separate
-  # value is one the guard skips, on the latest and nightly channels alike. In the help, an option's first column is
-  # its names (`--a, -b`) and, if it takes one, its value's type (`string`,
-  # `<a|b>`, whatever upstream prints): any word that isn't a name.
-  # (`[=type]` is an optional value, taken only with `=`: no separate one.)
-  # With `-v none=1`, the options that take no separate value instead.
-  valueOptions = builtins.toFile "value-options.awk" ''
-    /^  -/ { sub(/^  /, ""); split($0, col, /   */); n = split(col[1], w, " "); value = 0
-      for (i = 1; i <= n; i++) if (w[i] !~ /^-/ && w[i] !~ /^\[=/) value = 1
-      if (value != (none == 1)) for (i = 1; i <= n; i++) if (w[i] ~ /^-/) { sub(/,$/, "", w[i]); print w[i] } }
-  '';
-  # The commands a help lists, as upstream's help renders them: the rows
-  # under SUBCOMMANDS and under each named group (`Name:`), whatever the name
-  # looks like, and an alias after a comma, until EXAMPLES (the only heading
-  # that follows them). Blank lines and other text at the margin (a
-  # description's next lines) don't end it, so no row after them is missed;
-  # an indented one, or one after a margin line ending in `:`, is read as a
-  # command, which only adds a note. A long name may have only one space
-  # before its description, so a row's words are split on spaces.
-  subcommands = builtins.toFile "subcommands.awk" ''
-    $0 == "SUBCOMMANDS" || /^[^ ].*:$/ { s = 1; next }
-    $0 == "EXAMPLES" { s = 0; next }
-    /^[^ ]/ || /^$/ { next }
-    s && /^  [^ ]/ { sub(/^ +/, ""); split($0, w, / +/)
-      if (w[1] ~ /,$/) { sub(/,$/, "", w[1]); print w[1]; print w[2] } else print w[1] }
-  '';
-  # The guard checks hold no release: what doesn't match lib/guard.nix
-  # becomes a note, which the update run turns into a guard-review issue for
-  # that package (scripts/ci/narrow.ts), while the release ships. Each such
-  # check's output is a directory: `checked` lists the packages it compared
-  # (one with no note closes its issue), `notes` holds `PACKAGE<TAB>item`
-  # lines. Only a broken parser (its self-test) fails the check.
-  # An item is `KIND<TAB>CONTEXT<TAB>NAME...`, which scripts/ci/guard-issue.ts
-  # turns into the issue's words: add a kind there before using it here.
-  notes = ''
-    mkdir -p $out
-    : > $out/checked
-    : > $out/notes
-    notes=$out/notes
-    # item PACKAGE KIND CONTEXT < NAMES (one per line; none for a kind
-    # without names). A tab or carriage return in a name becomes a space, so
-    # it stays one name.
-    item() { names=$(tr '\t\r' '  ' | paste -sd '\t'); printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$names" >> "$notes"; }
-  '';
-  # Notes a `kind` item with the names ./have lists and `list` lacks. What
-  # only `list` has (a name one channel or an older release lacks) is just
-  # printed.
-  reviewed = pkg: kind: list: ''
-    sort -u -o have have
-    printf '%s\n' ${lib.escapeShellArgs list} | sort -u > want
-    [ -z "$(comm -13 want have)" ] || comm -13 want have | item ${lib.escapeShellArg pkg} ${kind} ""
-    comm -23 want have | sed 's/^/(not listed by this t3: /; s/$/)/'
-  '';
-  # Notes a `kind` item if an option in `list` (one the guard skips a value
-  # after) takes no value in the help `file` (a boolean, or an optional
-  # `=value`): the guard would skip the subcommand after it. Absent from it
-  # is fine (upstream rejects an unknown option).
-  takesValue = file: pkg: kind: list: ''
-    awk -v none=1 -f ${valueOptions} ${file} | sort -u > takes-none
-    printf '%s\n' ${lib.escapeShellArgs list} | sort -u > skipped
-    [ -z "$(comm -12 skipped takes-none)" ] || comm -12 skipped takes-none | item ${lib.escapeShellArg pkg} ${kind} ""
-  '';
-  # Every command a t3 lists, at any depth: `walk T3 REVIEWED` prints their
-  # paths (`auth pairing create`). A help that fails fails the walk (its
-  # subtree would go unseen), and it goes only into reviewed commands, so it
-  # ends even when a help repeats its parent's (an unreviewed command is
-  # the check anyway).
-  walk = pkgs.writeShellScript "walk" ''
-    set -eu
-    t3=$1 reviewed=$2
-    queue=("")
-    while [ ''${#queue[@]} -gt 0 ]; do
-      path=''${queue[0]}
-      queue=("''${queue[@]:1}")
-      help=$(timeout 30 "$t3" $path --help 2>&1) || { echo "\`t3 $path --help\` failed:" >&2; echo "$help" >&2; exit 1; }
-      for sub in $(printf '%s\n' "$help" | awk -f ${subcommands}); do
-        child="''${path:+$path }$sub"
-        echo "$child"
-        if grep -qxF -- "$child" "$reviewed"; then queue+=("$child"); fi
-      done
-    done
-  '';
-  # What a t3 lists that the guard depends on, against lib/guard.nix's lists.
-  # A help that fails is noted too (nothing is compared then).
-  guardMatches =
-    { t3, pkg }:
-    let
-      bin = "${t3.passthru.unwrapped}/bin/t3";
-    in
-    ''
-      echo ${pkg} >> $out/checked
-      (
-        export HOME=$(mktemp -d)
-        # Options that take a value, of the root command and of `connect` and
-        # `service` (they come before the subcommand the guard reads).
-        : > help.txt
-        for cmd in "" connect service; do timeout 30 ${bin} $cmd --help >> help.txt || { echo "\`t3 $cmd --help\` failed"; exit 1; }; done
-        awk -f ${valueOptions} help.txt > have
-        # An empty parse would note nothing: one option t3 has always had.
-        grep -qx -- --log-level have || { echo "no --log-level among t3's value options: has the help's layout changed?"; exit 1; }
-        ${reviewed pkg "t3-value-option" guard.t3ValueFlags}
-        ${takesValue "help.txt" pkg "t3-flag-option" guard.t3ValueFlags}
-        # The words a boolean option takes as its value (upstream's completion
-        # script lists them).
-        timeout 30 ${bin} --completions powershell \
-          | sed -n "s/^ *\$booleanLiterals = @(\(.*\))\$/\1/p" | tr -d "' " | tr , '\n' > have
-        [ -s have ] || { echo "no \$booleanLiterals in t3's completion script"; exit 1; }
-        ${reviewed pkg "t3-boolean-word" guard.t3BooleanWords}
-        # Every command, at any depth.
-        printf '%s\n' ${lib.escapeShellArgs guard.t3Commands} > reviewed-commands
-        ${walk} ${bin} reviewed-commands > have || exit 1
-        grep -qx update have || { echo "the command walk found no \`update\`"; exit 1; }
-        ${reviewed pkg "t3-command" guard.t3Commands}
-      ) || item ${pkg} unreadable t3-guard-flags < /dev/null
-    '';
-  t3-guard-flags = runCommand "t3-guard-flags" { } (
-    notes
-    +
-      # The parsers themselves: an option of a type not seen yet, an alias and
-      # a boolean; commands in a group, with odd or long names, an alias, a
-      # description running on (a blank line, more text, capitals) and an
-      # example that isn't one.
-      ''
-        printf '%s\n' 'USAGE' '  t3 <subcommand>' "" 'FLAGS' '  --x string  An option.' "" 'SUBCOMMANDS' \
-          '  serve      Run it.' '  _x         Hidden-ish.' '  Boot, b    Odd case, alias.' \
-          '  service-reinstall-all Does a thing.' '  multi      First paragraph.' "" 'Second paragraph.' \
-          'WARNING' '  after      A row after it.' "" 'Maintenance:' '  bootstrap  Installs.' "" \
-          'EXAMPLES' '  t3 up --lan' \
-          | awk -f ${subcommands} | sort | tr '\n' ' ' > parsed
-        [ "$(cat parsed)" = "Boot _x after b bootstrap multi serve service-reinstall-all " ] \
-          || { echo "subcommands.awk: got $(cat parsed)"; exit 1; }
-        printf '  --foo, -f number     new\n  --bar, -b            a boolean\n  --log-level <a|b>    old\n  --opt [=string]      optional\n' > options
-        awk -f ${valueOptions} options | sort | tr '\n' ' ' > parsed
-        [ "$(cat parsed)" = "--foo --log-level -f " ] || { echo "value-options.awk: got $(cat parsed)"; exit 1; }
-        awk -v none=1 -f ${valueOptions} options | sort | tr '\n' ' ' > parsed
-        [ "$(cat parsed)" = "--bar --opt -b " ] || { echo "value-options.awk (none): got $(cat parsed)"; exit 1; }
-        notes=selftest; : > selftest
-        ${takesValue "options" "x" "k" [
-          "--foo"
-          "--log-level"
-          "--gone"
-        ]}
-        [ ! -s selftest ] || { echo "takesValue: noted options that take one"; exit 1; }
-        ${takesValue "options" "x" "k" [
-          "--foo"
-          "--bar"
-        ]}
-        grep -qx "$(printf 'x\tk\t\t--bar')" selftest || { echo "takesValue: missed --bar, a boolean"; exit 1; }
-        : > selftest
-        ${takesValue "options" "x" "k" [ "--opt" ]}
-        grep -qx "$(printf 'x\tk\t\t--opt')" selftest || { echo "takesValue: missed --opt, an optional value"; exit 1; }
-        : > selftest
-        printf '%s\n' 'a b' c d > have
-        ${reviewed "x" "k" [ "d" ]}
-        grep -qxF "$(printf 'x\tk\t\ta b\tc')" selftest || { echo "reviewed: got $(cat selftest)"; exit 1; }
-        : > selftest
-        item x k ctx < /dev/null
-        grep -qxF "$(printf 'x\tk\tctx\t')" selftest || { echo "item: got $(cat selftest)"; exit 1; }
-        : > selftest
-        printf 'a\tb\r\n' | item x k ""
-        grep -qxF "$(printf 'x\tk\t\ta b ')" selftest || { echo "item: split a name: $(cat -A selftest)"; exit 1; }
-        notes=$out/notes
-        # The walk, on a fake t3: one whose every help repeats the root's ends;
-        # one whose `browser --help` fails fails it.
-        printf '%s\n' update browser > reviewed
-        printf '#!/bin/sh\nprintf "SUBCOMMANDS\\n  update   U.\\n  browser  B.\\n"\n' > loops && chmod +x loops
-        timeout 10 ${walk} ./loops reviewed > walked || { echo "walk: didn't end on helps that repeat their parent's"; exit 1; }
-        [ "$(sort walked | tr '\n' ' ')" = "browser browser browser browser update update update browser update update " ] \
-          || { echo "walk: got $(sort walked | tr '\n' ' ')"; exit 1; }
-        printf '#!/bin/sh\n[ "$1" = browser ] && exit 42\nprintf "SUBCOMMANDS\\n  browser  B.\\n"\n' > fails && chmod +x fails
-        if ${walk} ./fails reviewed > walked 2>/dev/null; then echo "walk: a failing help passed"; exit 1; fi
-      ''
-    + lib.concatMapStrings guardMatches [
-      {
-        inherit (packages) t3;
-        pkg = "t3";
-      }
-      {
-        t3 = packages.t3-nightly or null;
-        pkg = "t3-nightly";
-      }
-    ]
-  );
-  # codex's help (clap's layout), for codex-guard-flags. Each option as
-  # `KIND NAME`, one line per name: `value` (takes one separate value),
-  # `multi` (`<FILE>...`: several, until the next option), `flag`, or
-  # `other` (an optional `[<X>]`, several placeholders, or `--x=<X>`, which
-  # refuseCodex doesn't know how to skip).
-  clapOptions = builtins.toFile "clap-options.awk" ''
-    /^  -[^ -]/ || /^      --/ { line = $0; sub(/^ +/, "", line); n = split(line, w, /,? +/)
-      kind = "flag"; vals = 0
-      for (i = 1; i <= n; i++) {
-        if (w[i] ~ /^\[/ || w[i] ~ /^--?[^ ]*=/) kind = "other"
-        else if (w[i] ~ /^</) { vals++; if (kind == "flag") kind = (w[i] ~ /\.\.\.$/) ? "multi" : "value" }
-      }
-      if (vals > 1) kind = "other"
-      for (i = 1; i <= n; i++) if (w[i] ~ /^-/) { sub(/=.*/, "", w[i]); print kind, w[i] } }
-  '';
-  # The commands a clap help lists under `Commands:`, and their aliases
-  # (`[aliases: e]`, which may sit on a description's next line).
-  clapCommands = builtins.toFile "clap-commands.awk" ''
-    $0 == "Commands:" { s = 1; next }
-    /^[^ ]/ { s = 0 }
-    s && /^  [^ ]/ { split(substr($0, 3), w, / +/); print w[1] }
-    s && /\[aliases?: / { a = $0; sub(/.*\[aliases?: /, "", a); sub(/\].*/, "", a)
-      n = split(a, x, /, */); for (i = 1; i <= n; i++) print x[i] }
-  '';
-  # lib/guard.nix's codex lists against codex's help, at the top level and
-  # at codexLevels, noting what doesn't match (see `notes`):
-  # - an option the help lists as taking a value that the guard doesn't
-  #   skip (it could hide a command after it), or one the guard skips that
-  #   takes none (it would skip a command); one refuseCodex can't skip at all
-  # - several-value options and top-level commands that differ either way
-  #   (a name the guard holds that codex dropped, a command now a prompt
-  #   word, would let a command through)
-  # - a command at codexAllowed's levels that is neither allowed nor a known
-  #   installer (refused until reviewed), a command under `app-server` that
-  #   isn't in codexAppServerCommands, or a level that takes arguments
-  # - a hidden top-level command that is gone
-  codex-guard-flags = runCommand "codex-guard-flags" { } (
-    notes
-    + ''
-      # The parsers themselves, on a help in clap's layout.
-      printf '%s\n' 'Usage: x [OPTIONS] <COMMAND>' "" 'Commands:' '  exec      Run. [aliases: e]' \
-        '  apply     A long description' '            that runs on [aliases: a, ap]' '  help      Help.' "" \
-        'Arguments:' '  [PROMPT]' '          A prompt' "" 'Options:' \
-        '  -c, --config <key=value>' '          Text --not-an-option <X>' '      --enable <FEATURE>' \
-        '  -i, --image <FILE>...' '      --oss' '      --opt [<X>]' '      --two <A> <B>' '      --eq=<X>' \
-        '  -h, --help' '          Print help' > help
-      awk -f ${clapCommands} help | sort | tr '\n' ' ' > parsed
-      [ "$(cat parsed)" = "a ap apply e exec help " ] || { echo "clap-commands.awk: got $(cat parsed)"; exit 1; }
-      awk -f ${clapOptions} help | sort | tr '\n' ',' > parsed
-      want="flag --help,flag --oss,flag -h,multi --image,multi -i,other --eq,other --opt,other --two,value --config,value --enable,value -c,"
-      [ "$(cat parsed)" = "$want" ] || { echo "clap-options.awk: got $(cat parsed)"; exit 1; }
-
-      echo codex >> $out/checked
-      export HOME=$(mktemp -d)
-      codex=${packages.codex}/libexec/codex/bin/codex
-      differ() { # kind, want, have: what's added (+name) and removed (-name)
-        if ! cmp -s "$2" "$3"; then
-          (comm -13 "$2" "$3" | sed 's/^/+/'; comm -23 "$2" "$3" | sed 's/^/-/') | item codex "$1" ""
-        fi
-      }
-      # differ's +name and -name are what guard-issue.ts's `changes` reads.
-      printf '%s\n' a b > want; printf '%s\n' b c > have
-      notes=selftest; : > selftest
-      differ k want have
-      grep -qxF "$(printf 'codex\tk\t\t+c\t-a')" selftest || { echo "differ: got $(cat -A selftest)"; exit 1; }
-      notes=$out/notes
-      (
-        : > options
-        for level in "" ${lib.escapeShellArgs guard.codexLevels}; do
-          timeout 30 $codex $level --help > help 2>/dev/null || { echo "\`codex $level --help\` failed"; exit 1; }
-          awk -f ${clapOptions} help >> options
-          awk -f ${clapCommands} help | sort -u > "commands-$level"
-          # refuseCodex reads every word below a level as its next command.
-          if [ -n "$level" ] && grep -q '^Arguments:' help; then
-            item codex codex-level-arguments "$level" < /dev/null
-          fi
-        done
-        grep -q '^value --listen$' options && grep -qx update commands- || { echo "codex's help didn't parse"; exit 1; }
-        # refuseCodex reads a cluster of codexShortFlags reaching h or V as
-        # help: every short flag, at these levels and on the installer
-        # commands, must be one of them (else `-xh` would be refused, or a new
-        # value option read as a flag).
-        : > short
-        for cmd in update ${
-          lib.escapeShellArgs (
-            lib.concatLists (
-              lib.mapAttrsToList (level: cmds: map (c: "${level} ${c}") cmds) guard.codexInstallers
-            )
-          )
-        }; do
-          timeout 30 $codex $cmd --help 2>/dev/null | awk -f ${clapOptions} >> short || { echo "\`codex $cmd --help\` failed"; exit 1; }
-        done
-        cat options short | sed -n 's/^flag -\([^-]\)$/\1/p' | sort -u > have
-        printf '%s\n' h V ${lib.escapeShellArgs guard.codexShortFlags} | sort -u > want
-        [ -z "$(comm -13 want have)" ] || comm -13 want have | item codex codex-short-flag ""
-        cat options short | sed -n 's/^\(value\|multi\) -\([^-]\)$/\2/p' | sort -u | comm -12 - want > short-values
-        [ ! -s short-values ] || item codex codex-short-value "" < short-values
-        [ -z "$(sed -n 's/^other //p' options)" ] || sed -n 's/^other //p' options | sort -u | item codex codex-unskippable ""
-        printf '%s\n' ${lib.escapeShellArgs guard.codexValueOptions} | sort -u > want
-        sed -n 's/^value //p' options | sort -u > have
-        [ -z "$(comm -13 want have)" ] || comm -13 want have | item codex codex-value-option ""
-        sed -n 's/^flag //p' options | sort -u > flags
-        [ -z "$(comm -12 want flags)" ] || comm -12 want flags | item codex codex-flag-option ""
-        comm -23 want have | sed 's/^/(not listed by this codex: /; s/$/)/'
-        printf '%s\n' ${lib.escapeShellArgs guard.codexMultiOptions} | sort -u > want
-        sed -n 's/^multi //p' options | sort -u > have
-        differ codex-multi-options want have
-        printf '%s\n' ${lib.escapeShellArgs guard.codexCommands} | sort -u > want
-        differ codex-commands want commands-
-        printf '%s\n' ${lib.escapeShellArgs guard.codexAppServerCommands} | sort -u > want
-        differ codex-app-server want commands-app-server
-        ${lib.concatStrings (
-          lib.mapAttrsToList (level: allowed: ''
-            printf '%s\n' ${lib.escapeShellArgs (allowed ++ guard.codexInstallers.${level})} | sort -u > want
-            [ -z "$(comm -13 want ${lib.escapeShellArg "commands-${level}"})" ] \
-              || comm -13 want ${lib.escapeShellArg "commands-${level}"} | item codex codex-level-new ${lib.escapeShellArg level}
-          '') guard.codexAllowed
-        )}
-        for cmd in ${lib.escapeShellArgs guard.codexHiddenCommands}; do
-          timeout 30 $codex "$cmd" --help 2>/dev/null | grep -q "^Usage: codex [a-z]" \
-            || echo "$cmd" | item codex codex-hidden-gone ""
-        done
-      ) || item codex unreadable codex-guard-flags < /dev/null
-    ''
-  );
-  # The top-level commands a provider's help lists, whatever library drew
-  # it: the rows under `Commands:`, `COMMANDS`, `SUBCOMMANDS` or `Available
-  # subcommands:` (two spaces in; blank lines and deeper-indented
-  # descriptions don't end it, the next line at the margin does). A row's
-  # first word is the command (after the program's own name, as pi prints
-  # it), with aliases after `|` or `,`, or in clap's `[aliases: x]`.
-  helpCommands = builtins.toFile "help-commands.awk" ''
-    /^(Commands|COMMANDS|SUBCOMMANDS|Available subcommands):?$/ { s = 1; next }
-    /^[^ ]/ { s = 0 }
-    s && /^  [^ ]/ {
-      n = split(substr($0, 3), w, / +/); i = 1
-      if (w[1] == bin) i = 2
-      while (i < n && w[i] ~ /,$/) { sub(/,$/, "", w[i]); print w[i]; i++ }
-      if (w[i] !~ /^[<\[]/) { m = split(w[i], a, /\|/); for (j = 1; j <= m; j++) print a[j] }
-    }
-    s && /\[aliases?: / { a0 = $0; sub(/.*\[aliases?: /, "", a0); sub(/\].*/, "", a0)
-      m = split(a0, x, /, */); for (j = 1; j <= m; j++) print x[j] }
-  '';
-  # Each provider's commands against lib/guard.nix's providerCommands: one a
-  # release adds is noted (see `notes`), to be read for an installer.
-  provider-commands =
-    let
-      # Each provider's program, and the commands its help must list (its
-      # refused ones that the help shows, or for muse, which refuses
-      # nothing, one it has always had): a help whose list was lost, wholly
-      # or in part, says so instead of noting nothing.
-      bins = {
-        antigravity = [
-          "agy"
-          "update"
-          "install"
-        ];
-        claude-code = [
-          "claude"
-          "update"
-          "upgrade"
-          "install"
-        ];
-        cursor-agent = [
-          "cursor-agent"
-          "update"
-        ];
-        fx = [
-          "fx"
-          "update"
-          "upgrade"
-        ];
-        grok = [
-          "grok"
-          "update"
-        ];
-        kiro-cli = [
-          "kiro-cli"
-          "update"
-        ];
-        muse = [
-          "muse"
-          "exec"
-        ];
-        opencode = [
-          "opencode"
-          "upgrade"
-          "update"
-        ];
-        pi = [
-          "pi"
-          "update"
-        ];
-      };
-    in
-    runCommand "provider-commands" { } (
-      notes
-      + ''
-        # The parser on each layout: commander's `a|b` and wrapped
-        # descriptions, an Effect-style `a, b`, pi's `prog cmd`, clap's
-        # aliases, fx's blank lines, and the end at the next heading.
-        printf '%s\n' 'Usage: prog [options]' "" 'Commands:' '  update|upgrade [options]   Update.' \
-          '                             more text, not a command' '  upgrade, update    Effect.' \
-          '  prog install <x>   pi style' '  du     Disk [aliases: disk-usage, d]' "" '  ask <prompt>   After a blank.' \
-          '  <command> --help   Not a command' 'Options:' '  --flag   Not a command' > help
-        awk -v bin=prog -f ${helpCommands} help | sort | tr '\n' ' ' > parsed
-        [ "$(cat parsed)" = "ask d disk-usage du install update update upgrade upgrade " ] \
-          || { echo "help-commands.awk: got $(cat parsed)"; exit 1; }
-      ''
-      + lib.concatStrings (
-        lib.mapAttrsToList (
-          pkg: cmds:
-          let
-            bin = lib.head bins.${pkg};
-            anchors = lib.tail bins.${pkg};
-          in
-          ''
-            echo ${pkg} >> $out/checked
-            (
-              export HOME=$(mktemp -d)
-              cd $HOME
-              # stdout, unless the help goes to stderr (agy's), so a warning
-              # line can't end the list.
-              timeout 30 ${packages.${pkg}}/bin/${bin} --help > help 2> err < /dev/null || true
-              [ -s help ] || cp err help
-              awk -v bin=${bin} -f ${helpCommands} help | sort -u > have
-              for c in ${lib.escapeShellArgs anchors}; do
-                grep -qx -- "$c" have || { echo "\`${bin} --help\` lists no $c: has its layout changed?"; cat help; exit 1; }
-              done
-              printf '%s\n' ${lib.escapeShellArgs cmds} | sort -u > want
-              # Where its refused commands go (scripts/ci/guard-issue.ts words the fix).
-              [ -z "$(comm -13 want have)" ] || comm -13 want have | item ${pkg} ${
-                if guard.providerRefused ? ${pkg} then "provider-command" else "provider-command-own"
-              } ${bin}
-              comm -23 want have | sed 's/^/(not listed by this ${bin}: /; s/$/)/'
-            ) || item ${pkg} unreadable provider-commands < /dev/null
-          ''
-        ) guard.providerCommands
-      )
-    );
   # The guards' --run snippets leave the program's environment as the user
   # had it: each runs in a subshell, so a variable the user exported under
   # a name a guard uses internally reaches the program unchanged. Each
@@ -6617,7 +6542,6 @@ let
             packages.t3
             (packages.t3-nightly or null)
             packages.t3code
-            packages.t3-free
           ])
         + ''
           have=$(cloudflared --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
@@ -6660,27 +6584,25 @@ let
   # T3 Code's usage data (pkgs/t3code/wrap.nix, `telemetry`). The line an
   # off build's wrappers run: unset, empty and blank become false, anything
   # else stays (tried under makeWrapper, as guard-environment does). Then the
-  # wiring, as relay-client reads it: with the default no wrapper mentions
-  # the variable (nothing changes for anyone who leaves it on); off, every
-  # program has the line on its own, before its (first) exec, the overlay's
-  # t3code (withCli: its inner t3 and t3code-desktop link) too. The overlay
-  # is the unstable one, so the stable suites leave it out.
+  # wiring, as relay-client reads it: with the default every program has the
+  # line on its own, before its (first) exec, the overlay's t3code (withCli:
+  # its inner t3 and t3code-desktop link) too; with `telemetry = true`, no
+  # wrapper mentions the variable. The overlay is the unstable one, so the
+  # stable suites leave it out.
   t3code-telemetry-wrapper =
     let
       run = packages.t3.passthru.telemetryRun;
       onDefault = pkgs.path == overlayAllowed.path;
-      ons = present (
+      offs = present (
         [
           packages.t3code
           (packages.t3code-nightly or null)
-          (packages.t3code-free or null)
           packages.t3
           (packages.t3-nightly or null)
-          (packages.t3-free or null)
         ]
         ++ lib.optional onDefault overlayAllowed.t3code
       );
-      offs = map (p: p.override { telemetry = false; }) ons;
+      ons = map (p: p.override { telemetry = true; }) offs;
       # The programs each must have: its own, and with withCli its t3 and, on
       # the latest channel, t3code-desktop.
       expected =
@@ -6742,7 +6664,7 @@ let
         ${programs pkg}
         for bin in ${pkg}/bin/*; do
           rc=0; grep -q T3CODE_TELEMETRY_ENABLED "$(readlink -f "$bin")" || rc=$?
-          [ "$rc" = 1 ] || { echo "$bin (telemetry on) mentions T3CODE_TELEMETRY_ENABLED, or can't be read"; exit 1; }
+          [ "$rc" = 1 ] || { echo "$bin (telemetry = true) mentions T3CODE_TELEMETRY_ENABLED, or can't be read"; exit 1; }
         done
       '') ons
       + lib.concatMapStrings (pkg: ''
@@ -6752,210 +6674,10 @@ let
           at=$(grep -nxF -- ${lib.escapeShellArg run} "$f" | head -1 | cut -d: -f1 || true)
           first=$(grep -n '^exec ' "$f" | head -1 | cut -d: -f1 || true)
           [ -n "$at" ] && [ -n "$first" ] && [ "$at" -lt "$first" ] \
-            || { echo "$bin (telemetry = false): the line isn't before its exec"; exit 1; }
+            || { echo "$bin (default, telemetry off): the line isn't before its exec"; exit 1; }
         done
       '') offs
       + "touch $out"
-    );
-  # The desktop app's update notice (pkgs/t3code/update-notice.cjs,
-  # scripts/asar-patch.ts). Each release package says in its build whether
-  # the notice fitted (share/t3code-nix/<program>/update-notice); either is accepted, a
-  # release that doesn't fit still ships, but its wrapper must match: the
-  # URL (a default) when `on`, none when `off`. The flags snippet itself is
-  # tried with both lines, and the opt-out (updateCheck = false) with an
-  # inherited URL: the app gets it blank. The packages' own `on` is the
-  # pinned releases' (tests/asar-patch.test.ts asserts it on fixed cuts).
-  # The bundled providers' list (wrap.nix, providers.json): with the notice
-  # on, exactly the providers the app bundles by name, at this set's pin
-  # versions (read from the pins here, not from the wrapper), and only on
-  # the desktop app's programs; with it off, or for the CLI, none.
-  t3code-update-notice =
-    let
-      apps = present [
-        packages.t3code
-        (packages.t3code-nightly or null)
-        (packages.t3code-free or null)
-      ];
-      app = builtins.head apps;
-      inner = app.passthru.unwrapped;
-      off = app.override { updateCheck = false; };
-      # Spelled out, so a set that reads another's file can't pass: the
-      # NixOS-stable set's (its own pins) has its own.
-      site = "https://boltflake.github.io/t3code-nix/updates";
-      expected = {
-        t3code = if stable then "${site}/stable/t3code.json" else "${site}/t3code.json";
-        t3code-free = expected.t3code;
-        t3code-nightly = "${site}/t3code-nightly.json";
-      };
-      urls = map (p: {
-        name = lib.getName p;
-        got = p.passthru.updateUrl;
-      }) apps;
-      wrong = builtins.filter (u: u.got != expected.${u.name} or null) urls;
-      # What an app should list: each provider it bundles that this set
-      # pins, at the pin's version.
-      providerNames = builtins.attrValues (lib.importJSON ../pkgs/t3code/provider-names.json);
-      expectedList =
-        p:
-        builtins.listToAttrs (
-          lib.concatMap (
-            n:
-            lib.optional (
-              builtins.pathExists (pinsDir + "/${n}.json")
-              && builtins.any (q: lib.getName q == n) p.passthru.providers
-            ) (lib.nameValuePair n (pinOf n).version)
-          ) providerNames
-        );
-      listOf = p: (app.override p).passthru.bundledVersions;
-      # The cases that need a provider run only where the set has it (a
-      # stable snapshot may lack one).
-      bundles = n: builtins.elem n (builtins.attrNames (expectedList app));
-      selections =
-        lib.optional (bundles "claude-code") {
-          what = "an alias";
-          got = builtins.attrNames (listOf {
-            providers = [ "claude" ];
-          });
-          want = [ "claude-code" ];
-        }
-        ++ lib.optional (bundles "codex") {
-          what = "excludeProviders";
-          got = builtins.attrNames (listOf {
-            excludeProviders = [ "codex" ];
-          });
-          want = lib.remove "codex" (builtins.attrNames (expectedList app));
-        }
-        ++ [
-          {
-            what = "none";
-            got = listOf { providers = [ ]; };
-            want = { };
-          }
-        ]
-        ++ lib.optional (packages ? codex && bundles "codex") {
-          what = "a package given directly";
-          got = listOf {
-            providers = [ packages.codex ];
-          };
-          want = { };
-        }
-        ++ lib.optional (packages ? t3code-free && bundles "codex") {
-          what = "an override of t3code-free";
-          got =
-            builtins.attrNames
-              (packages.t3code-free.override {
-                excludeProviders = [ "codex" ];
-              }).passthru.bundledVersions;
-          want = lib.remove "codex" (builtins.attrNames (expectedList packages.t3code-free));
-        }
-        ++ lib.optional (packages ? codex && bundles "codex") {
-          what = "a package given directly, also named";
-          got = builtins.attrNames (listOf {
-            providers = [
-              packages.codex
-              "codex"
-            ];
-          });
-          want = [ ];
-        };
-      wrongLists =
-        builtins.filter (c: c.got != c.want) selections
-        ++ lib.concatMap (
-          p:
-          lib.optional (p.passthru.bundledVersions != expectedList p) {
-            what = p.name;
-            got = p.passthru.bundledVersions;
-            want = expectedList p;
-          }
-        ) apps;
-      withCli = app.override { withCli = true; };
-    in
-    assert lib.assertMsg (wrong == [ ]) "t3code-update-notice: wrong URLs: ${builtins.toJSON wrong}";
-    assert lib.assertMsg (
-      wrongLists == [ ]
-    ) "t3code-update-notice: wrong provider lists: ${builtins.toJSON wrongLists}";
-    runCommand "t3code-update-notice" { nativeBuildInputs = [ pkgs.makeWrapper ]; } (
-      lib.concatMapStrings (
-        pkg:
-        let
-          u = pkg.passthru.unwrapped;
-        in
-        ''
-          line=$(head -1 ${u}/share/t3code-nix/${u.meta.mainProgram}/update-notice)
-          f=$(readlink -f ${u}/bin/${u.meta.mainProgram})
-          case "$line" in
-            on)
-              grep -qxF ${lib.escapeShellArg "export T3CODE_NIX_UPDATE_URL=\${T3CODE_NIX_UPDATE_URL-'${u.passthru.updateUrl}'}"} "$f" \
-                || { echo "${u.name}: notice on, but its wrapper doesn't default T3CODE_NIX_UPDATE_URL to ${u.passthru.updateUrl}"; exit 1; } ;;
-            off:\ ?*)
-              echo "${u.name}: built without the update notice ($line)"
-              rc=0; grep -q T3CODE_NIX_UPDATE_URL "$f" || rc=$?
-              [ "$rc" = 1 ] || { echo "${u.name}: notice off, but its wrapper mentions T3CODE_NIX_UPDATE_URL"; exit 1; } ;;
-            *) echo "${u.name}: no notice line ($line)"; exit 1 ;;
-          esac
-          # The wrapped package with the default adds nothing about it.
-          for bin in ${pkg}/bin/*; do
-            rc=0; grep -q T3CODE_NIX_UPDATE_URL "$(readlink -f "$bin")" || rc=$?
-            [ "$rc" = 1 ] || { echo "$bin (default) mentions T3CODE_NIX_UPDATE_URL"; exit 1; }
-          done
-          # Its provider list, only with the notice on.
-          list=${pkg}/share/t3code-nix/${u.meta.mainProgram}/providers.json
-          w=$(readlink -f ${pkg}/bin/${u.meta.mainProgram})
-          case "$line" in
-            on)
-              [ "$(cat "$list")" = ${lib.escapeShellArg (builtins.toJSON (expectedList pkg))} ] \
-                || { echo "${pkg.name}: its providers.json is $(cat "$list")"; exit 1; }
-              grep -qxF "export T3CODE_NIX_PROVIDERS=\''${T3CODE_NIX_PROVIDERS-'$list'}" "$w" \
-                || { echo "${pkg.name}: its wrapper doesn't default T3CODE_NIX_PROVIDERS to $list"; exit 1; } ;;
-            *)
-              [ ! -e "$list" ] || { echo "${pkg.name}: notice off, but it has a providers.json"; exit 1; }
-              rc=0; grep -q T3CODE_NIX_PROVIDERS "$w" || rc=$?
-              [ "$rc" = 1 ] || { echo "${pkg.name}: notice off, but its wrapper mentions T3CODE_NIX_PROVIDERS"; exit 1; } ;;
-          esac
-          # Not for the unwrapped app.
-          rc=0; grep -q T3CODE_NIX_PROVIDERS "$f" || rc=$?
-          [ "$rc" = 1 ] || { echo "${u.name} mentions T3CODE_NIX_PROVIDERS"; exit 1; }
-        ''
-      ) apps
-      + ''
-        printf '%s\n' on > on
-        printf '%s\n' 'off: hide check: 0 matches' > off
-        ${inner.passthru.noticeFlags "off"}
-        [ "''${#noticeFlags[@]}" = 0 ] || { echo "the flags snippet sets a URL for an off line"; exit 1; }
-        ${inner.passthru.noticeFlags "on"}
-        [ "''${noticeFlags[*]}" = ${lib.escapeShellArg "--set-default T3CODE_NIX_UPDATE_URL ${inner.passthru.updateUrl}"} ] \
-          || { echo "the flags snippet for on: ''${noticeFlags[*]}"; exit 1; }
-        # The chain an opted-out app runs: wrap.nix's flag outside, the
-        # desktop wrapper's default inside; an inherited URL ends up blank.
-        makeWrapper ${pkgs.writeShellScript "print-url" ''printf '%s\n' "''${T3CODE_NIX_UPDATE_URL-<unset>}"''} inner "''${noticeFlags[@]}"
-        grep -qxF ${lib.escapeShellArg "export T3CODE_NIX_UPDATE_URL=''"} "$(readlink -f ${off}/bin/${off.meta.mainProgram})" \
-          || { echo "${off.name} (updateCheck = false): its wrapper doesn't set T3CODE_NIX_UPDATE_URL blank"; exit 1; }
-        makeWrapper ./inner outer --set T3CODE_NIX_UPDATE_URL ""
-        [ "$(env -u T3CODE_NIX_UPDATE_URL ./inner)" = ${lib.escapeShellArg inner.passthru.updateUrl} ] || { echo "the default isn't the URL"; exit 1; }
-        [ "$(T3CODE_NIX_UPDATE_URL=https://example.com/x ./inner)" = https://example.com/x ] || { echo "an explicit URL doesn't win"; exit 1; }
-        [ "$(T3CODE_NIX_UPDATE_URL=https://example.com/x ./outer)" = "" ] || { echo "the opt-out doesn't beat an inherited URL"; exit 1; }
-        # The provider list's snippet, with both lines.
-        ${app.passthru.providerFlags "off" "$PWD/off.json"}
-        [ "''${#providerFlags[@]}" = 0 ] && [ ! -e off.json ] || { echo "the provider snippet acts on an off line"; exit 1; }
-        ${app.passthru.providerFlags "on" "$PWD/on.json"}
-        [ "''${providerFlags[*]}" = "--set-default T3CODE_NIX_PROVIDERS $PWD/on.json" ] && [ -e on.json ] \
-          || { echo "the provider snippet for on: ''${providerFlags[*]}"; exit 1; }
-        # The opt-out blanks the list too; the CLI never gets it, inside the
-        # desktop app (withCli) or on its own.
-        grep -qxF ${lib.escapeShellArg "export T3CODE_NIX_PROVIDERS=''"} "$(readlink -f ${off}/bin/${off.meta.mainProgram})" \
-          || { echo "${off.name} (updateCheck = false): its wrapper doesn't set T3CODE_NIX_PROVIDERS blank"; exit 1; }
-        for bin in ${withCli}/bin/t3 ${
-          lib.concatMapStringsSep " " (p: "${p}/bin/*") (present [
-            (packages.t3 or null)
-            (packages.t3-nightly or null)
-            (packages.t3-free or null)
-          ])
-        }; do
-          rc=0; grep -q T3CODE_NIX_PROVIDERS "$(readlink -f "$bin")" || rc=$?
-          [ "$rc" = 1 ] || { echo "$bin (the CLI) mentions T3CODE_NIX_PROVIDERS"; exit 1; }
-        done
-        touch $out
-      ''
     );
 
   # The desktop app's pinned port (pkgs/t3code/wrap.nix, `port`; the NixOS
@@ -6974,14 +6696,12 @@ let
         [
           packages.t3code
           (packages.t3code-nightly or null)
-          (packages.t3code-free or null)
         ]
         ++ lib.optional (pkgs.path == overlayAllowed.path) overlayAllowed.t3code
       );
       clis = present [
         packages.t3
         (packages.t3-nightly or null)
-        (packages.t3-free or null)
       ];
       pinned = lib.concatMap (p: [
         (p.override { port = 3780; })
@@ -7074,13 +6794,13 @@ let
         + "touch $out"
       );
   # What leaves the server, analytics only (relay traces need T3 Connect):
-  # `t3 serve` with T3 Code's analytics host at a loopback listener. On by
-  # default, something is sent (a server.boot.heartbeat batch, today); with
-  # telemetry = false, a server that answers, runs as long as the on run
-  # took to send plus a margin and past the 10 s flush interval
-  # (FLUSH_INTERVAL_MS), and stops on SIGTERM (its shutdown flush) sends
-  # nothing. Each run has its own HOME, free ports and listener, and only
-  # the variables set here.
+  # `t3 serve` with T3 Code's analytics host at a loopback listener. With
+  # telemetry = true, something is sent (a server.boot.heartbeat batch,
+  # today); with the default (telemetry off), a server that answers, runs as
+  # long as the on run took to send plus a margin and past the 10 s flush
+  # interval (FLUSH_INTERVAL_MS), and stops on SIGTERM (its shutdown flush)
+  # sends nothing. Each run has its own HOME, free ports and listener, and
+  # only the variables set here.
   t3-telemetry-sends = telemetrySends packages.t3;
   t3-nightly-telemetry-sends = telemetrySends (packages.t3-nightly or null);
   # Every .nix file is as `nix fmt` leaves it (run that to fix one). Branch
@@ -7423,13 +7143,17 @@ let
         )
         # The real t3code-nix doctor, with no machine policy here but the
         # switch in the caller's environment and settings, must still warn:
-        # it asks claude without them.
+        # it asks claude without them (when Claude is bundled).
         + lib.optionalString (c != null && packages ? doctor) ''
           (
             h=$(mktemp -d)
             mkdir -p $h/.claude
             echo '{"env":{"DISABLE_UPDATES":"1"}}' > $h/.claude/settings.json
-            out=$(cd $h && HOME=$h DISABLE_UPDATES=1 timeout 120 ${packages.doctor}/bin/t3code-nix-doctor 2>&1 < /dev/null || true)
+            out=$(cd $h && HOME=$h DISABLE_UPDATES=1 timeout 120 ${
+              packages.doctor.override {
+                t3code = packages.t3code.override { providers = [ "claude" ]; };
+              }
+            }/bin/t3code-nix-doctor 2>&1 < /dev/null || true)
             case "$out" in *"WARN     claude-code: no machine policy turns its updates off"*) ;; *) echo "doctor: with no machine policy it didn't warn about claude's (the caller's DISABLE_UPDATES and settings must not count):"; echo "$out" | grep -i claude; exit 1 ;; esac
           )
         ''
@@ -7807,11 +7531,9 @@ let
     cp -r ${../watcher} $out/watcher
     cp -r ${../ci} $out/ci
     mkdir $out/pkgs && cp ${../pkgs/unfree.nix} $out/pkgs/unfree.nix
-    # The update notice's shim (feeds.ts and the tests load it), the split
-    # Electron runtime's bootstrapper (electron-boot.test.ts loads it), and
-    # the bundled providers' names (status.ts reads them).
+    # The split Electron runtime's bootstrapper (electron-boot.test.ts loads
+    # it) and the bundled providers' names (status.ts reads them).
     mkdir $out/pkgs/t3code
-    cp ${../pkgs/t3code/update-notice.cjs} $out/pkgs/t3code/update-notice.cjs
     cp -r ${../pkgs/t3code/electron-app} $out/pkgs/t3code/electron-app
     cp ${../pkgs/t3code/provider-names.json} $out/pkgs/t3code/provider-names.json
     # The status page's package list is checked against these, and the
@@ -8526,13 +8248,9 @@ in
     licences
     provider-wrappers
     guard-environment
-    t3-guard-flags
-    codex-guard-flags
-    provider-commands
     relay-client
     t3code-telemetry-wrapper
     t3code-port-wrapper
-    t3code-update-notice
     t3-telemetry-sends
     t3-nightly-telemetry-sends
     nix-format
@@ -8544,7 +8262,7 @@ in
     preview-browser-optional
     t3code-with-cli
     provider-selection
-    free-variant
+    default-free
     module-eval
     server-unit
     doctor-scenarios

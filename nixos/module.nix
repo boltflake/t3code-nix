@@ -30,6 +30,8 @@ let
     tailscale = config.services.tailscale.package;
     serverUsers = srv.users;
     appPort = if cfg.enable && cfg.openFirewall then cfg.port else null;
+    telemetrySet = options.programs.t3code.telemetry.enable.highestPrio < 1500;
+    previewBrowserSet = options.programs.t3code.previewBrowser.enable.highestPrio < 1500;
   };
   inherit (d) app cli;
   shared = core.options {
@@ -97,7 +99,21 @@ in
           ]
           ++ p
         )
-    ) paths;
+    ) paths
+    ++ [
+      (lib.mkRemovedOptionModule [
+        "programs"
+        "t3code"
+        "updateCheck"
+        "enable"
+      ] "The desktop app's update notice was removed; it no longer checks t3code-nix.")
+      (lib.mkRemovedOptionModule [
+        "programs"
+        "t3code-nix"
+        "updateCheck"
+        "enable"
+      ] "The desktop app's update notice was removed; it no longer checks t3code-nix.")
+    ];
 
   options.programs.t3code = shared // {
     server = shared.server // {
@@ -288,7 +304,7 @@ in
       assertions = [
         {
           assertion = d.canPort cfg.package;
-          message = "${ns}: openFirewall needs this flake's desktop app from a t3code-nix that has `port` (t3code, t3code-nightly, t3code-free or an .override of one), not ${
+          message = "${ns}: openFirewall needs this flake's desktop app from a t3code-nix that has `port` (t3code, t3code-nightly or an .override of one), not ${
             cfg.package.name or "this package"
           }; or open the app's port with networking.firewall.allowedTCPPorts yourself.";
         }
