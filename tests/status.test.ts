@@ -88,7 +88,9 @@ test("status: the output is deterministic, and the digest covers every file", ()
   const d1 = build(one, "HEAD", "o/r").digest;
   const d2 = build(two, "HEAD", "o/r").digest;
   assert.equal(d1, d2);
-  for (const f of ["index.html", "status.json", "badges/a.json"]) assert.equal(readFileSync(join(one, f), "utf8"), readFileSync(join(two, f), "utf8"));
+  for (const f of ["index.html", "robots.txt", "sitemap.xml", "status.json", "badges/a.json"]) assert.equal(readFileSync(join(one, f), "utf8"), readFileSync(join(two, f), "utf8"));
+  assert.ok(readFileSync(join(one, "robots.txt"), "utf8").includes("Sitemap: https://o.github.io/r/sitemap.xml"));
+  assert.ok(readFileSync(join(one, "sitemap.xml"), "utf8").includes("<loc>https://o.github.io/r/</loc>"));
   // The link preview's image, byte for byte (a PNG, 1200x630).
   const png = readFileSync(join(one, "social-card.png"));
   assert.deepEqual(png, readFileSync(new URL("../docs/social-card.png", import.meta.url)));

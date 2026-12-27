@@ -1,5 +1,7 @@
 <img src="docs/header.svg" width="100%" alt="t3code-nix: T3 Code and all agent providers, packaged for Nix within minutes">
 
+<h1 align="center">Nix Flake for T3 Code</h1>
+
 <p align="center">
   <a href="https://boltflake.github.io/t3code-nix/"><img src="docs/live-status.svg" width="272" alt="Live: package status"></a>
   <br>
@@ -7,15 +9,19 @@
   <a href="https://boltflake.github.io/t3code-nix/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fboltflake.github.io%2Ft3code-nix%2Fbadges%2Ft3code-nightly.json&query=%24.message&label=nightly&color=6e5494&style=flat-square" alt="T3 Code on the nightly channel: the version this flake ships now"></a>
 </p>
 
-<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, alongside nine supported agent providers (opt-in). Community project, not affiliated with T3 Code or any provider vendor.
+<a id="supported-systems"></a>This flake packages the [<img src="docs/logos/t3code.png" height="16" alt=""> T3 Code](https://github.com/pingdotgg/t3code) desktop app and CLI for `x86_64-linux` and `aarch64-linux`, alongside the nine supported agent providers. Community project, not affiliated with T3 Code or any provider vendor.
 
 <img src="docs/how-updates-reach-you.svg" width="100%" alt="How an update reaches you: an upstream release, checked for every minute, then built and tested on x86_64 and aarch64, this flake updated on GitHub only if both pass, then free packages cached. On your system: update your flake input and rebuild">
 
-- **<ins>Always up to date</ins>.** Latest and nightly releases are detected, tested on `x86_64` and `aarch64`, and published automatically within minutes of upstream.
-- **Nine agent providers, opt-in:** Codex, Claude, Cursor, fx, OpenCode, Antigravity, Kiro, Muse, and pi are all packaged, tested, and auto-updated; bundle the ones you use with `providers` (your own installs on `PATH` still work).
-- **Free and cached by default:** `programs.t3code.enable = true;` installs the 100% free desktop app with telemetry off (enabling `previewBrowser.enable = true` is recommended for all users for HTML previews and recordings).
-- **Binary cache:** the default `t3code`, `t3`, and all free packages on the latest channel are cached whole, ready to download.
-- **Nix in charge of updates:** built-in self-updaters are disabled.
+## Why this flake vs. `nixpkgs`?
+
+- **<ins>Updates within minutes:</ins>** latest and nightly releases are detected almost instantly after release, tested on `x86_64` and `aarch64`, and published automatically. No waiting for `nixpkgs` PRs or channel bumps.
+- **All nine agent providers, auto-updated too:** Codex, Claude, Cursor, fx, OpenCode, Antigravity, Kiro, Muse, and pi are all packaged, tested, and updated within minutes.
+- **Headless server ready:** enable `server.enable = true` to run `t3 serve` as a background systemd user service (with LAN, firewall, Tailscale Serve, and automatic SQLite backups—no desktop app or `nix-ld` required).
+- **Pinned preview browser:** enable `previewBrowser.enable = true` (recommended) to bundle T3 Code's exact pinned headless Chrome, patched for NixOS, for HTML previews, screenshots, and recordings.
+- **Prebuilt binary cache:** `t3code`, `t3`, all free latest-channel providers, and the shared Electron runtime are prebuilt on Cachix.
+- **Built-in diagnostics:** `t3code-nix doctor` checks your setup, catches common issues, and prints fix hints.
+- **Nix-managed updates:** built-in self-updaters are disabled so Nix stays in charge.
 
 ## Contents
 
@@ -63,11 +69,10 @@ Add `t3code-nix` and its NixOS module:
         {
           programs.t3code = {
             enable = true;
+            providers = [ "antigravity" "claude" "codex" ];   # bundle these providers (your own installs on PATH still work)
+            previewBrowser.enable = true;                     # bundle headless Chrome for HTML previews and recordings (unfree, ~290 MB; off by default)
 
             # Optional: uncomment what you need
-            # providers = [ "antigravity" "claude" "codex" ]; # bundle these providers (none by default; your own installs on PATH still work)
-            # excludeProviders = [ "muse" ];                  # leave some out of a `providers` list
-            # previewBrowser.enable = true;                   # recommended: bundle headless Chrome for HTML previews and recordings (unfree, ~290 MB; off by default)
             # telemetry.enable = true;                        # send T3 Code's usage data (off by default)
             # channel = "nightly";                            # T3 Code nightly (default: latest)
             # nixpkgs = "stable";                             # NixOS stable's libraries (default: unstable)
@@ -91,15 +96,15 @@ For a **headless server** (no desktop app), replace the inline module above with
 ```nix
 {
   programs.t3code = {
-    server.enable = true;                             # keep T3 Code running in the background, with `t3` on PATH
-    server.users = [ "amber" ];                       # your user name
-    server.lan = true;                                # reachable on your local network and tailnet
-    server.openFirewall = true;                       # open its port (3773) in the firewall
+    server.enable = true;                           # keep T3 Code running in the background, with `t3` on PATH
+    server.users = [ "amber" ];                     # your user name
+    server.lan = true;                              # reachable on your local network and tailnet
+    server.openFirewall = true;                     # open its port (3773) in the firewall
+    providers = [ "antigravity" "claude" "codex" ]; # bundle these providers (your own installs on PATH still work)
+    previewBrowser.enable = true;                   # bundle headless Chrome for HTML previews and recordings (unfree, ~400 MB; off by default)
 
     # Optional:
-    # providers = [ "antigravity" "claude" "codex" ]; # bundle these providers (none by default; your own installs on PATH still work)
-    # previewBrowser.enable = true;                   # recommended: bundle headless Chrome for HTML previews and recordings (unfree, ~400 MB; off by default)
-    # telemetry.enable = true;                        # send T3 Code's usage data (off by default)
+    # telemetry.enable = true;                      # send T3 Code's usage data (off by default)
   };
 
   # Start the server at boot, without anyone logging in:
@@ -129,10 +134,10 @@ Then pair your devices with `t3 pair` (see [Running the server](#running-the-ser
         {
           programs.t3code-nix = {
             enable = true;
+            providers = [ "antigravity" "claude" "codex" ];   # bundle these providers (your own installs on PATH still work)
+            previewBrowser.enable = true;                     # bundle headless Chrome for HTML previews and recordings (unfree, ~290 MB; off by default)
 
             # Optional: uncomment what you need
-            # providers = [ "antigravity" "claude" "codex" ]; # bundle these providers (none by default; your own installs on PATH still work)
-            # previewBrowser.enable = true;                   # recommended: bundle headless Chrome for HTML previews and recordings (unfree, ~290 MB; off by default)
             # telemetry.enable = true;                        # send T3 Code's usage data (off by default)
             # cli.enable = true;                              # install the `t3` CLI on PATH for terminal use and T3 Code over SSH (included automatically with `server.enable`)
             # server.enable = true;                           # keep T3 Code running in the background, as your systemd user service
@@ -167,7 +172,7 @@ With Home Manager as a NixOS module, import `t3code-nix.homeModules.default` in 
    sudo nixos-rebuild switch
    ```
 
-   `init` follows your current NixOS channel, never overwrites an existing `flake.nix`, and prints any `git add` or rebuild command to run before switching (supports `--dry-run` and `--help`). Or use `nix flake init -t github:boltflake/t3code-nix` to start from the template manually.
+   `init` follows your current NixOS channel, never overwrites an existing `flake.nix`, enables `providers = [ "antigravity" "claude" "codex" ]` and `previewBrowser.enable = true` (unfree; edit the generated `flake.nix` before switching to change them or keep only free packages), and prints any `git add` or rebuild command to run before switching (supports `--dry-run` and `--help`). Or use `nix flake init -t github:boltflake/t3code-nix` to start from the template manually.
 
 </details>
 
@@ -189,7 +194,11 @@ let
 in
 {
   imports = [ t3code-nix.nixosModules.default ];
-  programs.t3code.enable = true;
+  programs.t3code = {
+    enable = true;
+    providers = [ "antigravity" "claude" "codex" ];
+    previewBrowser.enable = true;
+  };
 }
 ```
 
@@ -223,11 +232,7 @@ name (or pass packages directly, e.g. `[ pkgs.codex "opencode" ]`):
 
 ```nix
 t3code.override { providers = [ "antigravity" "claude" "codex" ]; }
-t3code.override { providers = [ "codex" "claude" "opencode" ]; excludeProviders = [ "opencode" ]; }
 ```
-
-`excludeProviders` narrows a `providers` list you give (without `providers`,
-nothing is bundled).
 
 Provider names: `codex`, `claudeAgent` (`claude`, `claude-code`), `cursor`
 (`cursor-agent`), `fx`, `opencode`, `antigravity`, `kiro`
@@ -236,9 +241,8 @@ login command or from T3 Code).
 
 T3 Code dropped its `grok` driver in `0.1.14` (and nightlies from
 `0.1.14-nightly.20261201.5530` on; Grok Build runs through the `cursor`
-provider). `excludeProviders = [ "grok" ]` does nothing and
-`providers = [ "grok" ]` is an error. The `grok` package itself is still
-packaged here for standalone use.
+provider); `providers = [ "grok" ]` is an error. The `grok` package itself
+is still packaged here for standalone use.
 
 | Package | What it is |
 | --- | --- |
@@ -282,7 +286,6 @@ with Home Manager):
 | `channel` | `"latest"` | `"latest"` or `"nightly"` T3 Code release channel |
 | `nixpkgs` | `"unstable"` | `"unstable"` or `"stable"` library set ([NixOS stable](#nixos-stable)); `"stable"` cannot be combined with `"nightly"` |
 | `providers` | `null` (none) | providers to bundle, by name ([Agent providers](#agent-providers)) |
-| `excludeProviders` | `[ ]` | providers to leave out of a `providers` list, by name |
 | `providersOnPath` | `true` | also puts bundled providers on `PATH` at low priority |
 | `electron` | `null` (`"auto"`) | `"auto"`, `"bundled"`, `"nixpkgs"`, or an Electron package ([The desktop app's Electron](docs/details.md#the-desktop-apps-electron)) |
 | `acpRuntimes` | `null` (none) | runtimes for [ACP registry agents](docs/details.md#acp-registry-agents): `"nodejs"`, `"uv"` |
@@ -335,11 +338,15 @@ runs `t3 serve` as a systemd user service (`t3code-server`), with `t3` on
 machines:
 
 ```nix
-programs.t3code.server = {
-  enable = true;
-  users = [ "amber" ];
-  lan = true;
-  openFirewall = true;
+programs.t3code = {
+  providers = [ "antigravity" "claude" "codex" ];
+  previewBrowser.enable = true;
+  server = {
+    enable = true;
+    users = [ "amber" ];
+    lan = true;
+    openFirewall = true;
+  };
 };
 users.users.amber.linger = true; # start at boot and keep running after logout
 ```

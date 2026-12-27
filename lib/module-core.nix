@@ -92,20 +92,9 @@ in
           package's own set: none for this flake's packages. A misspelt name
           fails the build with the nearest match. T3 Code dropped `grok` in
           0.1.14 (and nightlies from 0.1.14-nightly.20261201.5530 on); asking
-          for it there is an error and excluding it does nothing. Applies as
+          for it there is an error. Applies as
           an override of `package` (and of the CLI), so `package` must be one
           of this flake's `t3code*` or `t3*` packages with providers.
-        '';
-      };
-
-      excludeProviders = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        default = [ ];
-        example = [ "muse" ];
-        description = ''
-          Providers to leave out of the `providers` list, named as for
-          `providers`. Applies the same way, after `providers`; on its own
-          (with `providers` unset) it bundles nothing.
         '';
       };
 
@@ -361,8 +350,8 @@ in
         defaultText = lib.literalExpression "t3code-nix.packages.\${system}.t3code (t3code-nightly on the nightly channel)";
         example = lib.literalExpression ''t3code-nix.packages.''${system}.t3code.override { providers = [ "codex" "claude" ]; }'';
         description = ''
-          The T3 Code package to install; `providers` and `excludeProviders`
-          apply to it as an override. The default is the t3code-nix
+          The T3 Code package to install; `providers` applies to it as an
+          override. The default is the t3code-nix
           flake's own `t3code`: built on the flake's pinned nixpkgs, with no
           providers and no preview browser by default, 100% free and in the
           binary cache (when you opt into unfree providers or the preview
@@ -411,13 +400,12 @@ in
       # so; until then the defaults resolve to it, so evaluation gets that far).
       nightly = cfg.channel == "nightly" && !onStable;
 
-      # `providers`, `excludeProviders`, `acpRuntimes`, `electron`,
-      # `telemetry.enable` and `previewBrowser.enable`, as an override of a
-      # wrapped package (pkgs/t3code/wrap.nix): only what was set, so defaults
-      # stay the package's.
+      # `providers`, `acpRuntimes`, `electron`, `telemetry.enable` and
+      # `previewBrowser.enable`, as an override of a wrapped package
+      # (pkgs/t3code/wrap.nix): only what was set, so defaults stay the
+      # package's.
       selection =
         lib.optionalAttrs (cfg.providers != null) { inherit (cfg) providers; }
-        // lib.optionalAttrs (cfg.excludeProviders != [ ]) { inherit (cfg) excludeProviders; }
         // lib.optionalAttrs (cfg.acpRuntimes != null) { inherit (cfg) acpRuntimes; }
         // lib.optionalAttrs (cfg.electron != null) { inherit (cfg) electron; }
         // lib.optionalAttrs telemetrySet { telemetry = cfg.telemetry.enable; }
@@ -568,7 +556,7 @@ in
               "withPreviewBrowser"
             ] == { }
             || canSelect cfg.package;
-          message = "${ns}: providers, excludeProviders and acpRuntimes need a package from this flake with providers (t3code, t3code-nightly, t3 …), not ${
+          message = "${ns}: providers and acpRuntimes need a package from this flake with providers (t3code, t3code-nightly, t3 …), not ${
             cfg.package.name or "this package"
           }; or leave them unset and set them with .override.";
         }

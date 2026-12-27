@@ -8,7 +8,6 @@
 # (providers.nix; "claude" and our package names work too) or as packages:
 #
 #   t3code.override { providers = [ "codex" "claude" ]; }
-#   t3code.override { providers = [ "codex" "claude" "muse" ]; excludeProviders = [ "muse" ]; }
 #   t3code.override { providers = [ pkgs.codex "opencode" ]; }
 #
 # A name that isn't a provider is an error that suggests the nearest one.
@@ -102,6 +101,12 @@ let
         " updateCheck: the desktop app's update notice was removed; drop the argument."
       else
         ""
+    )
+    + (
+      if builtins.elem "excludeProviders" unknown then
+        " excludeProviders: removed; list only the providers you want in providers = [ … ]."
+      else
+        ""
     );
   wrapper =
     {
@@ -125,7 +130,6 @@ let
       # (gone-providers.nix).
       goneProviders ? { },
       providers ? [ ],
-      excludeProviders ? [ ],
       previewBrowser,
       withPreviewBrowser ? false,
       acpRuntimes ? [ ],
@@ -154,7 +158,7 @@ let
         available = availableProviders;
         gone = goneProviders;
       };
-      selected = helper.select { inherit providers excludeProviders; };
+      selected = helper.select { inherit providers; };
 
       # The ACP registry's runners: npm (with node) for npm agents; uv with a
       # full python3 for uv agents (uv would otherwise download a Python that

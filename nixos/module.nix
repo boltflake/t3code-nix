@@ -113,6 +113,16 @@ in
         "updateCheck"
         "enable"
       ] "The desktop app's update notice was removed; it no longer checks t3code-nix.")
+      (lib.mkRemovedOptionModule [
+        "programs"
+        "t3code"
+        "excludeProviders"
+      ] "excludeProviders was removed; list only the providers you want in `providers`.")
+      (lib.mkRemovedOptionModule [
+        "programs"
+        "t3code-nix"
+        "excludeProviders"
+      ] "excludeProviders was removed; list only the providers you want in `providers`.")
     ];
 
   options.programs.t3code = shared // {
