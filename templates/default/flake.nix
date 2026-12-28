@@ -53,7 +53,6 @@
               # telemetry.enable = true;            # send T3 Code's usage data (off by default)
               # openFirewall = true;                # pins the desktop app to `port` (default 3773) and opens that TCP port in the firewall for Network access
               # port = 3780;                        # desktop app port with `openFirewall` (must differ from `server.port` when running both)
-              # loupe.enable = true;                # Loupe, a live terminal dashboard for T3 Code agents
             };
           }
         ];

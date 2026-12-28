@@ -52,7 +52,5 @@
     "init"
     "chrome-headless-shell"
     "chrome-headless-shell-nightly"
-    # Companion tool (nixpkgs' loupe is GNOME's image viewer).
-    "loupe"
   ];
 }

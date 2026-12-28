@@ -59,7 +59,7 @@ up-to-date `tested` checks (`strict_required_status_checks_policy: true`).
 variable `CACHIX_CACHE` (the cache's name) is set, and needs the secret
 `CACHIX_AUTH_TOKEN` to push. `ci/cache-allowlist.json` lists the cached
 latest-channel free packages (`t3code`, `t3`, `t3code-unwrapped`,
-`t3-unwrapped`, `codex`, `fx`, `opencode`, `pi`, `loupe`). When
+`t3-unwrapped`, `codex`, `fx`, `opencode`, `pi`). When
 `t3code-unwrapped` runs on nixpkgs' Electron, its split
 `t3code-electron-<version>` runtime (`pkgs/t3code/electron.nix`, exposed
 only as `passthru.electronRuntime` and not as a top-level package) is pushed
@@ -284,23 +284,6 @@ done):
 6. Its name on the status page (`scripts/lib/packages.ts`), in
    `lib/module-core.nix`'s provider option, the README's provider list and
    `docs/acceptance-matrix.md`.
-
-### Companion tools
-
-Standalone T3 Code companion tools (currently `loupe`) sit outside the
-provider rules: they are never listed in `pkgs/t3code/providers.nix`,
-`provider-wrappers`, or `pkgs/doctor/package.nix`, and are never bundled
-inside `t3code` or `t3`. They still follow rules 2–8 (prebuilt release, pin
-in `versions/`, source in `shared/sources.ts`, shared helpers, full `meta`,
-and `lib/guard.nix` entries only when a companion can update itself under
-rule 6; `loupe` has no self-update) and touch `pkgs/default.nix`,
-`lib/overlay.nix`, `lib/stable-suite.nix`, `lib/checks.nix` (`licences`,
-smoke check, `module-eval`), `lib/module-core.nix` / `nixos/module.nix` /
-`home-manager/module.nix` (plus `lib/hm-checks.nix` and
-`lib/stable-module-eval.nix`), `ci/cache-allowlist.json` if free (alongside `t3code`, `t3`, and the other free latest-channel packages),
-`scripts/lib/packages.ts` (`TOOLS`) and `scripts/status-page.ts`, and docs
-(`README.md`, `docs/acceptance-matrix.md`, `docs/details.md`,
-`docs/home-manager.md`, templates).
 
 ### A new command or option in a provider
 
