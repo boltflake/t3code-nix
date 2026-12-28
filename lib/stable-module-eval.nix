@@ -82,10 +82,6 @@ let
     nixpkgs = "stable";
     channel = "nightly";
   };
-  withLoupe = eval {
-    nixpkgs = "stable";
-    loupe.enable = true;
-  };
   # The module's default CLI: set.t3's own, unless the two stable pins differ
   # in a driver gone-providers.nix lists (matching latestCli in lib/checks.nix).
   stableCli = set.t3.override { inherit (set.t3code) providers; };
@@ -143,17 +139,6 @@ let
             == ''programs.t3code: NixOS stable (nixpkgs = "stable") has T3 Code's latest channel only; set channel = "latest", or nixpkgs = "unstable" for nightly.''
         )
         withNightly.assertions;
-    "loupe follows the stable set when present, or fails its assertion before the snapshot moves" =
-      if set ? loupe then
-        drvs (installed withLoupe "loupe") == [ set.loupe.drvPath ] && !failedAssertion withLoupe
-      else
-        builtins.any (
-          a:
-          !a.assertion
-          &&
-            a.message
-            == ''programs.t3code: Loupe isn't in the NixOS-stable snapshot yet; wait for it to move, or use nixpkgs = "unstable".''
-        ) withLoupe.assertions;
   };
   failed = builtins.attrNames (lib.filterAttrs (_: ok: !ok) tests);
 in

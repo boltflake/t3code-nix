@@ -9,7 +9,7 @@
 // strikes each version changed since the reader's last visit with a bolt
 // (see SCRIPT).
 import { createHash } from "node:crypto";
-import { NIXPKGS_PINS, PROVIDERS, T3, TOOLS, UNFREE } from "./lib/packages.ts";
+import { NIXPKGS_PINS, PROVIDERS, T3, UNFREE } from "./lib/packages.ts";
 import type { Delivery, Row, StableView } from "./status.ts";
 import type { Live, PinState, StateName } from "./status-live.ts";
 import type { Released } from "./lib/util.ts";
@@ -111,7 +111,7 @@ const MARK = `<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"><defs><
 /** A package's name as the page shows it, and with its T3 Code product and
  * channel (a T3 Code package is listed under its channel, by product). */
 function nameOf(n: string): { title: string; product?: string; channel?: string; description?: string } {
-  const p = PROVIDERS[n] ?? TOOLS[n] ?? NIXPKGS_PINS[n];
+  const p = PROVIDERS[n] ?? NIXPKGS_PINS[n];
   if (p) return { title: p.title, description: p.description };
   for (const prod of T3) {
     const c = prod.channels.find(([, name]) => name === n);
@@ -370,29 +370,28 @@ const COLS = (live: boolean) => `<div class="cols${live ? "" : " no-state"}" ari
 const byTitle = (titles: Record<string, { title: string }>) => (a: string, b: string) =>
   titles[a].title.localeCompare(titles[b].title, "en", { sensitivity: "base" }) || a.localeCompare(b, "en");
 /** The page's order of packages: T3 Code's; the providers alphabetically by
- * title, then any the page doesn't know, by package name; the companion
- * tools alphabetically by title; then nixpkgs-stable. */
+ * title, then any the page doesn't know, by package name; then
+ * nixpkgs-stable. */
 function groups(list: Row[]) {
   const has = new Set(list.map((r) => r.name));
   const t3Names = new Set(T3.flatMap((p) => p.channels.map(([, n]) => n)));
   const providers = [...Object.keys(PROVIDERS).filter((n) => has.has(n)).sort(byTitle(PROVIDERS)),
-    ...list.map((r) => r.name).filter((n) => !t3Names.has(n) && !Object.hasOwn(PROVIDERS, n) && !Object.hasOwn(TOOLS, n) && !Object.hasOwn(NIXPKGS_PINS, n)).sort()];
-  const tools = Object.keys(TOOLS).filter((n) => has.has(n)).sort(byTitle(TOOLS));
+    ...list.map((r) => r.name).filter((n) => !t3Names.has(n) && !Object.hasOwn(PROVIDERS, n) && !Object.hasOwn(NIXPKGS_PINS, n)).sort()];
   const nixpkgs = Object.keys(NIXPKGS_PINS).filter((n) => has.has(n));
   // By channel (Latest, Nightly), each with its products in T3's order.
   const t3 = (T3[0]?.channels ?? []).map(([label], i) => ({ label, names: T3.map((p) => p.channels[i]?.[1]).filter((n): n is string => !!n && has.has(n)) }));
-  return { t3, providers, tools, nixpkgs };
+  return { t3, providers, nixpkgs };
 }
 const pageOrder = (list: Row[]) => {
   const g = groups(list);
-  return [...g.t3.flatMap((p) => p.names), ...g.providers, ...g.tools, ...g.nixpkgs];
+  return [...g.t3.flatMap((p) => p.names), ...g.providers, ...g.nixpkgs];
 };
 
 /** The NixOS stable note: whether the stable snapshot matches the default
  * build, or which packages are held back, plus what the stable option does. */
 function stableLine(v: StableView, repo: string): string {
   const docs = `<a class="hit" href="https://github.com/${escape(repo)}#nixos-stable">Docs</a>`;
-  const explain = `<p><code>programs.t3code.nixpkgs = &quot;stable&quot;</code> ships this flake’s own <strong>T3 Code (Latest)</strong>, <strong>Agent Providers</strong>, and <strong>Companion Tools</strong> binaries, linked against NixOS stable’s system libraries (<code>glibc</code>, Mesa, Electron, etc.) instead of <code>nixos-unstable</code>. ${docs}</p>`;
+  const explain = `<p><code>programs.t3code.nixpkgs = &quot;stable&quot;</code> ships this flake’s own <strong>T3 Code (Latest)</strong> and <strong>Agent Providers</strong> binaries, linked against NixOS stable’s system libraries (<code>glibc</code>, Mesa, Electron, etc.) instead of <code>nixos-unstable</code>. ${docs}</p>`;
   if (v.current) return `<div class="card-note"><p class="note-status">All latest-channel packages are at the same versions as the default build (Nightly is not included).</p>${explain}</div>`;
   const each = v.differing.map((d) =>
     // The same shown version on both sides: the default build has a newer build of it.
@@ -469,7 +468,6 @@ ${ul(c.names, 4).replace('<ul class="pkgs"', '<ul class="pkgs kids"')}
   const sections = [
     t3Count ? section("t3code", "T3 Code", t3Count, t3Body, !!live) : "",
     section("providers", "Agent Providers", g.providers.length, ul(g.providers, 3), !!live),
-    g.tools.length ? section("companion-tools", "Companion Tools", g.tools.length, ul(g.tools, 3), !!live) : "",
     g.nixpkgs.length || stable ? section("nixos-stable", "NixOS stable", null, g.nixpkgs.length ? ul(g.nixpkgs, 3) : "", !!live, stable ? stableLine(stable, repo) : "") : "",
   ].filter(Boolean).join("\n");
   const legend = (["good", "fair", "slow"] as const).map((t) => `<li><svg class="band-mark" viewBox="0 0 6 16" aria-hidden="true">${bar({ gap: { good: 60, fair: 3600, slow: 6 * 3600 }[t], released: { at: "", kind: "published" } }, 0)}</svg>${BAND[t]}</li>`).join("")

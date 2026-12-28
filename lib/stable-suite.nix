@@ -22,7 +22,6 @@
     "muse"
     "opencode"
     "pi"
-    "loupe"
   ];
   # lib/checks.nix's checks, called with the stable set and its pins.
   twinnedChecks = [
@@ -47,7 +46,6 @@
     "t3-telemetry-sends"
     "completions"
     "fx-upgrade-off"
-    "loupe-smoke"
     # The desktop app on each Electron (lib/electron.nix), forced.
     "t3code-electron-bundled"
     "t3code-electron-nixpkgs"

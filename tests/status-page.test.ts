@@ -365,7 +365,7 @@ test("page: NixOS stable, current or behind, and escaped links", () => {
   const current: StableView = { current: true, differing: [], issue: null };
   const currentHtml = html(list, "o/r", null, "", current);
   assert.match(currentHtml, /<p class="note-status">All latest-channel packages are at the same versions as the default build \(Nightly is not included\)\.<\/p>/);
-  assert.match(currentHtml, /<code>programs\.t3code\.nixpkgs = &quot;stable&quot;<\/code> ships this flake’s own <strong>T3 Code \(Latest\)<\/strong>, <strong>Agent Providers<\/strong>, and <strong>Companion Tools<\/strong> binaries, linked against NixOS stable’s system libraries/);
+  assert.match(currentHtml, /<code>programs\.t3code\.nixpkgs = &quot;stable&quot;<\/code> ships this flake’s own <strong>T3 Code \(Latest\)<\/strong> and <strong>Agent Providers<\/strong> binaries, linked against NixOS stable’s system libraries/);
   assert.match(currentHtml, /<a class="hit" href="https:\/\/github\.com\/o\/r#nixos-stable">Docs<\/a>/);
   const behind: StableView = { current: false, differing: [{ name: "codex", stable: "1.2", main: "1.3" }, { name: "grok", stable: null, main: "1" }, { name: "t3code", stable: "0.1.9", main: "0.1.10" }, { name: "t3code-nightly", stable: "1", main: "2" }], issue: 7 };
   assert.match(html(list, "o/r", null, "", behind), /<p class="note-status is-held">Held on an earlier snapshot because a newer update failed CI on NixOS stable’s libraries: Codex 1\.2 \(default 1\.3\); Grok Build not yet \(default 1\); T3 Code desktop app 0\.1\.9 \(default 0\.1\.10\); T3 Code desktop app nightly 1 \(default 2\)\. <a class="hit" href="https:\/\/github\.com\/o\/r\/issues\/7">Why \(#7\)<\/a><\/p>/);
@@ -376,18 +376,6 @@ test("page: NixOS stable, current or behind, and escaped links", () => {
   assert.equal(escape(`"'&<>`), "&quot;&#39;&amp;&lt;&gt;");
   const evil = html([row("<b>x</b>", { version: "<i>2</i>" })], "o/r");
   assert.ok(!evil.includes("<b>x</b>") && !evil.includes("<i>2</i>"));
-});
-
-test("page: companion tools render in their own section between providers and NixOS stable", () => {
-  const list = [row("codex"), row("loupe", { version: "1.9.0" }), row("nixpkgs-stable", { version: "nixos-26.05 ffffffffffff" })];
-  const page = html(list, "o/r", live({ codex: { state: "up-to-date" }, loupe: { state: "up-to-date" } }), "id1");
-  assert.ok(page.includes('<h2 id="companion-tools">Companion Tools <span class="count">1</span></h2>'));
-  assert.ok(page.includes('id="pkg-loupe"'));
-  assert.ok(rowOf(page, "loupe").includes("Loupe"));
-  assert.ok(page.indexOf('id="providers"') < page.indexOf('id="companion-tools"'));
-  assert.ok(page.indexOf('id="companion-tools"') < page.indexOf('id="nixos-stable"'));
-  // Without any companion tools in the rows, the section is omitted.
-  assert.ok(!html([row("codex")], "o/r").includes('id="companion-tools"'));
 });
 
 test("styles: tabular figures survive the font shorthand", () => {
