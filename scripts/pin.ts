@@ -8,6 +8,7 @@
 // x86_64-linux or aarch64-linux, each at most once.
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { GITHUB } from "../shared/sources.ts";
 import { buildGithubPin } from "./lib/pin-github.ts";
 import { buildVendorPin, VENDORS } from "./lib/vendors.ts";
 import { movedBack, T3CODE } from "./update.ts";
@@ -46,7 +47,7 @@ async function main(argv: string[]): Promise<void> {
       wanted[system] = pair.slice(at + 1);
     }
     pin = await buildGithubPin(name, repo, tag, wanted, {
-      licenses: flags.license,
+      licenses: flags.license ?? GITHUB[name]?.licenses,
       prerelease: flags.prerelease ?? false,
       partialSums: flags["partial-sums"] ?? false,
       previous: currentPin(name),

@@ -66,7 +66,7 @@ function world() {
       const tagAsked = /release\(tagName: "([^"]+)"\)/.exec(q)?.[1];
       if (tagAsked) return Response.json({ data: { repository: { release: { releaseAssets: w.assetPages[tagAsked] } } } });
       if (q.includes("after:")) return Response.json({ data: { t3: { releases: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [rel("v0.1.10-nightly.20261111.4500", true)] } } } });
-      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } });
+      return Response.json({ data: { t3, p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.9.0") } });
     }
     if (url.endsWith("/actions/workflows/update.yml/dispatches")) { w.dispatches++; return new Response(null, { status: 204 }); }
     const timedSend = /\/actions\/workflows\/(pages\.yml|health\.yml)\/dispatches$/.exec(url);
@@ -80,7 +80,6 @@ function world() {
       [`${VENDOR_URLS.claude}/latest`]: () => `${w.claude}\n`,
       [`${VENDOR_URLS.grok}/stable`]: () => w.grok,
       [VENDOR_URLS.museChannel]: () => JSON.stringify({ version: w.muse }),
-      [`${VENDOR_URLS.antigravity}/linux_amd64.json`]: () => JSON.stringify({ version: w.agy }),
       [`${VENDOR_URLS.kiro}/latest/manifest.json`]: () => JSON.stringify({ version: w.kiro }),
       [VENDOR_URLS.cursorInstall]: () => `curl https://downloads.cursor.com/lab/${w.cursor}/linux/x64/agent-cli-package.tar.gz`,
     };
@@ -97,7 +96,7 @@ test("watcher: first sight records every version and dispatches once", async () 
   assert.ok(written);
   assert.deepEqual(Object.fromEntries(Object.entries(state.entries).map(([k, e]) => [k, e.version])), {
     "t3code/latest": "0.1.9", "t3code/nightly": "0.1.10-nightly.20261112.4580",
-    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", loupe: "1.9.0", "claude-code": "2.1.322", grok: "1.0.77",
+    codex: "0.167.2", fx: "0.0.16", opencode: "2.0.0", pi: "0.9.0", antigravity: "1.2.0", loupe: "1.9.0", "claude-code": "2.1.322", grok: "1.0.77",
   });
   assert.deepEqual([w.dispatches, state.dispatch.pending, state.deployed], [1, false, "v1"]);
   assert.equal(kv.reads, 1);
@@ -284,7 +283,7 @@ test("watcher: an incomplete release waits; paging stops at the first complete n
   assert.equal(w.calls.filter((c) => c.url.endsWith("/graphql")).length, 2);
   w.codex = "rust-v0.168.0";
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: [] } },
-    p0: gh("rust-v0.168.0", false), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
+    p0: gh("rust-v0.168.0", false), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.9.0") } }));
   const r2 = await run(A, env(kv), at(1), f);
   assert.equal(r2.state.entries.codex.version, "0.167.2", "missing an asset: not seen yet");
 });
@@ -294,23 +293,23 @@ test("watcher: version-templated GitHub assets match releaseAssets.nodes and wai
   const { w, f } = world();
   await run(A, env(kv), t0, f);
   const query = JSON.parse(w.calls.find((c) => c.url.endsWith("/graphql"))!.body!).query as string;
-  // Exact-name packages keep a0/a1; templated loupe (p4) asks for releaseAssets(first: 100) { nodes { name } }.
+  // Exact-name packages keep a0/a1; templated loupe (p5) asks for releaseAssets(first: 100) { nodes { name } }.
   assert.match(query, /p0: repository\(owner: "openai", name: "codex"\) \{ latestRelease \{ tagName isDraft isPrerelease a0: releaseAssets\(first: 1, name:/);
-  assert.match(query, /p4: repository\(owner: "0xBreadguy", name: "loupe"\) \{ latestRelease \{ tagName isDraft isPrerelease releaseAssets\(first: 100\) \{ nodes \{ name \} \} \} \}/);
+  assert.match(query, /p5: repository\(owner: "0xBreadguy", name: "loupe"\) \{ latestRelease \{ tagName isDraft isPrerelease releaseAssets\(first: 100\) \{ nodes \{ name \} \} \} \}/);
   // Missing one arch: keeps the previous version.
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.10.0", false) } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.10.0", false) } }));
   const r1 = await run(A, env(kv), at(1), f);
   assert.equal(r1.state.entries.loupe.version, "1.9.0", "missing aarch64 asset: not seen yet");
   // Wrong version in asset names: also incomplete.
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"),
-    p4: { latestRelease: { tagName: "v1.10.0", isDraft: false, isPrerelease: false, releaseAssets: { nodes: loupeAssets("1.9.0", true) } } } } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy),
+    p5: { latestRelease: { tagName: "v1.10.0", isDraft: false, isPrerelease: false, releaseAssets: { nodes: loupeAssets("1.9.0", true) } } } } }));
   const r2 = await run(A, env(kv), at(2), f);
   assert.equal(r2.state.entries.loupe.version, "1.9.0", "asset names for old version: not seen yet");
   // Both arches matching the tag version: seen and dispatched.
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.10.0", true) } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.10.0", true) } }));
   const r3 = await run(A, env(kv), at(3), f);
   assert.equal(r3.state.entries.loupe.version, "1.10.0");
   assert.equal(w.dispatches, 2);
@@ -321,7 +320,7 @@ test("watcher: no `tags` match in the window keeps opencode's entry, and the sou
   const { w, f } = world();
   await run(A, env(kv), t0, f);
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: { t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: false }, nodes: w.t3.nodes } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: { releases: { nodes: [node("v1.19.7"), node("process-daemon-v1.0.0")] } }, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: { releases: { nodes: [node("v1.19.7"), node("process-daemon-v1.0.0")] } }, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.9.0") } }));
   const r = await run(A, env(kv), at(1), f);
   assert.equal(r.state.entries.opencode.version, "2.0.0");
   assert.equal(r.state.sources.github.error, undefined);
@@ -331,12 +330,12 @@ test("watcher: cron B polls its vendors, cursor only every 5th minute", async ()
   const kv = new FakeKV();
   const { w, f } = world();
   const r1 = await run(B, env(kv), t0, f);
-  assert.deepEqual(Object.keys(r1.state.entries).sort(), ["antigravity", "kiro-cli", "muse"]);
+  assert.deepEqual(Object.keys(r1.state.entries).sort(), ["kiro-cli", "muse"]);
   assert.ok(!w.calls.some((c) => c.url === VENDOR_URLS.cursorInstall));
   const r2 = await run(B, env(kv), at(4), f); // minute 5
   assert.equal(r2.state.entries["cursor-agent"].version, "2026.11.01-abc");
   assert.ok(!w.calls.some((c) => c.url.endsWith("/graphql")), "cron B never asks GitHub for releases");
-  assert.deepEqual(CRONS[B].sources.map((s) => s.name), ["muse", "antigravity", "kiro-cli", "cursor-agent"]);
+  assert.deepEqual(CRONS[B].sources.map((s) => s.name), ["muse", "kiro-cli", "cursor-agent"]);
   assert.ok(CRONS[B].sources.length <= 6, "a Worker has at most 6 connections open at once");
 });
 
@@ -431,7 +430,7 @@ test("watcher: t3code's paging stops at three pages", async () => {
   w.t3.hasNextPage = true;
   w.override.set("https://api.github.com/graphql", () => Response.json({ data: {
     t3: { latestRelease: w.t3.latest, releases: { pageInfo: { hasNextPage: true, endCursor: "c" }, nodes: [rel("v0.1.10-preview.1", true)] } },
-    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: lp("v1.9.0") } }));
+    p0: gh(w.codex), p1: gh("v0.0.16"), p2: oc, p3: gh("v0.9.0"), p4: gh(w.agy), p5: lp("v1.9.0") } }));
   await run(A, env(kv), t0, f);
   assert.equal(w.calls.filter((c) => c.url.endsWith("/graphql")).length, 3);
 });
@@ -1016,26 +1015,34 @@ test("timed: a rate limit on either holds back the other even when it isn't due"
   }
 });
 
-test("watcher: retired sources in legacy KV state are pruned on load and omitted from /health", async () => {
+test("watcher: retired sources and moved entries in legacy KV state are pruned on load and omitted from /health", async () => {
   const kv = new FakeKV();
   const { f } = world();
   const staleErr = { error: { kind: "http", message: "HTTP 502", since: "2026-11-01T00:00:00.000Z" } };
   const activeErr = { error: { kind: "http", message: "HTTP 500", since: t0.toISOString() } };
   kv.data.set("state:b", JSON.stringify({
-    entries: { "kiro-cli": { version: "3.2.1", firstSeen: t0.toISOString() } },
-    sources: { "kiro-cli": activeErr, boat: staleErr, nixos: staleErr },
+    entries: {
+      "kiro-cli": { version: "3.2.1", firstSeen: t0.toISOString() },
+      antigravity: { version: "1.6.4", firstSeen: "2026-12-24T04:25:01.000Z" },
+    },
+    sources: { "kiro-cli": activeErr, boat: staleErr, nixos: staleErr, antigravity: staleErr },
     dispatch: { pending: false }, deployed: "v1", written: t0.toISOString(), swept: t0.toISOString(),
   }));
   const res = await health(new Request("https://w/health", { headers: { authorization: "Bearer h" } }), env(kv));
   const body = await res.json() as any;
   assert.deepEqual(Object.keys(body.keys["state:b"].sources), ["kiro-cli"]);
-  // On the next writing run, retired sources are dropped from KV while active state stays.
+  assert.deepEqual(Object.keys(body.keys["state:b"].entries), ["kiro-cli"]);
+  // On the next writing run, retired sources and moved entries are dropped from KV while active state stays.
   const { state, written } = await run(B, env(kv), at(20), f);
   assert.equal(written, true);
   assert.equal("boat" in state.sources, false);
   assert.equal("nixos" in state.sources, false);
+  assert.equal("antigravity" in state.sources, false);
+  assert.equal("antigravity" in state.entries, false);
   const saved = JSON.parse(kv.data.get("state:b")!);
   assert.equal("boat" in saved.sources, false);
   assert.equal("nixos" in saved.sources, false);
+  assert.equal("antigravity" in saved.sources, false);
+  assert.equal("antigravity" in saved.entries, false);
   assert.equal(saved.entries["kiro-cli"].version, "3.2.1");
 });

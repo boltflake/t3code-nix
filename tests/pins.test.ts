@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Report, resolveT3code, resolveVendor } from "../scripts/update.ts";
 import { sourceUrl } from "../scripts/lib/browser.ts";
 import { catalogUrl } from "../scripts/lib/speech.ts";
-import { clearFetched, settleReleased, sha256Hex, sri, timing, type Pin } from "../scripts/lib/util.ts";
+import { clearFetched, releaseNotes, settleReleased, sha256Hex, sri, timing, type Pin } from "../scripts/lib/util.ts";
 
 const realFetch = globalThis.fetch;
 const realPrefetch = io.prefetch;
@@ -70,7 +70,6 @@ afterEach(() => {
 });
 
 const hex = (c: string) => c.repeat(64);
-const hex512 = (c: string) => c.repeat(128);
 
 // ---- vendors ----------------------------------------------------------------
 
@@ -141,6 +140,31 @@ test("grok: same version and MD5 reuses the hash without downloading", async () 
   const pin = await buildVendorPin("grok", null, grokPin("1.0.7", "m1=="));
   assert.equal(pin.assets["x86_64-linux"].hash, "sha256-old-x86_64-linux");
   assert.deepEqual(prefetched, []);
+});
+
+test("grok: the release time is when `stable` moved, else the file's upload time", async () => {
+  const grokFiles = (v: string, upload = "Thu, 17 Dec 2026 18:10:24 GMT") => {
+    for (const p of ["linux-x86_64", "linux-aarch64"]) {
+      routes[`${GROK}/grok-${v}-${p}`] = [200, "", { "x-goog-hash": "md5=m1==", "last-modified": upload }];
+    }
+  };
+  grokFiles("1.0.116");
+  routes[`${GROK}/stable`] = [200, "1.0.116\n", { "last-modified": "Fri, 18 Dec 2026 17:36:52 GMT" }];
+  assert.deepEqual((await buildVendorPin("grok", null, null)).released, { at: "2026-12-18T17:36:52.000Z", kind: "published" });
+  assert.equal(fetched.filter((u) => u === `${GROK}/stable`).length, 1);
+  // Pinned by name: `stable` isn't read, falls back to upload time. An empty name is refused.
+  clearFetched();
+  fetched = [];
+  assert.deepEqual((await buildVendorPin("grok", "1.0.116", null)).released, { at: "2026-12-17T18:10:24.000Z", kind: "uploaded" });
+  assert.ok(!fetched.includes(`${GROK}/stable`));
+  await assert.rejects(buildVendorPin("grok", "", null), /unexpected version string/);
+  // A Last-Modified on `stable` that is missing or isn't an HTTP date: upload time.
+  for (const headers of [{}, { "last-modified": "yesterday-ish" }, { "last-modified": "2026-12-18" },
+    { "last-modified": "Fri, 31 Feb 2026 12:30:00 GMT" }]) {
+    clearFetched();
+    routes[`${GROK}/stable`] = [200, "1.0.116\n", headers];
+    assert.deepEqual((await buildVendorPin("grok", null, null)).released, { at: "2026-12-17T18:10:24.000Z", kind: "uploaded" });
+  }
 });
 
 test("grok: a changed MD5 or version downloads again", async () => {
@@ -313,60 +337,27 @@ test("cursor: a sidecar for another file is refused", async () => {
   await assert.rejects(buildVendorPin("cursor-agent", "1", null), /no entries/);
 });
 
-const AG = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
-const agUrl = (v: string, folder: string, file: string) => `https://storage.googleapis.com/antigravity-public/antigravity-cli/${v}-123/${folder}/${file}`;
-/** antigravity's x86_64 file, which the resolver HEADs for its upload time. */
-const agFile = (v: string, headers: Record<string, string> = { "last-modified": "Thu, 26 Nov 2026 00:59:39 GMT" }) => {
-  routes[agUrl(v, "linux-x64", "cli_linux_x64.tar.gz")] = [200, "", headers];
-};
-
-test("antigravity: both manifests must name the same version and a matching URL", async () => {
-  routes[`${AG}/linux_amd64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz"), sha512: hex512("e") };
-  routes[`${AG}/linux_arm64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-arm", "cli_linux_arm64.tar.gz"), sha512: hex512("f") };
-  agFile("1.2.0");
-  const pin = await buildVendorPin("antigravity", null, null);
-  assert.equal(pin.assets["aarch64-linux"].hash, sri("sha512", hex512("f")));
-
-  clearFetched();
-  routes[`${AG}/linux_arm64.json`] = { version: "1.2.1", url: agUrl("1.2.1", "linux-arm", "cli_linux_arm64.tar.gz"), sha512: hex512("f") };
-  await assert.rejects(buildVendorPin("antigravity", null, null), /disagree/);
-
-  clearFetched();
-  routes[`${AG}/linux_arm64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz"), sha512: hex512("f") };
-  await assert.rejects(buildVendorPin("antigravity", null, null), /unexpected antigravity URL/);
-  await assert.rejects(buildVendorPin("antigravity", "1.2.0", null), /only publishes its current version/);
-});
-
-test("antigravity: both manifests are fetched together; the assets keep their order", async () => {
-  routes[`${AG}/linux_amd64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz"), sha512: hex512("e") };
-  routes[`${AG}/linux_arm64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-arm", "cli_linux_arm64.tar.gz"), sha512: hex512("f") };
-  agFile("1.2.0");
-  together(`${AG}/linux_amd64.json`, `${AG}/linux_arm64.json`);
-  const pin = await buildVendorPin("antigravity", null, null);
-  assert.deepEqual(alone, []);
-  assert.deepEqual(Object.keys(pin.assets), ["x86_64-linux", "aarch64-linux"]);
-});
-
-test("antigravity: the release time is the x86_64 file's upload time", async () => {
-  routes[`${AG}/linux_amd64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz"), sha512: hex512("e") };
-  routes[`${AG}/linux_arm64.json`] = { version: "1.2.0", url: agUrl("1.2.0", "linux-arm", "cli_linux_arm64.tar.gz"), sha512: hex512("f") };
-  agFile("1.2.0");
-  assert.deepEqual((await buildVendorPin("antigravity", null, null)).released, { at: "2026-11-26T00:59:39.000Z", kind: "uploaded" });
-  assert.deepEqual(heads, [agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz")], "a HEAD, for the x86_64 file only");
-  // No Last-Modified: no time (the updater says "seen").
-  clearFetched();
-  agFile("1.2.0", {});
-  assert.equal((await buildVendorPin("antigravity", null, null)).released, undefined);
-  // The HEAD fails: the pin still resolves, with no time.
-  clearFetched();
-  routes[agUrl("1.2.0", "linux-x64", "cli_linux_x64.tar.gz")] = [503, "down"];
-  assert.equal((await buildVendorPin("antigravity", null, null)).released, undefined);
-  // A version already pinned keeps its time: no HEAD.
-  clearFetched();
-  heads = [];
-  agFile("1.2.0");
-  assert.equal((await buildVendorPin("antigravity", null, { name: "antigravity", version: "1.2.0", assets: {} })).released, undefined);
-  assert.deepEqual(heads, []);
+test("github: an unprefixed tag with licenses: [] fetches no license and keeps releaseNotes", async () => {
+  const repo = "google-antigravity/antigravity-cli", tag = "1.6.4";
+  const dl = `https://github.com/${repo}/releases/download/${tag}`;
+  routes[`https://api.github.com/repos/${repo}/releases/tags/${tag}`] = {
+    tag_name: tag, draft: false, prerelease: false, published_at: "2026-12-24T04:25:48Z",
+    assets: [
+      { id: 1, name: "agy_cli_linux_x64.tar.gz", digest: `sha256:${hex("e")}`, browser_download_url: `${dl}/agy_cli_linux_x64.tar.gz` },
+      { id: 2, name: "agy_cli_linux_arm64.tar.gz", digest: `sha256:${hex("f")}`, browser_download_url: `${dl}/agy_cli_linux_arm64.tar.gz` },
+    ],
+  };
+  routes[`https://api.github.com/repos/${repo}/git/ref/tags/${tag}`] = { object: { type: "commit", sha: COMMIT } };
+  const pin = await buildGithubPin("antigravity", repo, tag, {
+    "x86_64-linux": "agy_cli_linux_x64.tar.gz",
+    "aarch64-linux": "agy_cli_linux_arm64.tar.gz",
+  }, { licenses: [] });
+  assert.equal(pin.version, "1.6.4");
+  assert.equal(pin.tag, "1.6.4");
+  assert.deepEqual(pin.licenses, {});
+  assert.deepEqual(pin.released, { at: "2026-12-24T04:25:48Z", kind: "published" });
+  assert.equal(releaseNotes(pin), `https://github.com/${repo}/releases/tag/${tag}`);
+  assert.ok(!fetched.some((u) => new URL(u).hostname === "raw.githubusercontent.com"));
 });
 
 const KIRO = "https://desktop-release.q.us-east-1.amazonaws.com";
