@@ -36,5 +36,5 @@ export const TOOLS: Record<string, { title: string; description: string }> = {
 /** Pins that aren't packages: NixOS stable's nixpkgs (the stable toggle),
  * shown by channel and short revision. */
 export const NIXPKGS_PINS: Record<string, { title: string; description: string }> = {
-  "nixpkgs-stable": { title: "nixpkgs (stable)", description: "the NixOS release the stable toggle builds on" },
+  "nixpkgs-stable": { title: "nixpkgs (stable)", description: "pinned NixOS release supplying the system libraries for the stable build" },
 };

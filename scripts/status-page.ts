@@ -388,16 +388,19 @@ const pageOrder = (list: Row[]) => {
   return [...g.t3.flatMap((p) => p.names), ...g.providers, ...g.tools, ...g.nixpkgs];
 };
 
-/** The NixOS stable line: current, or behind with what differs. */
+/** The NixOS stable note: whether the stable snapshot matches the default
+ * build, or which packages are held back, plus what the stable option does. */
 function stableLine(v: StableView, repo: string): string {
-  if (v.current) return `<p class="card-note">NixOS stable has the same versions as main.</p>`;
+  const docs = `<a class="hit" href="https://github.com/${escape(repo)}#nixos-stable">Docs</a>`;
+  const explain = `<p><code>programs.t3code.nixpkgs = &quot;stable&quot;</code> ships this flake’s own <strong>T3 Code (Latest)</strong>, <strong>Agent Providers</strong>, and <strong>Companion Tools</strong> binaries, linked against NixOS stable’s system libraries (<code>glibc</code>, Mesa, Electron, etc.) instead of <code>nixos-unstable</code>. ${docs}</p>`;
+  if (v.current) return `<div class="card-note"><p class="note-status">All latest-channel packages are at the same versions as the default build (Nightly is not included).</p>${explain}</div>`;
   const each = v.differing.map((d) =>
-    // The same shown version on both sides: main has a newer build of it.
+    // The same shown version on both sides: the default build has a newer build of it.
     d.stable !== null && d.stable === d.main
-      ? `${escape(titleOf(d.name))} ${escape(d.stable)}, main a newer build of it`
-      : `${escape(titleOf(d.name))} ${d.stable === null ? "not yet" : escape(d.stable)}, main ${d.main === null ? "none" : escape(d.main)}`);
-  const issue = v.issue === null ? "" : ` <a href="https://github.com/${escape(repo)}/issues/${v.issue}">Why (#${v.issue})</a>`;
-  return `<p class="card-note">NixOS stable is on an earlier set: ${each.join("; ")}.${issue}</p>`;
+      ? `${escape(titleOf(d.name))} ${escape(d.stable)} (default has a newer build of it)`
+      : `${escape(titleOf(d.name))} ${d.stable === null ? "not yet" : escape(d.stable)} (default ${d.main === null ? "none" : escape(d.main)})`);
+  const issue = v.issue === null ? "" : ` <a class="hit" href="https://github.com/${escape(repo)}/issues/${v.issue}">Why (#${v.issue})</a>`;
+  return `<div class="card-note"><p class="note-status is-held">Held on an earlier snapshot because a newer update failed CI on NixOS stable’s libraries: ${each.join("; ")}.${issue}</p>${explain}</div>`;
 }
 
 /** A T3 Code channel's line above its products: its name, the version when
@@ -632,8 +635,11 @@ h1 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 500; color: var(--mu
 .group > h2 { display: flex; align-items: center; gap: .5rem; font-size: 1.125rem; line-height: 1.5rem; font-weight: 600; margin-bottom: .75rem; }
 .count { font-size: .75rem; line-height: 1rem; font-weight: 600; color: var(--muted); background: var(--none-bg); border-radius: 999px; padding: .125rem .5rem; font-variant-numeric: tabular-nums; }
 .card { overflow: hidden; }
-.card-note { padding: 1rem; color: var(--muted); font-size: .875rem; line-height: 1.25rem; border-bottom: 1px solid var(--line); }
+.card-note { display: grid; gap: .5rem; padding: 1rem; color: var(--muted); font-size: .875rem; line-height: 1.25rem; border-bottom: 1px solid var(--line); }
 .card-note:last-child { border-bottom: 0; }
+.card-note .note-status { color: var(--text); font-weight: 500; }
+.card-note .note-status.is-held { color: var(--held); }
+.card-note code { background: var(--none-bg); color: var(--text); padding: .08rem .3rem; border-radius: 4px; }
 .parent + .parent { border-top: 1px solid var(--line); }
 .parent-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .75rem 1rem 0; }
 .parent-title { font-size: 1rem; line-height: 1.5rem; font-weight: 600; }

@@ -363,10 +363,13 @@ test("page: providers in alphabetical order of their names", () => {
 test("page: NixOS stable, current or behind, and escaped links", () => {
   const list = [row("t3code"), row("codex", { version: "1.3" }), row("nixpkgs-stable", { version: "nixos-26.05 ffffffffffff" })];
   const current: StableView = { current: true, differing: [], issue: null };
-  assert.match(html(list, "o/r", null, "", current), /<p class="card-note">NixOS stable has the same versions as main\.<\/p>/);
+  const currentHtml = html(list, "o/r", null, "", current);
+  assert.match(currentHtml, /<p class="note-status">All latest-channel packages are at the same versions as the default build \(Nightly is not included\)\.<\/p>/);
+  assert.match(currentHtml, /<code>programs\.t3code\.nixpkgs = &quot;stable&quot;<\/code> ships this flake’s own <strong>T3 Code \(Latest\)<\/strong>, <strong>Agent Providers<\/strong>, and <strong>Companion Tools<\/strong> binaries, linked against NixOS stable’s system libraries/);
+  assert.match(currentHtml, /<a class="hit" href="https:\/\/github\.com\/o\/r#nixos-stable">Docs<\/a>/);
   const behind: StableView = { current: false, differing: [{ name: "codex", stable: "1.2", main: "1.3" }, { name: "grok", stable: null, main: "1" }, { name: "t3code", stable: "0.1.9", main: "0.1.10" }, { name: "t3code-nightly", stable: "1", main: "2" }], issue: 7 };
-  assert.match(html(list, "o/r", null, "", behind), /NixOS stable is on an earlier set: Codex 1\.2, main 1\.3; Grok Build not yet, main 1; T3 Code desktop app 0\.1\.9, main 0\.1\.10; T3 Code desktop app nightly 1, main 2\. <a href="https:\/\/github\.com\/o\/r\/issues\/7">Why \(#7\)<\/a>/);
-  assert.match(html(list, "o/r", null, "", { current: false, differing: [{ name: "codex", stable: "1.3", main: "1.3" }], issue: null }), /Codex 1\.3, main a newer build of it\./);
+  assert.match(html(list, "o/r", null, "", behind), /<p class="note-status is-held">Held on an earlier snapshot because a newer update failed CI on NixOS stable’s libraries: Codex 1\.2 \(default 1\.3\); Grok Build not yet \(default 1\); T3 Code desktop app 0\.1\.9 \(default 0\.1\.10\); T3 Code desktop app nightly 1 \(default 2\)\. <a class="hit" href="https:\/\/github\.com\/o\/r\/issues\/7">Why \(#7\)<\/a><\/p>/);
+  assert.match(html(list, "o/r", null, "", { current: false, differing: [{ name: "codex", stable: "1.3", main: "1.3" }], issue: null }), /Codex 1\.3 \(default has a newer build of it\)\./);
   const linked = html([row("codex")], "o/r", live({ codex: { state: "held", version: "1.1", reason: "x", link: 'https://github.com/o/r/issues/5?a=1&b="2"' } }), "x");
   assert.ok(linked.includes('href="https://github.com/o/r/issues/5?a=1&amp;b=&quot;2&quot;">'));
   assert.ok(!linked.includes('b="2"'));
