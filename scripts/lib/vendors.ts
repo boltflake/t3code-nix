@@ -8,7 +8,6 @@ import { allInOrder, checksumsFor, early, fail, getJson, getResponse, getText, r
 
 const CLAUDE = VENDOR_URLS.claude;
 const GROK = VENDOR_URLS.grok;
-const ANTIGRAVITY = VENDOR_URLS.antigravity;
 const KIRO = VENDOR_URLS.kiro;
 const MUSE_CHANNEL = VENDOR_URLS.museChannel;
 const MUSE = "https://lookaside.facebook.com/lookaside/muse/download/";
@@ -128,8 +127,17 @@ const claude: Resolver = async (version) => {
 
 // grok's files are ~200 MB each, so the updater downloads only what it could
 // pin: never a held version, never changed bytes it would refuse anyway.
+// The release is the moment the `stable` pointer moves to the version (its
+// Last-Modified), as with claude's `latest`; a version asked for by name
+// (pin.ts) or a missing/unparsable header falls back to the file's upload time.
 const grok: Resolver = async (version, previous, auto) => {
-  const v = checkVersion(version ?? (await getText(`${GROK}/stable`)).trim());
+  let movedAt: string | null = null;
+  if (version === null) {
+    const stable = await getResponse(`${GROK}/stable`);
+    version = stable.body.toString("utf8").trim();
+    movedAt = stable.headers.get("last-modified");
+  }
+  const v = checkVersion(version);
   const same = previous?.version === v;
   if (auto && !same && auto.held(v)) throw new Skip("held", v, "an open issue holds this version");
   const files = [["x86_64-linux", "linux-x86_64"], ["aarch64-linux", "linux-aarch64"]].map(([system, plat]) =>
@@ -153,8 +161,8 @@ const grok: Resolver = async (version, previous, auto) => {
   for (const [i, { system, url }] of files.entries()) {
     assets[system] = { url, hash: hashes[i], md5: md5s[i], checksumSource: "none (downloaded)" };
   }
-  // The first upload time a file gives.
-  const released = uploaded(lastModified);
+  const published = httpDate(movedAt);
+  const released: Released | undefined = published ? { at: published, kind: "published" } : uploaded(lastModified);
   return { version: v, assets, ...(released ? { released } : {}) };
 };
 
@@ -176,35 +184,6 @@ const cursor: Resolver = async (version, previous) => {
   const assets: Record<string, Asset> = {};
   for (const [i, [system]] of layout.entries()) assets[system] = found[i];
   const released = uploaded(await head);
-  return { version: v, assets, ...(released ? { released } : {}) };
-};
-
-const antigravity: Resolver = async (version, previous) => {
-  if (version) fail("antigravity only publishes its current version; pin without VERSION");
-  const layout: [string, string, string, string][] = [
-    ["x86_64-linux", "linux_amd64", "linux-x64", "cli_linux_x64.tar.gz"],
-    ["aarch64-linux", "linux_arm64", "linux-arm", "cli_linux_arm64.tar.gz"],
-  ];
-  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const found = await allInOrder(layout.map(async ([system, plat, folder, file]) => {
-    const m = await getJson(`${ANTIGRAVITY}/${plat}.json`);
-    const v = checkVersion(m?.version);
-    // A versioned file in Google's bucket, for this architecture only.
-    const expected = new RegExp(`^https://storage\\.googleapis\\.com/antigravity-public/antigravity-cli/${esc(v)}-[0-9]+/${esc(folder)}/${esc(file)}$`);
-    if (!expected.test(m.url ?? "")) fail(`unexpected antigravity URL for ${system}: ${m.url}`);
-    return { v, asset: { url: m.url, hash: sri("sha512", m.sha512), checksumSource: `${ANTIGRAVITY}/${plat}.json` } };
-  }));
-  const assets: Record<string, Asset> = {};
-  const versions = new Set<string>();
-  for (const [i, [system]] of layout.entries()) {
-    versions.add(found[i].v);
-    assets[system] = found[i].asset;
-  }
-  if (versions.size !== 1) fail(`antigravity manifests disagree on the version: ${[...versions].sort().join(", ")}`);
-  // The manifests give no release time: the x86_64 file's upload time (a
-  // version already pinned keeps its time).
-  const v = [...versions][0];
-  const released = previous?.version === v ? undefined : uploaded(await lastModified(assets["x86_64-linux"].url));
   return { version: v, assets, ...(released ? { released } : {}) };
 };
 
@@ -245,7 +224,6 @@ export const VENDORS: Record<string, Resolver> = {
   "claude-code": claude,
   grok,
   "cursor-agent": cursor,
-  antigravity,
   "kiro-cli": kiro,
   muse,
 };

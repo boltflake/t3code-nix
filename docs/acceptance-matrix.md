@@ -69,9 +69,9 @@ Checked against upstream on 2026-11-12.
 
 ### antigravity: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/antigravity.json](../versions/antigravity.json)
 
-- **Version source:** `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_{amd64,arm64}.json`
-- **Asset:** the manifest's `url`, which names the version, for example `https://storage.googleapis.com/antigravity-public/antigravity-cli/{v}-{build}/linux-{x64,arm}/cli_linux_{x64,arm64}.tar.gz`
-- **Checksum:** the manifest's `sha512`
+- **Version source:** GitHub `google-antigravity/antigravity-cli`, GitHub's latest release (unprefixed tags, e.g. `1.6.4`)
+- **Asset:** `https://github.com/google-antigravity/antigravity-cli/releases/download/{v}/agy_cli_linux_{x64,arm64}.tar.gz`
+- **Checksum:** GitHub asset digest (no checksum file published)
 - **Version probe:** `agy --version`
 
 ### kiro-cli: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/kiro-cli.json](../versions/kiro-cli.json)

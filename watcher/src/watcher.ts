@@ -254,8 +254,8 @@ export const github: Source = {
   },
 };
 
-// Moving a source to the other cron leaves its old entry in the old key
-// until it is cleared by hand; the backstop then sees both.
+// load() drops retired sources and unowned entries on read, and the next write
+// persists the cleanup so moving a source between crons needs no manual KV edit.
 export const CRONS: Record<string, { key: string; sources: Source[]; timed?: boolean }> = {
   // Also owns the timed sends (sendTimed), so they go once.
   "* * * * *": {
@@ -271,7 +271,6 @@ export const CRONS: Record<string, { key: string; sources: Source[]; timed?: boo
     key: "state:b",
     sources: [
       vendorJson("muse", VENDOR_URLS.museChannel),
-      vendorJson("antigravity", `${VENDOR_URLS.antigravity}/linux_amd64.json`),
       vendorJson("kiro-cli", `${VENDOR_URLS.kiro}/latest/manifest.json`),
       // A page on cursor.com, not an update endpoint: every 5th minute.
       { ...vendorText("cursor-agent", VENDOR_URLS.cursorInstall, cursorVersion), due: (now) => now.getUTCMinutes() % 5 === 0 },
@@ -300,15 +299,34 @@ export interface State {
 }
 const empty = (): State => ({ entries: {}, sources: {}, dispatch: { pending: false }, deployed: null, written: null, swept: null });
 
+/** Entry keys owned by a cron's sources, for pruning moved or retired entries
+ * from KV state on load. */
+const ownedEntries = (sources: readonly Source[]): Set<string> => {
+  const out = new Set<string>();
+  for (const s of sources) {
+    if (s === github) {
+      for (const k of Object.keys(GITHUB)) out.add(k);
+      out.add("t3code/latest");
+      out.add("t3code/nightly");
+      out.add("t3code/unknown");
+    } else {
+      out.add(s.name);
+    }
+  }
+  return out;
+};
+
 function load(raw: string | null, sources?: readonly Source[]): State {
   try {
     const s = raw ? JSON.parse(raw) : null;
     if (!(s && typeof s === "object" && s.entries && s.sources && s.dispatch)) return empty();
-    // Drop retired sources so a saved error from a removed source can't keep
-    // health degraded forever (active sources and entries stay intact).
+    // Drop retired sources and unowned entries so a moved or removed source
+    // can't keep health degraded or shadow its new cron's entry.
     if (sources) {
       const active = new Set(sources.map((x) => x.name));
       for (const name of Object.keys(s.sources)) if (!active.has(name)) delete s.sources[name];
+      const entries = ownedEntries(sources);
+      for (const key of Object.keys(s.entries)) if (!entries.has(key)) delete s.entries[key];
     }
     return s;
   } catch {

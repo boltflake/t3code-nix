@@ -53,13 +53,13 @@ export interface Pin {
   released?: Released;
 }
 
-/** `published`: a GitHub release's published_at, or when claude's or kiro's
- * `latest` pointer moved to the version (its Last-Modified); `uploaded`: the
- * file's Last-Modified (grok, antigravity, cursor), often hours before the
- * version is announced (the pointer moves later); `built`: a manifest's
- * build time, before the release (claude, when the `latest` time isn't
- * known); `seen`: no time from the source, so the update run that wrote the
- * pin. */
+/** `published`: a GitHub release's published_at, or when claude's, kiro's or
+ * grok's release pointer moved to the version (its Last-Modified); `uploaded`:
+ * the file's Last-Modified (cursor, and grok when the `stable` time isn't
+ * known), often hours before the version is announced (the pointer moves
+ * later); `built`: a manifest's build time, before the release (claude, when
+ * the `latest` time isn't known); `seen`: no time from the source, so the
+ * update run that wrote the pin. */
 export interface Released {
   at: string;
   kind: "published" | "uploaded" | "built" | "seen";

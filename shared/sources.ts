@@ -26,6 +26,14 @@ export const GITHUB: Record<string, { repo: string; wanted: Record<string, strin
     tags: /^v([2-9]|[1-9]\d+)\.(\d+)\.(\d+)$/,
   },
   pi: { repo: "earendil-works/pi", wanted: { "x86_64-linux": "pi-linux-x64.tar.gz", "aarch64-linux": "pi-linux-arm64.tar.gz" } },
+  antigravity: {
+    repo: "google-antigravity/antigravity-cli",
+    wanted: {
+      "x86_64-linux": "agy_cli_linux_x64.tar.gz",
+      "aarch64-linux": "agy_cli_linux_arm64.tar.gz",
+    },
+    licenses: [],
+  },
   // Companion tools
   loupe: {
     repo: "0xBreadguy/loupe",
@@ -104,7 +112,6 @@ export const t3Releases = (after: string | null) =>
 export const VENDOR_URLS = {
   claude: "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases",
   grok: "https://storage.googleapis.com/grok-build-public-artifacts/cli",
-  antigravity: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests",
   kiro: "https://desktop-release.q.us-east-1.amazonaws.com",
   museChannel: "https://api.meta.ai/muse-code/channels/muse-stable",
   cursorInstall: "https://cursor.com/install",
