@@ -2271,6 +2271,62 @@ test("issues: the cache job's failure closes only on that system's cache-ok, not
   assert.deepEqual(await states(gh), ["closed", "closed"]);
 });
 
+test("workflow: the issues step reports a cache job that ended early per system, other failures as the run's", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  assert.ok(wf.includes("\n          NEEDS: ${{ toJSON(needs) }}\n"));
+  const step = wf.slice(wf.indexOf("- name: Apply observations\n")).split("\n      - name: ")[0];
+  const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length)
+    .split("\n").filter((l) => l.startsWith("          ") || l === "").map((l) => l.slice(10)).join("\n");
+  assert.match(script, /node scripts\/ci\/issues\.ts/);
+  /** The step run with these job results and cache files: the flags and the
+   * observations issues.ts would get. */
+  const run = (results: Record<string, string>, cache: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmp, "issues-step-"));
+    for (const d of ["bin", "obs", "obs-cache", "dry-run"]) mkdirSync(join(dir, d));
+    for (const [name, text] of Object.entries(cache)) writeFileSync(join(dir, "obs-cache", name), text);
+    writeFileSync(join(dir, "bin", "node"), `#!/bin/sh\nprintf '%s\\n' "$@"\n`);
+    chmodSync(join(dir, "bin", "node"), 0o755);
+    const needs = Object.fromEntries(Object.entries({ resolve: "success", publish: "success", cache: "success", ...results })
+      .map(([job, result]) => [job, { result, outputs: { names: "a \"b\"\nc" } }]));
+    // As GitHub runs a step (-e, pipefail), with no profile or bashrc.
+    execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd: dir, timeout: 30_000,
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, RUNNER_TEMP: dir, NEEDS: JSON.stringify(needs), MOVED: "false" } });
+    const args = readFileSync(join(dir, "dry-run", "issues.json"), "utf8").trim().split("\n");
+    const seen = issues.readObservations(args.filter((a) => a.endsWith(".json")), () => {});
+    return { ok: args.includes("--run-ok"), seen: seen.map((o) => `${o.kind}/${o.channel ?? "-"}`).sort() };
+  };
+  const file = (system: string, kind = "cache-ok") => ({ [`observations-cache-${system}.json`]: JSON.stringify({ observations: [obs(kind, null, null, "", system)] }) });
+  const [x86, arm] = SYSTEMS;
+  assert.deepEqual(run({}, { ...file(x86), ...file(arm) }), { ok: true, seen: [`cache-ok/${arm}`, `cache-ok/${x86}`] });
+  assert.deepEqual(run({ cache: "skipped" }), { ok: true, seen: [] }, "nothing published");
+  // Crashed (an empty file) or never started (none): that system's own.
+  assert.deepEqual(run({ cache: "failure" }, { [`observations-cache-${x86}.json`]: "", ...file(arm) }),
+    { ok: false, seen: [`cache-ok/${arm}`, `update-failed/${x86}`] });
+  assert.deepEqual(run({ cache: "cancelled" }), { ok: false, seen: [`update-failed/${arm}`, `update-failed/${x86}`] });
+  // Both reported, and the job failed after: the run's failure.
+  assert.deepEqual(run({ cache: "failure" }, { ...file(x86), ...file(arm) }),
+    { ok: false, seen: [`cache-ok/${arm}`, `cache-ok/${x86}`, "update-failed/-"] });
+  for (const result of ["failure", "cancelled"]) {
+    assert.deepEqual(run({ publish: result, cache: "skipped" }), { ok: false, seen: ["update-failed/-"] }, result);
+  }
+  assert.deepEqual(run({ resolve: "failure", cache: "failure" }, file(x86)),
+    { ok: false, seen: ["update-failed/-", `cache-ok/${x86}`, `update-failed/${arm}`].sort() });
+});
+
+test("workflows: no job that installs Nix downloads the global flake registry", () => {
+  const gh = join(import.meta.dirname, "..", ".github");
+  const files = [join(gh, "actions", "setup", "action.yml"),
+    ...readdirSync(join(gh, "workflows")).map((f) => join(gh, "workflows", f))];
+  let installs = 0;
+  for (const f of files) {
+    for (const step of readFileSync(f, "utf8").split("uses: cachix/install-nix-action@").slice(1)) {
+      installs++;
+      assert.match(step.split(/\n\s+- /)[0], /extra_nix_config: \|\n(?: +\S.*\n)*? +flake-registry =(?:\n|$)/, f);
+    }
+  }
+  assert.ok(installs >= 2);
+});
+
 test("issues: two issues with one key: the open one counts, an older open one closes as a duplicate", async () => {
   const meta = (version: string) => `<!-- t3code-nix: {"key":"test-failed/codex/-","version":"${version}","detail":"d"} -->`;
   // A closed issue and a newer open one (a hand-edited body fixed later).

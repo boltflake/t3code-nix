@@ -6,11 +6,12 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plan, unfreeNames } from "../scripts/ci/cache.ts";
+import { BUILD_TRIES, BUILD_WAIT_MS, plan, unfreeNames } from "../scripts/ci/cache.ts";
 import { desktopFailures, noFlakesFailures, smokeRuns } from "../scripts/ci/test.ts";
 import { GitHub } from "../scripts/ci/gh.ts";
 import { assess, CRON_KEYS } from "../scripts/ci/health.ts";
 import { groupAlive, stopGroup } from "../scripts/lib/proc.ts";
+import { Failed, RETRIES, timing } from "../scripts/lib/util.ts";
 
 let tmp: string;
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), "tools-test-")); });
@@ -54,6 +55,28 @@ test("cache: matching free packages with a clean closure are pushed, in four nix
   assert.equal(calls.filter((c) => c[1] === "eval").length, 1);
   assert.match(calls[0].at(-1)!, /drv = p\.drvPath;/);
   assert.deepEqual(calls.find((c) => c[1] === "build"), ["nix", "build", "--no-link", `${store("codex.drv")}^*`, `${store("fx.drv")}^*`]);
+});
+
+test("cache: a failed build is tried again, then given up on", () => {
+  /** plan() with a build that fails `failures` times. */
+  const attempt = (failures: number) => {
+    const { sh, calls } = fakeNix();
+    const waits: number[] = [];
+    let left = failures;
+    const flaky = (cmd: string, args: string[]) => {
+      const out = sh(cmd, args);
+      if (args[0] === "build" && left-- > 0) throw new Error("HTTP error 503");
+      return out;
+    };
+    const go = () => plan(manifest, ["codex", "fx"], ["grok"], SYS, flaky, (ms) => { waits.push(ms); });
+    return { go, waits, builds: () => calls.filter((c) => c[1] === "build").length };
+  };
+  const once = attempt(1);
+  assert.deepEqual(once.go(), { paths: [store("codex"), store("fx")], observations: [] });
+  assert.deepEqual([once.builds(), once.waits], [2, [BUILD_WAIT_MS]]);
+  const never = attempt(Infinity);
+  assert.throws(never.go, /HTTP error 503/);
+  assert.deepEqual([never.builds(), never.waits], [BUILD_TRIES, [BUILD_WAIT_MS, 2 * BUILD_WAIT_MS]]);
 });
 
 test("cache: a different narHash pushes nothing", () => {
@@ -590,6 +613,44 @@ test("cache: an allowlisted name that isn't in packages.<system> (a NixOS-stable
   assert.match(r.observations[0].detail, /^on the cache allowlist but not in packages\.x86_64-linux \(only the default packages are cached, never NixOS stable's\): stable-only; nothing pushed$/);
   assert.doesNotMatch(r.observations[0].detail, /not free/);
   assert.ok(!calls.some((c) => c[1] === "build"));
+});
+
+test("GitHub client: reads are tried again on passing errors, writes never", async () => {
+  const real = { fetch: globalThis.fetch, sleep: timing.sleep };
+  const waits: number[] = [];
+  let replies: (() => Response)[] = [], asked = 0;
+  timing.sleep = async (ms) => { waits.push(ms); };
+  globalThis.fetch = (async () => (asked++, (replies.length > 1 ? replies.shift()! : replies[0])())) as typeof fetch;
+  const reset = (...r: (() => Response)[]) => { replies = r; asked = 0; waits.length = 0; };
+  const down = () => new Response("No server is currently available", { status: 503 });
+  const active = () => Response.json({ state: "active" });
+  const gh = new GitHub("o/r", "tok");
+  try {
+    reset(down, active);
+    assert.equal(await gh.workflowState("w"), "active");
+    assert.deepEqual([asked, waits], [2, [timing.backoffMs]]);
+    // A dropped connection, then a 429 that says how long to wait.
+    reset(() => { throw new TypeError("fetch failed"); }, () => new Response("slow down", { status: 429, headers: { "retry-after": "7" } }), active);
+    assert.equal(await gh.workflowState("w"), "active");
+    assert.deepEqual([asked, waits], [3, [timing.backoffMs, 7000]]);
+    // Still down: GitHub's own text is in the error.
+    reset(down);
+    await assert.rejects(gh.workflowState("w"), (e: unknown) => e instanceof Failed && e.status === 503 && /^GET .*: HTTP 503 No server/.test(e.message));
+    assert.equal(asked, RETRIES);
+    // Any other error at once.
+    reset(() => new Response("no", { status: 403 }));
+    await assert.rejects(gh.workflowState("w"), /HTTP 403 no/);
+    assert.equal(asked, 1);
+    // GitHub may have done a write whose reply was lost.
+    for (const write of [() => gh.createIssue("t", "b"), () => gh.comment(1, "b"), () => gh.editIssue(1, {}), () => gh.dispatch("w", "main", {}), () => gh.deleteRef("refs/x")]) {
+      reset(down);
+      await assert.rejects(write(), /HTTP 503/);
+      assert.deepEqual([asked, waits], [1, []]);
+    }
+  } finally {
+    globalThis.fetch = real.fetch;
+    timing.sleep = real.sleep;
+  }
 });
 
 test("GitHub client: matching refs is one request, however many tags there are", async () => {
