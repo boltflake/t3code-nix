@@ -5,7 +5,7 @@
 //           it (the workflow's dry_run input); nothing on GitHub changes
 //
 // Refs are always full names ("refs/heads/...", "refs/tags/...").
-import { Failed, UA } from "../lib/util.ts";
+import { Failed, RETRIES, retryAfterMs, timing, UA } from "../lib/util.ts";
 
 export const REPO = process.env.GITHUB_REPOSITORY ?? "boltflake/t3code-nix";
 export const LABEL = "t3code-nix";
@@ -116,20 +116,36 @@ export class GitHub implements Client {
     this.token = token;
   }
 
+  /** One request. Reads (GET) are tried again on network errors, 429 and
+   * 5xx, as util.ts's request() does; writes never are, since GitHub may have
+   * done one whose reply was lost (a second issue, comment or dispatch). */
   private async api(method: string, path: string, body?: unknown): Promise<any> {
-    const res = await fetch(`https://api.github.com/repos/${this.repo}/${path}`, {
-      method,
-      headers: {
-        "User-Agent": UA,
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!res.ok) throw new Failed(`${method} ${path}: HTTP ${res.status} ${await res.text()}`);
-    return res.status === 204 ? null : res.json();
+    const attempts = method === "GET" ? RETRIES : 1;
+    for (let attempt = 1; ; attempt++) {
+      let error: unknown;
+      let retryAfter: string | null = null;
+      try {
+        const res = await fetch(`https://api.github.com/repos/${this.repo}/${path}`, {
+          method,
+          headers: {
+            "User-Agent": UA,
+            Accept: "application/vnd.github+json",
+            Authorization: `Bearer ${this.token}`,
+            ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+          },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(60_000),
+        });
+        if (res.ok) return res.status === 204 ? null : await res.json();
+        const transient = res.status === 429 || res.status >= 500;
+        retryAfter = res.headers.get("retry-after");
+        error = new Failed(`${method} ${path}: HTTP ${res.status} ${await res.text()}`, res.status, transient);
+      } catch (e) {
+        error = e;
+      }
+      if (attempt >= attempts || (error instanceof Failed && !error.transient)) throw error;
+      await timing.sleep(retryAfterMs(retryAfter) ?? timing.backoffMs * 2 ** (attempt - 1));
+    }
   }
 
   /** Every page of a list endpoint. */

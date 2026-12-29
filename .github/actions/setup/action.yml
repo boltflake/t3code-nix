@@ -31,11 +31,15 @@ runs:
     # tools), which come from cache.nixos.org; one that had to build from
     # source and took longer would fail setup, an update-failed that holds
     # nothing. Other settings go after it.
+    # No global flake registry: everything here names its inputs in full or
+    # takes them from flake.lock (--inputs-from), but Nix would still download
+    # the registry first, and fail the job when channels.nixos.org is down.
     - if: inputs.nix == 'true'
       uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       with:
         extra_nix_config: |
           timeout = 900
+          flake-registry =
     - name: Node 26 (and the desktop smoke's tools) from the pinned nixpkgs
       if: inputs.nix == 'true'
       shell: bash

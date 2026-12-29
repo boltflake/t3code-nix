@@ -18,8 +18,14 @@
 // be free (meta.license), and the closure being pushed must not contain any
 // unfree package (pkgs/unfree.nix) or its source download. Either failing
 // pushes nothing and observes `update-failed`.
+//
+// The tests built these same .drvs, so a build that fails here is almost
+// always a download that did: it's tried BUILD_TRIES times. If it still fails
+// the job fails, and update.yml's issues job reports this system's
+// `update-failed`, which stays open until its next `cache-ok`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { sleepSync } from "../lib/proc.ts";
 import { narHashes, readJson, ROOT, run } from "../lib/util.ts";
 import { obs, type Observation } from "../update.ts";
 
@@ -30,6 +36,11 @@ export function unfreeNames(text: string): string[] {
   if (names.length === 0) throw new Error("pkgs/unfree.nix lists no packages");
   return names;
 }
+
+/** Builds tried in all, and the wait before the second (then twice it). What
+ * one try built or downloaded is kept for the next. */
+export const BUILD_TRIES = 3;
+export const BUILD_WAIT_MS = 15_000;
 
 export type Runner = (cmd: string, args: string[]) => string;
 
@@ -51,7 +62,7 @@ in {
 
 /** What the cache job would push, and what it observed. */
 export function plan(manifest: Record<string, { path: string; narHash: string }>, allowlist: string[], unfree: string[],
-  system: string, sh: Runner = run): { paths: string[]; observations: Observation[] } {
+  system: string, sh: Runner = run, pause: (ms: number) => void = sleepSync): { paths: string[]; observations: Observation[] } {
   const observations: Observation[] = [];
   const no = (o: Observation) => ({ paths: [] as string[], observations: [...observations, o] });
   const info: Record<string, Info> = JSON.parse(sh("nix", ["eval", "--json", `.#packages.${system}`, "--apply", apply([...allowlist, ...unfree])]));
@@ -72,7 +83,17 @@ export function plan(manifest: Record<string, { path: string; narHash: string }>
     for (const p of [info[pkg].out, ...info[pkg].srcs]) forbidden.set(p, pkg);
   }
 
-  sh("nix", ["build", "--no-link", ...allowlist.map((p) => `${info[p].drv}^*`)]);
+  for (let i = 1; ; i++) {
+    try {
+      sh("nix", ["build", "--no-link", ...allowlist.map((p) => `${info[p].drv}^*`)]);
+      break;
+    } catch (e: any) {
+      if (i >= BUILD_TRIES) throw e;
+      // stderr: stdout is the JSON the job reads.
+      console.error(`cache: build ${i} failed; trying again in ${BUILD_WAIT_MS * i / 1000} s\n${String(e?.stderr ?? e?.message ?? e).slice(-2000)}`);
+      pause(BUILD_WAIT_MS * i);
+    }
+  }
   const paths = allowlist.map((p) => info[p].out);
   const checked: [string, string, string][] = allowlist.flatMap((p) => [
     [p, p, info[p].out],

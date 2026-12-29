@@ -115,6 +115,10 @@ jobs:
       # update` and the cache check's evaluation. Nothing is built here.
       - if: steps.gate.outputs.current == 'true'
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          # No global registry, as in the setup action.
+          extra_nix_config: |
+            flake-registry =
       - name: Resolve upstream versions
         id: resolve
         if: steps.gate.outputs.current == 'true'
@@ -811,7 +815,9 @@ jobs:
   # dropped writer's problems come back on its next run; its evidence too: a pin
   # on main is a resolver `pass`, the nixpkgs revision on main an `on-main`,
   # and a lost cache-ok comes again with the next publish. A failed or
-  # cancelled job anywhere becomes update-failed; otherwise the run counts as
+  # cancelled job anywhere becomes update-failed (the cache job's, one per
+  # system that pushed nothing, open until that system's next cache-ok, since
+  # a later run without a publish pushes nothing); otherwise the run counts as
   # ok. Runs when resolve failed too; only a deliberate re-dispatch
   # (current=false) skips it.
   issues:
@@ -881,19 +887,16 @@ jobs:
       - name: Apply observations
         env:
           GH_TOKEN: ${{ github.token }}
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          NEEDS: ${{ toJSON(needs) }}
           MOVED: ${{ needs.narrow-plan.outputs.moved == 'true' || needs.reconcile.outputs.moved == 'true' }}
           # When this run read upstream (empty if it never did: then now).
           SEEN_AT: ${{ needs.resolve.outputs.seen-at }}
         run: |
+          # The jobs that failed or were cancelled: the cache job, and others.
+          failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<< "$NEEDS")
+          others=$(grep -vx cache <<< "$failed" || true)
           flags=(--run-ok)
-          if [ "$FAILED" = true ]; then
-            flags=()
-            # A fixed detail, so each failing run doesn't count as a change
-            # (the issue and its comments link the run).
-            jq -n '{observations: [{kind: "update-failed", package: null, channel: null,
-              version: null, detail: "a job failed or was cancelled"}]}' > "$RUNNER_TEMP/obs/observations-run.json"
-          fi
+          [ -z "$failed" ] || flags=()
           if [ "$MOVED" = true ]; then
             flags+=(--moved)
           fi
@@ -911,6 +914,28 @@ jobs:
                   and (.package == null or (.package | type == "string" and test("^[A-Za-z0-9._+-]+$"))))]}' \
               "$f" > "$RUNNER_TEMP/obs/cache-filtered-$n.json"
           done
+          # A cache job that ended early (setup, a download, the push) left no
+          # observation for its system: reported here, in its channel.
+          if grep -qx cache <<< "$failed"; then
+            silent=0
+            for system in x86_64-linux aarch64-linux; do
+              said=$(jq -s --arg s "$system" '[.[].observations[] | select(.channel == $s)] | length' \
+                "$RUNNER_TEMP"/obs/cache-filtered-*.json < /dev/null)
+              [ "$said" = 0 ] || continue
+              silent=$((silent + 1))
+              jq -n --arg s "$system" '{observations: [{kind: "update-failed", package: null, channel: $s, version: null,
+                detail: "the cache job failed or was cancelled: the published packages may be missing from the binary cache"}]}' \
+                > "$RUNNER_TEMP/obs/observations-cache-failed-$system.json"
+            done
+            # It failed after both systems reported: the run's own failure.
+            [ "$silent" != 0 ] || others=cache
+          fi
+          if [ -n "$others" ]; then
+            # A fixed detail, so each failing run doesn't count as a change
+            # (the issue and its comments link the run).
+            jq -n '{observations: [{kind: "update-failed", package: null, channel: null,
+              version: null, detail: "a job failed or was cancelled"}]}' > "$RUNNER_TEMP/obs/observations-run.json"
+          fi
           node scripts/ci/issues.ts "$RUNNER_TEMP"/obs/*.json "${flags[@]}" > "$RUNNER_TEMP/dry-run/issues.json"
       - name: Fallback if applying observations failed
         if: failure()
