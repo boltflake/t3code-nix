@@ -36,10 +36,12 @@
 // few seconds apart and longer each time (PUSH_WAIT_MS): PUSH_TRIES pushes in
 // all. The rejection the last push gets is handled as below.
 //
-// A rejected push: fetch main. If main moved, re-dispatch the workflow
-// (attempt + 1, at most 3 in a row); the new run tests against the new main,
-// and a tested candidate is never rebased. If main didn't move, the rejection
-// is a real failure (the ruleset, the token): exit 1.
+// A rejected push, of the candidate ref or of main: fetch main (GitHub turns
+// down even the candidate ref when main's workflow files changed since the
+// base, as the token can't push workflow changes). If main moved,
+// re-dispatch the workflow (attempt + 1, at most 3 in a row); the new run
+// tests against the new main, and a tested candidate is never rebased. If main
+// didn't move, the rejection is a real failure (the ruleset, the token): exit 1.
 //
 // Prints {observations, dryRun}. With DRY_RUN=true nothing is pushed or
 // posted; the steps are recorded instead.
@@ -118,10 +120,18 @@ export async function publish(dir: string, final: string[], expectedTree: string
     return [snap.observation];
   }
 
+  // After a rejected push: a new run if main moved, else a real failure.
+  const rejected = async (stderr: string) => {
+    git("fetch", "-q", remote, "main");
+    if (git("rev-parse", "FETCH_HEAD") === c.base) throw new Failed(`push rejected although main didn't move:\n${stderr}`);
+    console.warn(`publish: push rejected and main moved; starting again on the new main:\n${stderr}`);
+    return [await restart(gh, env)];
+  };
+
   // This run's own ref: forced, so a re-run of a killed publish job replaces
   // the commit its first attempt left there.
-  git("push", "-q", remote, `+${sha}:${candidateRef}`);
-  let result;
+  let result = tryRun("git", ["push", "-q", remote, `+${sha}:${candidateRef}`]);
+  if (result.status !== 0) return rejected(result.stderr);
   try {
     await gh.createStatus(sha, "success", "full suite passed on every system", env.RUN_URL ?? "");
     const push = ["push", "--atomic", remote, `${sha}:refs/heads/main`];
@@ -153,9 +163,7 @@ export async function publish(dir: string, final: string[], expectedTree: string
     return [obs("published", null, sha, message), snap.observation];
   }
 
-  git("fetch", "-q", remote, "main");
-  if (git("rev-parse", "FETCH_HEAD") === c.base) throw new Failed(`push rejected although main didn't move:\n${result.stderr}`);
-  return [await restart(gh, env)];
+  return rejected(result.stderr);
 }
 
 if (import.meta.main) {

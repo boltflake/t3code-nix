@@ -749,6 +749,31 @@ test("publish: main moved, so re-dispatch and never rebase", async () => {
   assert.deepEqual(o.map((x) => x.kind), ["redispatched"]);
 });
 
+test("publish: a refused candidate ref re-dispatches if main moved, else fails", async () => {
+  const repo = new Repo({ grok: "1" });
+  // As GitHub does when main's workflow files changed since the base.
+  const hook = join(repo.origin, "hooks", "pre-receive");
+  writeFileSync(hook, `#!/bin/sh
+while read old new ref; do
+  case "$ref" in refs/heads/bot/candidate/*) echo "refusing to allow a GitHub App to create or update workflow" >&2; exit 1 ;; esac
+done
+exit 0
+`);
+  chmodSync(hook, 0o755);
+  const dir = repo.candidate({ grok: "2" });
+  const tree = candidate.tree(dir, "grok");
+  const still = new Fake();
+  await assert.rejects(publish(dir, ["grok"], tree, still, env()), /main didn't move:\n[^]*refusing to allow a GitHub App/);
+  assert.deepEqual([still.dispatches, still.statuses], [[], []]);
+  repo.otherCommitOnOrigin();
+  const before = repo.originMain();
+  const gh = new Fake();
+  const o = await publish(dir, ["grok"], tree, gh, env());
+  assert.equal(repo.originMain(), before);
+  assert.deepEqual(gh.dispatches, [["update.yml", "main", { attempt: "1" }]]);
+  assert.deepEqual([o.map((x) => x.kind), gh.statuses], [["redispatched"], []]);
+});
+
 test("publish: gives up after three attempts", async () => {
   const repo = new Repo({ grok: "1" });
   const dir = repo.candidate({ grok: "2" });
