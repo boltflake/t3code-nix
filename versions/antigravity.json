@@ -1,24 +1,24 @@
 {
   "name": "antigravity",
-  "version": "1.6.4",
-  "tag": "1.6.4",
+  "version": "1.6.5",
+  "tag": "1.6.5",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_x64.tar.gz",
-      "hash": "sha256-ZwNMkPvYmlC/R0oQMcKu+KSvkjPum6sIWhA2Ns1Bf/A=",
-      "assetId": 932308958,
-      "digest": "sha256:67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0"
+      "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.5/agy_cli_linux_x64.tar.gz",
+      "hash": "sha256-MI8ZIeMUjmvQo0FMAzsuEx7KUwAWxjO7OgKDx8LVEws=",
+      "assetId": 962508788,
+      "digest": "sha256:308f1921e3148e6bd0a3414c033b2e131eca530016c633bb3a0283c7c2d5130b"
     },
     "aarch64-linux": {
-      "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/agy_cli_linux_arm64.tar.gz",
-      "hash": "sha256-7q3hsrTxO7lQwezuogK6PtNHbdwJo1buRCxxEpM2FWQ=",
-      "assetId": 932308968,
-      "digest": "sha256:eeade1b2b4f13bb950c1eceea202ba3ed3476ddc09a356ee442c711293361564"
+      "url": "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.5/agy_cli_linux_arm64.tar.gz",
+      "hash": "sha256-1uj2GDmjpKb6noHCwmIdygKUkXPx+mvFZ2+JuLZavXc=",
+      "assetId": 962508772,
+      "digest": "sha256:d6e8f61839a3a4a6fa9e81c2c2621dca02949173f1fa6bc5676f89b8b65abd77"
     }
   },
   "licenses": {},
   "released": {
-    "at": "2026-12-24T04:25:48.000Z",
+    "at": "2026-12-29T03:24:10.000Z",
     "kind": "published"
   }
 }
