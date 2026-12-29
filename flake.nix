@@ -338,6 +338,18 @@
         };
       });
 
+      # `nix develop`: what the tests and linters run with, taken from the
+      # checks themselves (lib/checks.nix), so there's no second list.
+      devShells = forAllSystems (system: {
+        default = nixpkgs.legacyPackages.${system}.mkShellNoCC {
+          inputsFrom = with self.checks.${system}; [
+            unit
+            nix-format
+            nix-lint
+          ];
+        };
+      });
+
       # `nix fmt` formats every .nix file (the nix-format check's nixfmt).
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
     };
