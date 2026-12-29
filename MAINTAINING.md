@@ -154,6 +154,20 @@ there.
 
 ## Making changes
 
+`nix develop` opens a shell with the tools the `unit`, `nix-format` and
+`nix-lint` checks use. In it, from the repository's root:
+
+```sh
+node --test --test-timeout=120000 tests/*.test.ts
+actionlint -config-file .github/actionlint.yaml
+zizmor --offline --config .github/zizmor.yml .github
+statix check --config statix.toml . && deadnix --fail --hidden .
+nix fmt
+```
+
+The checks themselves, the type check included, run with
+`nix build .#checks.x86_64-linux.unit` (or `typecheck`, and so on).
+
 Merging a change to `main` dispatches `update.yml` immediately (`landed.yml`)
 instead of waiting for the hourly run (queuing behind any active run in the
 `update` concurrency group, and retrying held updates when nothing else is new
