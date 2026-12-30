@@ -1,30 +1,30 @@
 {
   "name": "t3code-nightly",
-  "version": "0.1.19-nightly.20261229.6992",
-  "tag": "v0.1.19-nightly.20261229.6992",
+  "version": "0.1.19-nightly.20261230.7005",
+  "tag": "v0.1.19-nightly.20261230.7005",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20261229.6992/T3-Code-0.1.19-nightly.20261229.6992-amd64.deb",
-      "hash": "sha256-xrsjZ2jMoSBVWT1Ee0CkivZFUSy9yivDpnje9KxefoI=",
-      "assetId": 966995533,
-      "digest": "sha256:c6bb236768cca12055593d447b40a48af645512cbdca2bc3a678def4ac5e7e82"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20261230.7005/T3-Code-0.1.19-nightly.20261230.7005-amd64.deb",
+      "hash": "sha256-U4uqeKbx8R0vzcl16OCnK2Jd0ndChmuLXgXgkH3Yjz4=",
+      "assetId": 968719256,
+      "digest": "sha256:538baa78a6f1f11d2fcdc975e8e0a72b625dd27742866b8b5e05e0907dd88f3e"
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20261229.6992/T3-Code-0.1.19-nightly.20261229.6992-arm64.deb",
-      "hash": "sha256-NzCdbJnm0J4zDNf3X6bo9Idrm248nJHORIKtqJiFnLE=",
-      "assetId": 966995537,
-      "digest": "sha256:37309d6c99e6d09e330cd7f75fa6e8f4876b9b6e3c9c91ce4482ada898859cb1"
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20261230.7005/T3-Code-0.1.19-nightly.20261230.7005-arm64.deb",
+      "hash": "sha256-BSoxQFDRVKjaCoYdsqcnMewIbTOtMC1IT3bOuzyd3yM=",
+      "assetId": 968716266,
+      "digest": "sha256:052a314050d154a8da0a861db2a72731ec086d33ad302d484f76cebb3c9ddf23"
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/33d3f5594d1658f663cce7adc42fe86ec191a724/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/1017fcf747f99ef8a5840b992bf2e4a7181bd5ce/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
     "version": "159.0.8154.112",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/33d3f5594d1658f663cce7adc42fe86ec191a724/apps/server/src/preview/PreviewBrowser.ts",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/1017fcf747f99ef8a5840b992bf2e4a7181bd5ce/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
         "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
@@ -43,13 +43,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/33d3f5594d1658f663cce7adc42fe86ec191a724/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/33d3f5594d1658f663cce7adc42fe86ec191a724/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/1017fcf747f99ef8a5840b992bf2e4a7181bd5ce/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/1017fcf747f99ef8a5840b992bf2e4a7181bd5ce/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
   "electron": "44.13.3",
   "released": {
-    "at": "2026-12-29T19:21:04.000Z",
+    "at": "2026-12-30T01:47:48.000Z",
     "kind": "published"
   }
 }
