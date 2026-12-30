@@ -30,6 +30,7 @@
     "t3-speech-smoke"
     "speech-libs"
     "speech-model-pin"
+    "koffi-vulkan"
     "preview-browser-pin"
     "preview-browser-link"
     "acp-runtimes"

@@ -189,6 +189,7 @@ stdenv.mkDerivation {
     autoPatchelfHook
     makeWrapper
     nodejs
+    patchelf
   ];
   buildInputs = desktopBuildInputs;
   # Put in front of the RUNPATH of the app's executables.
@@ -283,6 +284,17 @@ stdenv.mkDerivation {
 
     ${versions.installLicenses pin}
     runHook postInstall
+  '';
+
+  # Read Aloud downloads a native TTS plugin at run time and loads it through
+  # Koffi (dlopen). Linking libvulkan.so.1 onto koffi.node lets autoPatchelf
+  # put nixpkgs' vulkan-loader on koffi.node's RUNPATH so the plugin finds
+  # Vulkan on NixOS without LD_LIBRARY_PATH.
+  preFixup = ''
+    koffi=$out/libexec/${binName}/resources/app.asar.unpacked/node_modules/@koromix/koffi-linux-${stdenv.hostPlatform.node.arch}/linux_${stdenv.hostPlatform.node.arch}/koffi.node
+    [ -f "$koffi" ] || { echo "missing koffi addon: $koffi"; exit 1; }
+    chmod u+w "$koffi"
+    patchelf --add-needed libvulkan.so.1 "$koffi"
   '';
 
   # The split slimmed Electron runtime when swapped, else null.
