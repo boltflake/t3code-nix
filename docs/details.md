@@ -218,9 +218,13 @@ with it:
   `withPreviewBrowser = true`, `telemetry = true`, etc., forwarded to the
   bundled `t3` as well), not nixpkgs' (`enableClaude`, `enableGit`, etc.,
   which fail with an error).
-- Installing alongside another `t3` causes a `bin/t3` collision: install
-  only one, adjust priority (`lib.hiPrio` / `--priority`), or pass
-  `pkgs.t3code.override { withCli = false; }`.
+- `withCli = true` sets `meta.priority = 6`, so a standalone `t3` (default
+  priority 5) wins `bin/t3` and its shell completions cleanly without a
+  profile collision. Two `withCli` apps still collide with each other, and
+  any other priority-5 package providing `bin/t3` (such as nixpkgs' `t3`
+  `tee`) takes precedence over `withCli`'s `bin/t3`; pass
+  `pkgs.t3code.override { withCli = false; }` or adjust priorities
+  (`lib.hiPrio` / `--priority`) to control which `t3` is installed.
 - `withCli = true` also works on `t3code-nightly` (no `t3code-desktop`).
 - With the NixOS module and `package = pkgs.t3code`, enabling `cli.enable`
   or `server.enable` installs the module's own `t3` at higher priority.
