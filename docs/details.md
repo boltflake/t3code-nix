@@ -139,6 +139,12 @@ The module also exposes bundled providers on `PATH` at low priority
 `~/.t3/bin/t3` written by the desktop app—it lacks bundled providers and
 breaks after garbage collection; use this flake's `t3` instead.
 
+Every wrapper also suffixes `xdg-utils` (`xdg-open`, `xdg-mime`,
+`xdg-settings`) at the end of `PATH` as a fallback so OAuth flows, T3
+Connect, and opening links work on minimal Linux setups without shadowing
+your own `PATH` (adding ~100 MB to `t3code` and ~140 MB to `t3` on
+`x86_64`).
+
 ## Provider updates
 
 Bundled providers update when you update `t3code-nix` and rebuild. Self-update
@@ -342,10 +348,11 @@ t3code-nix.packages.${pkgs.stdenv.hostPlatform.system}.t3code.override { acpRunt
 | `[ "uv" ]` | `uv` + full Python | ~200 MB | `uv` agents (avoids downloading an unpatched Python) |
 | `[ "nodejs" "uv" ]` | both | ~342 MB | npm and `uv` agents |
 
-They are appended to the end of T3 Code's `PATH` (after your login shell's
-`PATH` and bundled providers), so your own Node or `uv` always wins. An npm
-agent that downloads a native binary may still need `runtimeCompat`. With
-the module, `acpRuntimes` applies to the app, CLI, and server.
+They are appended to T3 Code's `PATH` (after your login shell's `PATH` and
+bundled providers, before the `xdg-utils` fallback), so your own Node or
+`uv` always wins. An npm agent that downloads a native binary may still need
+`runtimeCompat`. With the module, `acpRuntimes` applies to the app, CLI, and
+server.
 
 ## T3 Code over SSH: `runtimeCompat`
 
