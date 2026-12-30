@@ -80,7 +80,9 @@
 # The desktop app can carry the CLI too, wrapped the same way (providers,
 # PATH) but as the CLI (its guards, its preview-browser mode, its shell
 # completions), plus `t3code-desktop` on the latest channel: the layout of
-# nixpkgs' t3code, which the overlay's top-level t3code has.
+# nixpkgs' t3code, which the overlay's top-level t3code has. It sets
+# meta.priority = 6 so a standalone `t3` (default priority 5) wins bin/t3
+# and its shell completions without a profile collision.
 #
 #   t3code.override { withCli = true; }
 #
@@ -350,13 +352,16 @@ let
         inherit linkPreviewBrowser;
       };
 
-      meta = app.meta // {
-        description =
-          if selected != [ ] then
-            lib.replaceStrings [ "without providers" ] [ "with its providers" ] app.meta.description
-          else
-            app.meta.description;
-      };
+      meta =
+        app.meta
+        // {
+          description =
+            if selected != [ ] then
+              lib.replaceStrings [ "without providers" ] [ "with its providers" ] app.meta.description
+            else
+              app.meta.description;
+        }
+        // lib.optionalAttrs withCli { priority = 6; };
     };
 
   known = builtins.functionArgs wrapper;

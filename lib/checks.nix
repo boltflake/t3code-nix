@@ -696,6 +696,23 @@ let
         withPreviewBrowser = false;
         cliPreviewBrowser = null;
       };
+      # A standalone t3 with a different wrapper than w's bin/t3, combined in
+      # both orders to test priority resolution without a profile collision.
+      standaloneT3 = packages.t3.override { providers = [ "codex" ]; };
+      envWithCliFirst = pkgs.buildEnv {
+        name = "t3code-with-cli-env-first";
+        paths = [
+          w
+          standaloneT3
+        ];
+      };
+      envStandaloneFirst = pkgs.buildEnv {
+        name = "t3code-with-cli-env-second";
+        paths = [
+          standaloneT3
+          w
+        ];
+      };
       forced = x: (builtins.tryEval (builtins.deepSeq x x)).success;
     in
     conditions "t3code-with-cli"
@@ -730,6 +747,11 @@ let
           );
         "withCli is the desktop app's only" = !forced (packages.t3.override { withCli = true; }).drvPath;
         "without the preview browser, the CLI's isn't needed" = forced bare.drvPath;
+        "withCli sets meta.priority = 6, leaving the default app's meta untouched" =
+          w.meta.priority == 6
+          && !(packages.t3code.meta ? priority)
+          && chained.meta.priority == 6
+          && nightly.meta.priority == 6;
       }
       ''
         set -u
@@ -769,6 +791,16 @@ let
           [ "$(readlink $TMPDIR/b/tools/chrome-headless-shell/pc/2)" = ${cliBrowser}/libexec/chrome-headless-shell ] \
             || { echo "bin/t3 didn't link its browser under --base-dir"; exit 1; }
         fi
+        # Standalone t3 (default priority 5) wins bin/t3 over withCli (priority 6)
+        # in both list orders without colliding, while bin/t3code comes from the app.
+        ! cmp -s ${w}/bin/t3 ${standaloneT3}/bin/t3 \
+          || { echo "withCli and standalone bin/t3 unexpectedly match"; exit 1; }
+        for env in ${envWithCliFirst} ${envStandaloneFirst}; do
+          [ "$(readlink "$env/bin/t3")" = ${standaloneT3}/bin/t3 ] \
+            || { echo "$env/bin/t3 didn't resolve to standalone t3"; exit 1; }
+          [ "$(readlink "$env/bin/t3code")" = ${w}/bin/t3code ] \
+            || { echo "$env/bin/t3code didn't resolve to withCli app"; exit 1; }
+        done
       '';
 
   # A check made of named conditions that are settled while evaluating, plus
