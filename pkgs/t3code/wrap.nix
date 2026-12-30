@@ -20,6 +20,11 @@
 # They go at the end of PATH, after the providers: the user's own Node or uv
 # (from the login shell's PATH, which t3code puts first) always wins.
 #
+# xdg-utils (xdg-open, xdg-mime, xdg-settings) is always suffixed at the very
+# end of PATH (after the login shell's PATH, bundled providers, and any
+# acpRuntimes), so OAuth flows, T3 Connect, and opening links work on minimal
+# Linux setups without shadowing the user's own PATH.
+#
 # The HTML-preview browser (chrome-headless-shell, unfree) is off by default;
 # enable it to link it where t3code looks for it (preview-browser.sh):
 #
@@ -92,7 +97,7 @@ let
     "${name} (t3code-nix) was given arguments it doesn't take: ${list unknown}."
     + (
       if nixpkgsStyle != [ ] then
-        " ${list nixpkgsStyle}: arguments of nixpkgs' t3code. This one bundles agent providers by name, providers = [ \"claude\" \"codex\" … ], and puts no other tools (git, gh) on T3 Code's PATH; see the README, \"Agent providers\" (https://github.com/boltflake/t3code-nix#agent-providers)."
+        " ${list nixpkgsStyle}: arguments of nixpkgs' t3code. This one bundles agent providers by name, providers = [ \"claude\" \"codex\" … ], and puts no other developer tools (git, gh) on T3 Code's PATH; see the README, \"Agent providers\" (https://github.com/boltflake/t3code-nix#agent-providers)."
       else
         ""
     )
@@ -118,6 +123,7 @@ let
       replaceVars,
       coreutils,
       cloudflared,
+      xdg-utils,
       nodejs,
       uv,
       python3,
@@ -181,11 +187,11 @@ let
             throw (helper.unknownRuntime r (builtins.attrNames runtimes))
         ) acpRuntimes
       );
-      runtimeFlags = lib.optionals (runtimeNames != [ ]) [
+      runtimeFlags = [
         "--suffix"
         "PATH"
         ":"
-        (lib.makeBinPath (lib.concatMap (r: runtimes.${r}) runtimeNames))
+        (lib.makeBinPath (lib.concatMap (r: runtimes.${r}) runtimeNames ++ [ xdg-utils ]))
       ];
 
       # t3code looks for Antigravity on PATH as `agy_acp_server.par` and treats
