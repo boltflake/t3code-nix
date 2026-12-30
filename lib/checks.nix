@@ -345,6 +345,96 @@ let
     + "touch $out"
   );
 
+  # Read Aloud downloads a native TTS plugin at run time and loads it through
+  # Koffi (dlopen). koffi.node links libvulkan.so.1 so autoPatchelf puts
+  # nixpkgs' vulkan-loader on its RUNPATH and the plugin finds Vulkan on NixOS
+  # without LD_LIBRARY_PATH.
+  koffi-vulkan =
+    let
+      loader = "${lib.getLib pkgs.vulkan-loader}/lib/libvulkan.so.1";
+      inherit (stdenv.hostPlatform.node) arch;
+      stub =
+        pkgs.runCommandCC "koffi-vulkan-stub.so"
+          {
+            buildInputs = [ pkgs.vulkan-loader ];
+            nativeBuildInputs = [ pkgs.patchelf ];
+          }
+          ''
+            cat <<'EOF' > stub.c
+            extern unsigned int vkEnumerateInstanceVersion(unsigned int *);
+            void *koffi_vulkan_probe(void) { return (void *)vkEnumerateInstanceVersion; }
+            EOF
+            $CC -shared -fPIC stub.c -Wl,--no-as-needed -lvulkan -o $out
+            patchelf --remove-rpath $out
+            patchelf --print-needed $out | grep -qxF 'libvulkan.so.1' \
+              || { echo "stub does not need libvulkan.so.1"; exit 1; }
+            [ -z "$(patchelf --print-rpath $out)" ] \
+              || { echo "stub still has RPATH: $(patchelf --print-rpath $out)"; exit 1; }
+          '';
+      probe = pkgs.writeText "koffi-vulkan-probe.mjs" ''
+        const [koffiPath, stubPath, mode] = process.argv.slice(2);
+        const m = { exports: {} };
+        process.dlopen(m, koffiPath);
+        let err = null;
+        try {
+          m.exports.load(stubPath);
+        } catch (e) {
+          err = e;
+        }
+        if (mode === "expect-load") {
+          if (err) {
+            console.error("expected koffi.load to succeed:", err);
+            process.exit(1);
+          }
+        } else if (mode === "expect-fail") {
+          if (!err) {
+            console.error("control failed: koffi.load succeeded without DT_NEEDED libvulkan.so.1");
+            process.exit(1);
+          }
+          if (!/libvulkan\.so\.1/.test(String(err))) {
+            console.error("control failed with unexpected error:", err);
+            process.exit(1);
+          }
+        } else {
+          console.error("unknown mode:", mode);
+          process.exit(1);
+        }
+      '';
+    in
+    runCommand "koffi-vulkan"
+      {
+        nativeBuildInputs = [
+          nodejs_26
+          pkgs.patchelf
+        ];
+      }
+      (
+        lib.concatMapStrings (
+          a:
+          let
+            koffi = "${builtins.elemAt a 0}/${builtins.elemAt a 2}/@koromix/koffi-linux-${arch}/linux_${arch}/koffi.node";
+          in
+          ''
+            [ -f ${koffi} ] || { echo "${koffi}: missing"; exit 1; }
+            deps=$(${lib.getBin stdenv.cc.libc}/bin/ldd ${koffi} 2>&1) || { echo "${koffi}: $deps"; exit 1; }
+            if grep -q "not found" <<< "$deps"; then echo "${koffi}:"; grep "not found" <<< "$deps"; exit 1; fi
+            got=$(awk '$1 == "libvulkan.so.1"' <<< "$deps")
+            got=''${got:-no libvulkan.so.1}
+            [ "$(awk '{ print $3 }' <<< "$got" | xargs -r readlink -f)" = "$(readlink -f ${loader})" ] \
+              || { echo "${koffi}: $got, not nixpkgs' Vulkan loader"; exit 1; }
+            env -u LD_LIBRARY_PATH node ${probe} ${koffi} ${stub} expect-load
+            tmp=$TMPDIR/koffi-no-vulkan.node
+            cp ${koffi} "$tmp"
+            chmod u+w "$tmp"
+            patchelf --remove-needed libvulkan.so.1 "$tmp"
+            env -u LD_LIBRARY_PATH node ${probe} "$tmp" ${stub} expect-fail
+            rm -f "$tmp"
+            echo "${koffi}: libvulkan.so.1 resolves and koffi loads Vulkan stub"
+          ''
+        ) speechApps
+        + "touch $out"
+      );
+
   # Upstream's worker starts, as the server starts it, and lists devices.
   speechWorker =
     t3:
@@ -8091,12 +8181,17 @@ let
           env -u LD_LIBRARY_PATH ELECTRON_RUN_AS_NODE=1 ${lib.getExe app} ${probe} ${sonames}
           [ "$(readlink -f ${binDir}/libvulkan.so.1)" = "$(readlink -f ${loader})" ] \
             || { echo "${binDir}/libvulkan.so.1 isn't nixpkgs' Vulkan loader"; exit 1; }
-          find ${resDir} -name libggml-vulkan.so | while read -r f; do
-            deps=$(${lib.getBin stdenv.cc.libc}/bin/ldd "$f") || { echo "$f: $deps"; exit 1; }
-            got=$(awk '$1 == "libvulkan.so.1"' <<< "$deps")
-            got=''${got:-no libvulkan.so.1}
-            [ "$(awk '{ print $3 }' <<< "$got" | xargs -r readlink -f)" = "$(readlink -f ${loader})" ] \
-              || { echo "$f: $got, not nixpkgs' Vulkan loader"; exit 1; }
+          for name in libggml-vulkan.so koffi.node; do
+            found=0
+            while read -r f; do
+              found=$((found + 1))
+              deps=$(${lib.getBin stdenv.cc.libc}/bin/ldd "$f") || { echo "$f: $deps"; exit 1; }
+              got=$(awk '$1 == "libvulkan.so.1"' <<< "$deps")
+              got=''${got:-no libvulkan.so.1}
+              [ "$(awk '{ print $3 }' <<< "$got" | xargs -r readlink -f)" = "$(readlink -f ${loader})" ] \
+                || { echo "$f: $got, not nixpkgs' Vulkan loader"; exit 1; }
+            done < <(find ${resDir} -name "$name" -type f)
+            [ "$found" -ge 1 ] || { echo "${resDir}: no $name"; exit 1; }
           done
           for f in ${binDir}/*.so*; do
             case "''${f##*/}" in
@@ -8179,6 +8274,7 @@ in
   inherit
     speech-libs
     speech-model-pin
+    koffi-vulkan
     acp-runtimes
     fx-upgrade-off
     ;

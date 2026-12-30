@@ -8,6 +8,7 @@
   versions,
   autoPatchelfHook,
   makeWrapper,
+  patchelf,
   openssl,
   libsecret,
   glib,
@@ -33,6 +34,7 @@ stdenv.mkDerivation (
     nativeBuildInputs = [
       autoPatchelfHook
       makeWrapper
+      patchelf
     ];
     buildInputs = [
       stdenv.cc.cc.lib
@@ -58,6 +60,17 @@ stdenv.mkDerivation (
       makeWrapper ${dir}/t3 $out/bin/t3
       ${versions.installLicenses pin}
       runHook postInstall
+    '';
+
+    # Read Aloud downloads a native TTS plugin at run time and loads it through
+    # Koffi (dlopen). Linking libvulkan.so.1 onto koffi.node lets autoPatchelf
+    # put nixpkgs' vulkan-loader on koffi.node's RUNPATH so the plugin finds
+    # Vulkan on NixOS without LD_LIBRARY_PATH.
+    preFixup = ''
+      koffi=${dir}/node_modules/@koromix/koffi-linux-${stdenv.hostPlatform.node.arch}/linux_${stdenv.hostPlatform.node.arch}/koffi.node
+      [ -f "$koffi" ] || { echo "missing koffi addon: $koffi"; exit 1; }
+      chmod u+w "$koffi"
+      patchelf --add-needed libvulkan.so.1 "$koffi"
     '';
 
     meta = {

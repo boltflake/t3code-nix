@@ -314,7 +314,9 @@ T3 Code's voice dictation works out of the box via its bundled speech engine
 (`transcribe-cpp`, CPU or Vulkan GPU). T3 Code downloads speech models from
 Hugging Face (35 MB to several GB) when you pick one in settings. Each
 release is tested to verify libraries resolve, the worker starts, and a
-spoken clip transcribes.
+spoken clip transcribes. Read Aloud's runtime-downloaded plugin also uses
+Vulkan through Koffi, whose native addon (`koffi.node`) links nixpkgs'
+`vulkan-loader` so it resolves on NixOS without `LD_LIBRARY_PATH`.
 
 Codex's own `/voice` mode in the terminal UI is separate and currently fails
 on NixOS (`"voice audio devices could not open"`) because its audio helper
