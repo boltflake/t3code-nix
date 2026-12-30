@@ -266,9 +266,11 @@ stdenv.mkDerivation {
       --set T3CODE_DESKTOP_LAUNCHER_PATH ${binName} \
       "''${runtimeFlags[@]}"
 
-    # Our own entry: profile-stable Exec, the t3code:// handler, and the
-    # window class the app really reports (setDesktopName: X11 WM_CLASS and
-    # Wayland app_id), so docks group its windows under this launcher.
+    # Our own entry: profile-stable Exec, the t3code:// handler, the window
+    # class the app really reports (setDesktopName: X11 WM_CLASS and Wayland
+    # app_id), so docks group its windows under this launcher, and
+    # StartupNotify=true for Wayland window activation (matching upstream's
+    # t3code:// handler entry from pingdotgg/t3code#67995).
     # Upstream fixed the .deb after 0.1.9 (pingdotgg/t3code#10895); the file
     # keeps its name because the app writes a hidden com.t3tools.T3Code.desktop
     # of its own to ~/.local/share/applications.
@@ -276,10 +278,14 @@ stdenv.mkDerivation {
     sed -e 's|^Exec=.*|Exec=${binName} %U|' \
         -e 's|^StartupWMClass=.*|StartupWMClass=com.t3tools.T3Code|' \
         -e 's|^Icon=.*|Icon=${binName}|' \
+        -e '/^StartupNotify=/d' \
+        -e '/^\[Desktop Entry\]$/a StartupNotify=true' \
         usr/share/applications/t3code.desktop > $entry
     grep -q '^MimeType=.*x-scheme-handler/t3code;' $entry
     grep -qx 'StartupWMClass=com.t3tools.T3Code' $entry
     grep -qx 'Icon=${binName}' $entry
+    grep -qx 'StartupNotify=true' $entry
+    [ "$(grep -c '^StartupNotify=' $entry)" = 1 ]
     [ -n "$(find $out/share/icons -name '${binName}.*')" ]
 
     ${versions.installLicenses pin}
