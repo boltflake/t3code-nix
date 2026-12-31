@@ -67,7 +67,8 @@ export class Repo {
 export const env = (extra: Record<string, string> = {}) => ({ RUN_ID: "42", RUN_URL: "https://run", ATTEMPT: "0", DRY_RUN: "false", ...extra });
 
 export const inputs: candidate.Input[] = [{ name: "grok", files: [], from: "1", to: "2" }, { name: "codex", files: [], from: "2", to: "3" }];
-export function result(dir: string, set: string, system: string, passed: boolean, tree = "t1") {
+export const TREE = "a".repeat(40);
+export function result(dir: string, set: string, system: string, passed: boolean, tree = TREE) {
   writeFileSync(join(dir, `${set}-${system}.json`), JSON.stringify({ set, system, passed, failed: passed ? [] : ["t3-smoke"] }));
   writeFileSync(join(dir, `manifest-${set}-${system}.json`), JSON.stringify({ codex: { path: "/nix/store/x" } }));
   writeFileSync(join(dir, `tree-${set}-${system}.txt`), tree + "\n");

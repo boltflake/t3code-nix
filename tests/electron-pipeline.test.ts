@@ -19,6 +19,7 @@ import { TEST_PARTS, testPart } from "../scripts/lib/parts.ts";
 import { activeChannels, canonical, CHANNELS, FALLBACK_FILE, generated, pairOf, ROLES, runtimeList } from "../scripts/lib/electron-fallback.ts";
 import { electronFallbackChecks, obs, Report } from "../scripts/update.ts";
 import { SYSTEMS } from "../scripts/lib/util.ts";
+import { TREE } from "./ci-helpers.ts";
 import { Fake } from "./fake-gh.ts";
 
 Object.assign(process.env, { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
@@ -263,7 +264,7 @@ test("decide: a fallback only for the final tree's tested pair; the runtime-only
 });
 
 test("verdict: a final's runtime failure without an entry in its tree is update-failed; published sets report the issue", () => {
-  for (const s of SYSTEMS) writeFileSync(join(tmp, `tree-final-${s}.txt`), "t");
+  for (const s of SYSTEMS) writeFileSync(join(tmp, `tree-final-${s}.txt`), TREE);
   both("final", ["desktop-smoke"]);
   let v = narrow.verdict(inputs, tmp, "final", ["t3code"]);
   assert.equal(v.ok, false);
@@ -354,7 +355,7 @@ test("narrow: active entries come from the trusted tree, and only the channel's 
   assert.deepEqual([...narrow.load(tmp, trustT3).get("final")!.failed], ["t3code-unwrapped"]);
   // The issue's detail comes from the tree, not the runner's pair.
   both("final", [], { active: false });
-  for (const s of SYSTEMS) writeFileSync(join(tmp, `tree-final-${s}.txt`), "t");
+  for (const s of SYSTEMS) writeFileSync(join(tmp, `tree-final-${s}.txt`), TREE);
   const v = narrow.verdict(inputs, tmp, "final", ["t3code"], trustT3);
   assert.deepEqual(v.afterPublish.map((o) => [o.kind, o.detail]), [["electron-fallback", `nixpkgs ${REV2.slice(0, 12)}`]]);
 });
@@ -410,7 +411,7 @@ test("narrow.ts verdict on the command line: the final's --electron channels mak
   const rdir = join(tmp, "results");
   mkdirSync(rdir);
   for (const sys of SYSTEMS) {
-    writeFileSync(join(rdir, `tree-final-${sys}.txt`), "t");
+    writeFileSync(join(rdir, `tree-final-${sys}.txt`), TREE);
     writeFileSync(join(rdir, `final-${sys}.json`), JSON.stringify({ set: "final", system: sys, passed: false,
       failed: ["t3code-electron-nixpkgs", "desktop-smoke-electron-nixpkgs"],
       electron: { channels: { t3code: { runtime: runtimeList("t3code", false, true), bundled: ["t3code-electron-bundled", "desktop-smoke-electron-bundled"],

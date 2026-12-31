@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import * as issues from "../scripts/ci/issues.ts";
 import * as narrow from "../scripts/ci/narrow.ts";
 import { SYSTEMS } from "../scripts/lib/util.ts";
-import { Repo, both, inputs, result, tmp, useCiFixtures } from "./ci-helpers.ts";
+import { Repo, TREE, both, inputs, result, tmp, useCiFixtures } from "./ci-helpers.ts";
 
 useCiFixtures();
 
@@ -53,14 +53,14 @@ test("narrow: decide and verdict on the command line", () => {
   both(results, "candidate", true);
   assert.deepEqual(cli("decide", dir, results).final, ["grok"]);
   both(results, "final", true);
-  for (const s of SYSTEMS) writeFileSync(join(results, `tree-final-${s}.txt`), "t");
-  assert.deepEqual([cli("verdict", dir, results, "final", "grok").ok, cli("verdict", dir, results, "final", "grok").tree], [true, "t"]);
+  for (const s of SYSTEMS) writeFileSync(join(results, `tree-final-${s}.txt`), TREE);
+  assert.deepEqual([cli("verdict", dir, results, "final", "grok").ok, cli("verdict", dir, results, "final", "grok").tree], [true, TREE]);
 });
 
 test("narrow: a final round whose aarch64 job died isn't a combination failure", () => {
   const two = [{ name: "grok", files: [], from: "1", to: "2" }, { name: "codex", files: [], from: "1", to: "2" }];
   result(tmp, "final", "x86_64-linux", true);
-  writeFileSync(join(tmp, "tree-final-x86_64-linux.txt"), "t");
+  writeFileSync(join(tmp, "tree-final-x86_64-linux.txt"), TREE);
   const v = narrow.verdict(two, tmp, "final", ["grok"]);
   assert.equal(v.ok, false);
   assert.deepEqual(v.observations.map((o) => o.kind), ["update-failed"]);
@@ -119,7 +119,7 @@ test("narrow: a set that passed with a tree file missing or different publishes 
     let v = narrow.verdict(inputs, tmp, set, ["grok", "codex"]);
     assert.equal(v.ok, false, `${set}: one tree file`);
     assert.deepEqual(v.observations.map((o) => o.kind), ["update-failed"], set);
-    writeFileSync(join(tmp, `tree-${set}-aarch64-linux.txt`), "other\n");
+    writeFileSync(join(tmp, `tree-${set}-aarch64-linux.txt`), `${"b".repeat(40)}\n`);
     v = narrow.verdict(inputs, tmp, set, ["grok", "codex"]);
     assert.deepEqual([v.ok, v.observations.map((o) => o.kind)], [false, ["update-failed"]], `${set}: different trees`);
     assert.match(v.observations[0].detail, /tree files differ or one is missing/);
@@ -127,6 +127,19 @@ test("narrow: a set that passed with a tree file missing or different publishes 
   // A final set whose tests failed is still a combination failure.
   both(tmp, "final", false);
   assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["grok", "codex"]).observations.map((o) => o.kind), ["combination-failed", "combination-failed"]);
+});
+
+test("verdict: malformed tree files prevent publication without holding versions", () => {
+  for (const [set, passed] of [["candidate", true], ["final", true], ["final", false]] as const) {
+    both(tmp, set, passed);
+    for (const invalid of ["", "a".repeat(39), "a".repeat(64), TREE.toUpperCase(), ` ${TREE}`, `${TREE}\n`, `${TREE.slice(0, -1)}g`]) {
+      for (const system of SYSTEMS) writeFileSync(join(tmp, `tree-${set}-${system}.txt`), `${invalid}\n`);
+      const v = narrow.verdict(inputs, tmp, set, ["grok", "codex"]);
+      assert.deepEqual([v.ok, v.tree], [false, null], JSON.stringify(invalid));
+      assert.deepEqual(v.observations.map((o) => [o.kind, o.version]), [["update-failed", null]]);
+      assert.match(v.observations[0].detail, /can't be published/);
+    }
+  }
 });
 
 test("narrow: everything broken is env-broken", () => {
@@ -147,7 +160,7 @@ test("narrow: a single input isn't tested alone again", () => {
 test("verdict: a passing set gives test-passed per input", () => {
   both(tmp, "candidate", true);
   const v = narrow.verdict(inputs, tmp, "candidate", ["grok", "codex"]);
-  assert.deepEqual([v.ok, v.tree], [true, "t1"]);
+  assert.deepEqual([v.ok, v.tree], [true, TREE]);
   assert.deepEqual(v.observations.filter((o) => o.package).map((o) => [o.kind, o.package]).sort(), [["test-passed", "codex"], ["test-passed", "grok"]]);
 });
 
@@ -159,8 +172,8 @@ test("verdict: a failed final holds each input", () => {
 });
 
 test("verdict: systems that tested different trees are refused", () => {
-  result(tmp, "candidate", "x86_64-linux", true, "t1");
-  result(tmp, "candidate", "aarch64-linux", true, "t2");
+  result(tmp, "candidate", "x86_64-linux", true, TREE);
+  result(tmp, "candidate", "aarch64-linux", true, "b".repeat(40));
   assert.equal(narrow.verdict(inputs, tmp, "candidate", ["grok", "codex"]).ok, false);
 });
 
