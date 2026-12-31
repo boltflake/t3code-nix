@@ -628,12 +628,22 @@
         # the start time in ticks); $identity can spoil it.
         identity=real
         start() { # pid file, command…: start it, record it
-          local file=$1 boot ticks st
+          local file=$1 boot ticks st deadline args
           shift
           "$@" &
           started=$!
+          # Wait for exec before recording the PID or letting the caller unlink
+          # the executable. Check the first argument too: a decoy runs Bash.
+          deadline=$((SECONDS + 10))
+          until { mapfile -d "" -n 2 -t args < /proc/$started/cmdline; } 2>/dev/null &&
+            [[ ''${args[0]-} == "$1" && ''${args[1]-} == "''${2-}" ]]; do
+            kill -0 $started 2>/dev/null || { echo "$1 exited before its PID could be recorded" >&2; exit 1; }
+            (( SECONDS < deadline )) || { echo "timed out waiting for $1 to exec" >&2; exit 1; }
+            sleep 0.05
+          done
           boot=$(< /proc/sys/kernel/random/boot_id)
-          st=$(< /proc/$started/stat)
+          { st=$(< /proc/$started/stat) && [ -n "$st" ]; } 2>/dev/null ||
+            { echo "$1 exited before its PID could be recorded" >&2; exit 1; }
           read -ra fields <<< "''${st##*) }"
           ticks=''${fields[19]}
           case $identity in
