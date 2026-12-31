@@ -105,7 +105,7 @@
             nixpkgs = "stable";
           }
         );
-      # lib/checks.nix with a package set, its pins and the harness's pkgs: the
+      # lib/checks/default.nix with a package set, its pins and the harness's pkgs: the
       # default checks, and the same recipe for the NixOS-stable suites.
       checksWith =
         {
@@ -116,7 +116,7 @@
           freeSet ? null,
           noFallback ? packages,
         }:
-        pkgs.callPackage ./lib/checks.nix {
+        pkgs.callPackage ./lib/checks {
           inherit
             self
             cache
@@ -339,7 +339,7 @@
       });
 
       # `nix develop`: what the tests and linters run with, taken from the
-      # checks themselves (lib/checks.nix), so there's no second list.
+      # checks themselves (lib/checks/repo.nix), so there's no second list.
       devShells = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.mkShellNoCC {
           inputsFrom = with self.checks.${system}; [

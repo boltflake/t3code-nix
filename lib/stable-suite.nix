@@ -23,7 +23,7 @@
     "opencode"
     "pi"
   ];
-  # lib/checks.nix's checks, called with the stable set and its pins.
+  # lib/checks/default.nix's checks, called with the stable set and its pins.
   twinnedChecks = [
     "t3-smoke"
     "t3-speech-worker"

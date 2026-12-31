@@ -26,11 +26,11 @@ function repo(workflows: Record<string, string>, files: Record<string, string> =
   const dir = mkdtempSync(join(tmpdir(), "tooling-"));
   mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
   mkdirSync(join(dir, ".github", "actions", "setup"), { recursive: true });
-  mkdirSync(join(dir, "lib"), { recursive: true });
+  mkdirSync(join(dir, "lib", "checks"), { recursive: true });
   for (const [f, body] of Object.entries(workflows)) writeFileSync(join(dir, ".github", "workflows", f), body);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ engines: { node: ">=26" } }));
   writeFileSync(join(dir, ".github", "actions", "setup", "action.yml"), "attrs=(nixpkgs#nodejs_26)\n        node-version: 26\n");
-  writeFileSync(join(dir, "lib", "checks.nix"), "  nodejs_26,\n");
+  writeFileSync(join(dir, "lib", "checks", "default.nix"), "  nodejs_26,\n");
   for (const [f, body] of Object.entries(files)) writeFileSync(join(dir, f), body);
   return dir;
 }
@@ -83,11 +83,11 @@ test("nodejs: a newer LTS line than the oldest Node the project is on (a Current
     assert.deepEqual(nodeMajors(dir).majors.sort(), [26, 26, 26, 28]);
     // A "node" script, or a commented-out pin, isn't a version.
     writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { node: "node 30" } }));
-    writeFileSync(join(dir, "lib", "checks.nix"), "  # nodejs_30,\n  nodejs,\n");
-    assert.deepEqual(nodeMajors(dir).missing, ["package.json's engines", "lib/checks.nix's Node"]);
+    writeFileSync(join(dir, "lib", "checks", "default.nix"), "  # nodejs_30,\n  nodejs,\n");
+    assert.deepEqual(nodeMajors(dir).missing, ["package.json's engines", "lib/checks/default.nix's Node"]);
     const r2 = nodejs(dir, index([["v28.0.1", "Mira"]]));
     assert.deepEqual(r2.observations, []);
-    assert.match(r2.unknown[0].why, /lib\/checks\.nix's Node/);
+    assert.match(r2.unknown[0].why, /lib\/checks\/default\.nix's Node/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

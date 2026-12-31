@@ -1,4 +1,4 @@
-// ACP registry runtimes, in the Nix sandbox (lib/checks.nix, acp-runtimes):
+// ACP registry runtimes, in the Nix sandbox (lib/checks/acp.nix, acp-runtimes):
 // does t3code find the runner an npm or uv agent needs on a wrapped t3's
 // PATH?
 //

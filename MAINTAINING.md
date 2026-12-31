@@ -291,7 +291,7 @@ done):
 3. `pkgs/default.nix`, `pkgs/unfree.nix` if it's unfree (or
    `ci/cache-allowlist.json` if it's free), and its T3 Code driver in
    `pkgs/t3code/providers.nix` (and `pkgs/t3code/provider-names.json`).
-4. In `lib/checks.nix`: `provider-wrappers`' `bins` (fails without it),
+4. In `lib/checks/providers.nix`: `provider-wrappers`' `bins` (fails without it),
    its switch in `updater-switches`, `licences`, and `as-shipped` or
    `completions` when they apply.
 5. The command T3 Code looks for, in `commands` in
@@ -327,8 +327,8 @@ refused and allowed commands still run.
   installs or updates the provider, add it to `providerRefused`; otherwise
   add it to `providerCommands`.
 
-Add regression cases to `update-guards` in `lib/checks.nix` whenever you
-update a guard list.
+Add regression cases to the `update-guards` tables in `lib/checks/guards/`
+whenever you update a guard list.
 
 **codex's daemon records.** The doctor's check for codex's background
 server and update loop follows how codex records them

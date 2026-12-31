@@ -2021,9 +2021,15 @@ test("workflows: health's run lookups find update.yml's jobs by name", () => {
 });
 
 test("test.ts: formatting and linting are for branch CI only, never a candidate", () => {
-  // Every branch-only name is a real check (lib/checks.nix defines it).
-  const checksNix = readFileSync(join(import.meta.dirname, "..", "lib", "checks.nix"), "utf8");
-  for (const name of BRANCH_ONLY) assert.match(checksNix, new RegExp(`\\n  ${name} =\\n`), `${name} is a check`);
+  // Every branch-only name has a definition in a check file.
+  const checksDir = join(import.meta.dirname, "..", "lib", "checks");
+  const checksNix = readdirSync(checksDir, { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile() && file.name.endsWith(".nix"))
+    .map((file) => readFileSync(join(file.parentPath, file.name), "utf8"));
+  for (const name of BRANCH_ONLY) {
+    const definition = new RegExp(`\\n  ${name} =\\n`);
+    assert.ok(checksNix.some((source) => definition.test(source)), `${name} is a check`);
+  }
   assert.deepEqual([...BRANCH_ONLY].sort(), ["nix-format", "nix-lint"]);
   const all = ["unit", "nix-format", "nix-lint", "t3-smoke"];
   assert.deepEqual(checkNames(all, "branch"), ["nix-format", "nix-lint", "t3-smoke", "unit"]);
