@@ -1,0 +1,574 @@
+// CI workflow wiring, branch-only checks and the Dependabot action allowlist.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { UPDATE_JOBS } from "../scripts/ci/gh.ts";
+import { BRANCH_ONLY, checkNames } from "../scripts/ci/test.ts";
+import * as issues from "../scripts/ci/issues.ts";
+import * as narrow from "../scripts/ci/narrow.ts";
+import { SCHEDULED } from "../scripts/ci/reconcile.ts";
+import { obs } from "../scripts/update.ts";
+import { SYSTEMS } from "../scripts/lib/util.ts";
+import { both, inputs, tmp, useCiFixtures } from "./ci-helpers.ts";
+
+useCiFixtures();
+
+test("workflows: afterPublish notes are written only after publish and ci.yml runs test.ts directly", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  const step = wf.slice(wf.indexOf("- name: Notes for after the publish"));
+  assert.ok(wf.indexOf("- name: Notes for after the publish") > wf.indexOf("node scripts/ci/publish.ts"), "after publish");
+  assert.match(step, /^- name: Notes for after the publish\n\s+if: steps\.publish\.outcome == 'success' && \(steps\.publish\.outputs\.published != '' \|\| inputs\.dry_run\)\n\s+run: \|\n\s+jq '\{observations: \.afterPublish\}' "\$RUNNER_TEMP\/obs\/observations-verdict\.json" > "\$RUNNER_TEMP\/obs\/observations-after-publish\.json"/);
+  const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
+  assert.match(ci, /PATH="\$DESKTOP_TOOLS_PATH:\$PATH" node scripts\/ci\/test\.ts branch \$\{\{ matrix\.system \}\} results --desktop --part=\$\{\{ matrix\.part \}\}\n/);
+  both(tmp, "final", true);
+  assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["grok"]).afterPublish, []);
+});
+
+test("workflow: resolve has Nix for update.ts's bump, which runs after the first pass (no bump step of its own)", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  const resolve = wf.slice(wf.indexOf("\n  resolve:\n") + 1).split(/\n  [a-z-]+:\n/)[0];
+  const nix = resolve.indexOf("uses: cachix/install-nix-action@"), step = resolve.indexOf("- name: Resolve upstream versions");
+  assert.ok(nix >= 0 && nix < step, "Nix is installed before the resolve step");
+  assert.doesNotMatch(resolve, /^\s*(- )?(run: )?nix flake update/m, "the bump is update.ts's, after its first pass");
+  assert.match(resolve.slice(step), /NIX_CONFIG: access-tokens = github\.com=\$\{\{ github\.token \}\}/);
+  assert.match(resolve.slice(step), /node scripts\/update\.ts --write/);
+  const src = readFileSync(join(import.meta.dirname, "..", "scripts", "update.ts"), "utf8");
+  const first = src.indexOf("await resolveAll(report, wanted, held, false);"), bump = src.indexOf("await maybeBump(report, held, new Date(), undefined, startedAt);"),
+    retry = src.indexOf("const retry = retryNames(report, nixpkgsBump(lock.head, lock.work, held));");
+  assert.ok(first >= 0 && first < bump && bump < retry, "bump decided after the first pass, before the retry check");
+  assert.match(src, /if \(args\.write && !args\.only\) \{/);
+  assert.ok(src.indexOf("const startedAt = Date.now();") < first, "the bump's deadline counts from update.ts's start");
+  assert.match(resolve, /\n    timeout-minutes: 57\n/);
+});
+
+test("workflow: resolve records the Electron each tree runs, after make and before the upload, never failing the run", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  const resolve = wf.slice(wf.indexOf("\n  resolve:\n") + 1).split(/\n  [a-z-]+:\n/)[0];
+  const make = resolve.indexOf("candidate.ts make"), step = resolve.indexOf("- name: The Electron each tree runs"), upload = resolve.indexOf("id: candidate-artifact");
+  assert.ok(make >= 0 && make < step && step < upload, "after the candidate is made, before it's uploaded");
+  const body = resolve.slice(step, upload);
+  assert.match(body, /if: steps\.candidate\.outputs\.desktop != ''\n/);
+  assert.match(body, /continue-on-error: true\n/);
+  assert.match(body, /timeout-minutes: 12\n/);
+  assert.match(body, /NIX_CONFIG: access-tokens = github\.com=\$\{\{ github\.token \}\}/);
+  assert.match(body, /run: node scripts\/ci\/electron-runtime\.ts table "\$RUNNER_TEMP\/candidate" >> "\$GITHUB_STEP_SUMMARY"\n/);
+  // The script's own budget fits the step's limit.
+  const src = readFileSync(join(import.meta.dirname, "..", "scripts", "ci", "electron-runtime.ts"), "utf8");
+  assert.match(src, /budgetMs = 10 \* 60e3/);
+});
+
+test("dependabot: one entry and two groups (tested allowlist + manual catch-all) cover every workflow and composite action", async () => {
+  const { ALLOWED_ACTIONS } = await import("../scripts/ci/automerge.ts");
+  const root = join(import.meta.dirname, "..");
+  const cfg = readFileSync(join(root, ".github", "dependabot.yml"), "utf8").replace(/^\s*#.*$/gm, "");
+  // Entries are the `updates:` list items, whatever key comes first.
+  assert.equal(cfg.match(/^  - /gm)?.length, 1, "one update entry");
+  assert.equal(cfg.match(/package-ecosystem:/g)?.length, 1, "one ecosystem");
+  assert.match(cfg, /- package-ecosystem: github-actions\n/);
+  const block = cfg.match(/\n    directories:\n((?:      - .*\n)+)/);
+  assert.ok(block, "a directories list");
+  const listed = block[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").trim()).sort();
+  // Every directory holding action.yml or action.yaml, as the unit check finds them.
+  const actions: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(join(root, dir), { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.name === "action.yml" || e.name === "action.yaml") actions.push("/" + dir);
+    }
+  };
+  walk(join(".github", "actions"));
+  assert.ok(actions.length > 0, "composite actions found");
+  assert.deepEqual(listed, ["/", ...actions].sort());
+  assert.match(cfg, /\n    cooldown:\n      default-days: 7\n/);
+  // Two groups in order: `tested` (minor/patch of ALLOWED_ACTIONS) before the
+  // `actions` catch-all so automergeable bumps aren't mixed with manual ones.
+  const parsed = JSON.parse(execFileSync("yq", ["-o=json", ".", join(root, ".github", "dependabot.yml")], { encoding: "utf8" }));
+  const groups = parsed.updates[0].groups;
+  assert.deepEqual(Object.keys(groups), ["tested", "actions"]);
+  assert.deepEqual(groups.tested, { patterns: [...ALLOWED_ACTIONS], "update-types": ["minor", "patch"] });
+  assert.deepEqual(groups.actions, { patterns: ["*"] });
+  // Every allowlisted action is actually exercised by ci.yml (directly, or in
+  // ./.github/actions/setup on its nix: false path, which one-commit runs),
+  // and every workflow/composite action pins each allowlisted action to that
+  // exact same SHA (parsed as YAML so quoted and unquoted `uses:` both count).
+  const ci = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8");
+  const oneCommit = ci.slice(ci.indexOf("\n  one-commit:\n") + 1).split(/\n\n  (?=[#a-z])/)[0];
+  assert.match(oneCommit, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+nix: false\n/, "one-commit exercises setup's non-Nix path");
+  assert.match(oneCommit, /node-version:/, "one-commit verifies setup-node's Node major");
+  const usesInYaml = (rel: string): string[] => {
+    const doc = JSON.parse(execFileSync("yq", ["-o=json", ".", join(root, rel)], { encoding: "utf8" }));
+    const steps: any[] = [
+      ...Object.values(doc?.jobs ?? {}).flatMap((j: any) => (Array.isArray(j?.steps) ? j.steps : [])),
+      ...(Array.isArray(doc?.runs?.steps) ? doc.runs.steps : []),
+    ];
+    return steps.map((s) => s?.uses).filter((u): u is string => typeof u === "string");
+  };
+  const refsOf = (uses: string[], action: string) =>
+    uses.filter((u) => u.startsWith(`${action}@`)).map((u) => u.slice(action.length + 1));
+  const ciUses = usesInYaml(".github/workflows/ci.yml");
+  const setupUses = usesInYaml(".github/actions/setup/action.yml");
+  const allActionFiles = [
+    ...readdirSync(join(root, ".github", "workflows")).filter((f) => /\.ya?ml$/.test(f)).map((f) => join(".github", "workflows", f)),
+    ...actions.map((d) => join(d.slice(1), existsSync(join(root, d.slice(1), "action.yml")) ? "action.yml" : "action.yaml")),
+  ];
+  const fileUses = new Map(allActionFiles.map((rel) => [rel, usesInYaml(rel)]));
+  for (const action of ALLOWED_ACTIONS) {
+    const ciRefs = [...new Set(refsOf(action === "actions/setup-node" ? setupUses : ciUses, action))];
+    assert.equal(ciRefs.length, 1, `ci.yml exercises ${action} at one pinned SHA`);
+    for (const [rel, uses] of fileUses) {
+      for (const ref of refsOf(uses, action)) assert.equal(ref, ciRefs[0], `${rel}: ${action} matches ci.yml's SHA`);
+    }
+  }
+});
+
+// Each workflow as parsed YAML (yq, in the unit check's inputs), so a test
+// reads its jobs and steps however they're written.
+function workflows(): [string, any][] {
+  const dir = join(import.meta.dirname, "..", ".github", "workflows");
+  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
+  assert.ok(files.length > 0, "workflows found");
+  return files.map((f) => {
+    let json: string;
+    try {
+      json = execFileSync("yq", ["-o=json", ".", join(dir, f)], { encoding: "utf8" });
+    } catch (e: any) {
+      throw new Error(`yq couldn't read ${f} (the unit check has it): ${e.message}`);
+    }
+    try {
+      return [f, JSON.parse(json)];
+    } catch (e: any) {
+      throw new Error(`${f}: not one YAML document: ${e.message}`);
+    }
+  });
+}
+
+test("workflows: every scheduled workflow is in reconcile's SCHEDULED", () => {
+  const scheduled = workflows().filter(([, wf]) => wf?.on?.schedule).map(([f]) => f);
+  assert.ok(scheduled.length > 0);
+  assert.deepEqual(SCHEDULED.map(([w]) => w).sort(), scheduled.sort());
+});
+
+test("workflow: a hanging test fails its step, below the job's limit (a cancelled job isn't narrowed)", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  // A hung build fails at the daemon's timeout. Up to two waves of hung
+  // builds (max-jobs = auto: four, the runners' CPU count) in each of
+  // test.ts's two passes stay inside every test step's limit, with 20 minutes
+  // left for evaluation and the rest.
+  const setup = readFileSync(join(import.meta.dirname, "..", ".github", "actions", "setup", "action.yml"), "utf8");
+  const timeout = Number(/extra_nix_config: \|\n\s+timeout = (\d+)\n/.exec(setup)?.[1]);
+  assert.ok(timeout > 0, "a nix timeout");
+  for (const [job, step] of [["test", "Test the candidate"], ["narrow", "Test ${{ matrix.set }} alone"], ["final", "Test the final candidate"]]) {
+    const body = wf.slice(wf.indexOf(`\n  ${job}:\n`) + 1).split(/\n  [a-z-]+:\n/)[0];
+    const jobLimit = Number(/\n    timeout-minutes: (\d+)/.exec(body)?.[1]);
+    const stepLimit = Number(new RegExp(`- name: ${step.replace(/[$.{}\\]/g, "\\$&")}\n(?:\\s+#.*\n)*\\s+timeout-minutes: (\\d+)`).exec(body)?.[1]);
+    // Every step limit in the job (the test step and the NixOS-stable step),
+    // with 20 minutes left for setup and the uploads.
+    const steps = [...body.matchAll(/\n {8}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
+    const sum = steps.reduce((a, b) => a + b, 0);
+    assert.ok(steps.length >= 2, `${job}: the test and NixOS-stable steps have limits`);
+    assert.ok(stepLimit > 0 && jobLimit - sum >= 20, `${job}: steps ${steps.join("+")}, job ${jobLimit}`);
+    assert.ok(4 * timeout <= (stepLimit - 20) * 60, `${job}: nix timeout ${timeout} s against a ${stepLimit}-minute step`);
+  }
+  assert.match(wf, /narrow-plan:\n.*\n    if: always\(\) && needs\.resolve\.outputs\.inputs != '' && needs\.test\.result != 'cancelled'/);
+});
+
+test("workflows: stale-run bailout, fallback never reopens, and landed.yml dispatches on main push", () => {
+  const update = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  assert.ok(!update.includes("gh issue reopen"), "fallback never reopens closed issues");
+  assert.ok(update.includes("gh issue list --label t3code-nix --state open"), "fallback looks up open issues only");
+  // narrow-plan exposes `moved`, narrow & decide bail out on it.
+  assert.ok(update.includes("moved: ${{ steps.moved.outputs.moved }}"));
+  assert.ok(update.includes("&& needs.narrow-plan.outputs.moved != 'true'"));
+  // reconcile runs its repairs before checking moved (so a failed dispatch
+  // cannot skip repairs), guards dispatch with !cancelled(), and wires MOVED into issues.
+  const rec = update.slice(update.indexOf("\n  reconcile:\n"), update.indexOf("\n  issues:\n"));
+  assert.ok(rec.indexOf("scripts/ci/reconcile.ts") > 0 && rec.indexOf("scripts/ci/reconcile.ts") < rec.indexOf("scripts/ci/moved.ts"));
+  assert.ok(rec.indexOf("scripts/ci/moved.ts") < rec.indexOf("actions/upload-artifact"));
+  assert.ok(rec.includes("if: ${{ !cancelled() && needs.resolve.outputs.inputs != '' && needs.publish.outputs.published == '' }}"));
+  const iss = update.slice(update.indexOf("\n  issues:\n"));
+  assert.ok(iss.includes("MOVED: ${{ needs.narrow-plan.outputs.moved == 'true' || needs.reconcile.outputs.moved == 'true' }}"));
+  assert.ok(iss.includes("flags+=(--moved)"));
+
+  const landedEntry = workflows().find(([f]) => f === "landed.yml");
+  assert.ok(landedEntry, "landed.yml exists");
+  const landed = landedEntry[1];
+  assert.deepEqual(landed.on.push, { branches: ["main"] });
+  assert.equal(landed.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(landed.permissions, { contents: "read" });
+  assert.equal(landed.jobs.dispatch.if, "vars.UPDATES == 'true'");
+  assert.deepEqual(landed.jobs.dispatch.permissions, { actions: "write" });
+  assert.equal(landed.jobs.dispatch.steps.length, 1);
+  assert.ok(!landed.jobs.dispatch.steps[0].uses, "no checkout needed");
+  assert.equal(landed.jobs.dispatch.steps[0].run.trim(), 'gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main');
+});
+
+test("update: a release during a run waits for it; the run isn't restarted", () => {
+  const root = join(import.meta.dirname, "..");
+  const wf = readFileSync(join(root, ".github", "workflows", "update.yml"), "utf8");
+  // A dispatch arriving during a real run waits in the same group; nothing
+  // in the workflow cancels the run going.
+  assert.ok(wf.includes("format('update-dry-{0}', github.ref) || 'update' }}"), "real runs share `update`");
+  const cancels = [...wf.matchAll(/cancel-in-progress: *(\S+)/g)].map((m) => m[1]);
+  assert.ok(cancels.length >= 3);
+  assert.deepEqual([...new Set(cancels)], ["false"]);
+  // Upstream is read once, in resolve; every later job tests and publishes
+  // that candidate, so a release mid-run waits for the next run.
+  const reads = [...wf.matchAll(/node scripts\/update\.ts/g)];
+  assert.equal(reads.length, 1);
+  assert.ok(reads[0].index! < wf.indexOf("\n  test:\n"), "in resolve");
+  // Nor does anything else cancel or re-run a run: no workflow step, action,
+  // script or the watcher calls `gh run cancel|rerun` or the API's
+  // cancel, force-cancel or rerun endpoints.
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(d, e.name)) : /\.(ts|ya?ml|sh|js)$/.test(e.name) ? [join(d, e.name)] : []);
+  const files = [".github", "scripts", "shared", "watcher/src"].flatMap((d) => walk(join(root, d)));
+  for (const f of ["gh.ts", "watcher.ts", "update.yml", "action.yml"]) assert.ok(files.some((x) => x.endsWith(f)), f);
+  const restart = /gh\s+run\s+(cancel|rerun)|\/(force-)?cancel\b|\/rerun|rerun-failed-jobs/;
+  for (const f of files) assert.doesNotMatch(readFileSync(f, "utf8"), restart, f);
+  // Branch CI alone replaces its own runs: it never runs on main, in a group
+  // per branch.
+  for (const f of files.filter((x) => !x.endsWith("workflows/ci.yml"))) {
+    assert.doesNotMatch(readFileSync(f, "utf8"), /cancel-in-progress: *true/, f);
+  }
+  assert.match(readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8"), /branches-ignore: \[main/);
+  assert.match("gh run cancel 1", restart);
+  assert.match("`/repos/o/r/actions/runs/${id}/rerun-failed-jobs`", restart);
+  assert.doesNotMatch("await res.body?.cancel();", restart);
+});
+
+test("workflows: pages.yml finds the live site on every kind of run", () => {
+  // A scheduled run's event has no repository; GITHUB_REPOSITORY is always set.
+  const pages = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
+  assert.ok(!pages.includes("github.event.repository"), "nothing read from the event's repository");
+  assert.ok(pages.includes('${GITHUB_REPOSITORY#*/}/status.json'));
+});
+
+test("workflows: health's run lookups find update.yml's jobs by name", () => {
+  const update = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  const jobs = update.slice(update.indexOf("\njobs:\n"));
+  for (const id of Object.values(UPDATE_JOBS)) {
+    const at = jobs.indexOf(`\n  ${id}:\n`);
+    assert.ok(at >= 0, `update.yml has a ${id} job`);
+    const next = jobs.slice(at + 1).search(/\n  [a-z][a-z0-9-]*:\n/);
+    const block = jobs.slice(at, next < 0 ? undefined : at + 1 + next);
+    assert.ok(!/\n    name:/.test(block), `the ${id} job has no name: (GitHub would list it by that instead)`);
+  }
+});
+
+test("test.ts: formatting and linting are for branch CI only, never a candidate", () => {
+  // Every branch-only name has a definition in a check file.
+  const checksDir = join(import.meta.dirname, "..", "lib", "checks");
+  const checksNix = readdirSync(checksDir, { recursive: true, withFileTypes: true })
+    .filter((file) => file.isFile() && file.name.endsWith(".nix"))
+    .map((file) => readFileSync(join(file.parentPath, file.name), "utf8"));
+  for (const name of BRANCH_ONLY) {
+    const definition = new RegExp(`\\n  ${name} =\\n`);
+    assert.ok(checksNix.some((source) => definition.test(source)), `${name} is a check`);
+  }
+  assert.deepEqual([...BRANCH_ONLY].sort(), ["nix-format", "nix-lint"]);
+  const all = ["unit", "nix-format", "nix-lint", "t3-smoke"];
+  assert.deepEqual(checkNames(all, "branch"), ["nix-format", "nix-lint", "t3-smoke", "unit"]);
+  for (const set of ["candidate", "final", "set-1"]) assert.deepEqual(checkNames(all, set), ["t3-smoke", "unit"]);
+});
+
+test("workflows: one queue of real update runs, no separate retry run", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dirname, "..", ".github", "workflows", f), "utf8");
+  const update = read("update.yml"), health = read("health.yml");
+  for (const [name, text] of [["update.yml", update], ["health.yml", health]]) {
+    assert.ok(!/retry.held|update-retry/i.test(text), `${name} has no retry run left`);
+  }
+  assert.ok(update.includes("if: always() && needs.resolve.result != 'skipped' && (inputs.dry_run || github.ref == 'refs/heads/main') && (needs.resolve.result"),
+    "a real run on a branch never writes issues, nor a run before updates are on");
+  // Real runs only once UPDATES is on; dry runs always. The backstop waits too.
+  assert.ok(update.includes("  resolve:\n    if: inputs.dry_run || vars.UPDATES == 'true'\n"), "resolve is gated");
+  assert.ok(health.includes("  dispatch:\n    if: vars.UPDATES == 'true'\n"), "the backstop is gated");
+  // Its issue job runs only once UPDATES is on and WATCHER_URL is set.
+  assert.ok(health.includes("  issues:\n    if: >-\n      github.ref == 'refs/heads/main'\n      && vars.UPDATES == 'true' && vars.WATCHER_URL != ''\n"), "and its issues");
+  assert.ok(health.includes("      - name: Read the watcher's health\n        id: watcher\n        if: vars.UPDATES == 'true' && vars.WATCHER_URL != ''\n"), "the watcher's read");
+  assert.ok(health.includes('          if [ "$WATCHER_READ" = success ]; then\n            obs="$RUNNER_TEMP/observations-health.json"\n            node scripts/ci/health.ts'), "and its lag issues, only after a read that ran");
+  assert.ok(health.includes("          WATCHER_READ: ${{ steps.watcher.outcome }}\n"));
+  assert.ok(read("deploy-watcher.yml").includes("    if: github.ref == 'refs/heads/main' && "), "the watcher deploys only from main");
+  // A branch's runs (dry, or real by mistake) never join main's queue.
+  assert.ok(update.includes("group: ${{ (inputs.dry_run || github.ref != 'refs/heads/main') && format('update-dry-{0}', github.ref) || 'update' }}"));
+  assert.ok(health.includes('gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main\n'), "a plain dispatch");
+  assert.ok(update.includes('candidate.ts make "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/obs/observations-candidate.json"'),
+    "held inputs the candidate leaves out are reported with the run's observations");
+  assert.ok(update.indexOf("observations-candidate.json") < update.indexOf("id: obs-artifact"), "before they're uploaded");
+  for (const step of ["- name: Resolve upstream versions", "- id: candidate"]) {
+    const at = update.indexOf(step);
+    assert.ok(at > 0 && update.slice(at, update.indexOf("run:", at)).includes("HELD_JSON: ${{ runner.temp }}/held.json"), `${step} reads the holds`);
+  }
+});
+
+test("workflow: the issues step reports a cache job that ended early per system, other failures as the run's", () => {
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  assert.ok(wf.includes("\n          NEEDS: ${{ toJSON(needs) }}\n"));
+  const step = wf.slice(wf.indexOf("- name: Apply observations\n")).split("\n      - name: ")[0];
+  const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length)
+    .split("\n").filter((l) => l.startsWith("          ") || l === "").map((l) => l.slice(10)).join("\n");
+  assert.match(script, /node scripts\/ci\/issues\.ts/);
+  /** The step run with these job results and cache files: the flags and the
+   * observations issues.ts would get. */
+  const run = (results: Record<string, string>, cache: Record<string, string> = {}) => {
+    const dir = mkdtempSync(join(tmp, "issues-step-"));
+    for (const d of ["bin", "obs", "obs-cache", "dry-run"]) mkdirSync(join(dir, d));
+    for (const [name, text] of Object.entries(cache)) writeFileSync(join(dir, "obs-cache", name), text);
+    writeFileSync(join(dir, "bin", "node"), `#!/bin/sh\nprintf '%s\\n' "$@"\n`);
+    chmodSync(join(dir, "bin", "node"), 0o755);
+    const needs = Object.fromEntries(Object.entries({ resolve: "success", publish: "success", cache: "success", ...results })
+      .map(([job, result]) => [job, { result, outputs: { names: "a \"b\"\nc" } }]));
+    // As GitHub runs a step (-e, pipefail), with no profile or bashrc.
+    execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd: dir, timeout: 30_000,
+      env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, RUNNER_TEMP: dir, NEEDS: JSON.stringify(needs), MOVED: "false" } });
+    const args = readFileSync(join(dir, "dry-run", "issues.json"), "utf8").trim().split("\n");
+    const seen = issues.readObservations(args.filter((a) => a.endsWith(".json")), () => {});
+    return { ok: args.includes("--run-ok"), seen: seen.map((o) => `${o.kind}/${o.channel ?? "-"}`).sort() };
+  };
+  const file = (system: string, kind = "cache-ok") => ({ [`observations-cache-${system}.json`]: JSON.stringify({ observations: [obs(kind, null, null, "", system)] }) });
+  const [x86, arm] = SYSTEMS;
+  assert.deepEqual(run({}, { ...file(x86), ...file(arm) }), { ok: true, seen: [`cache-ok/${arm}`, `cache-ok/${x86}`] });
+  assert.deepEqual(run({ cache: "skipped" }), { ok: true, seen: [] }, "nothing published");
+  // Crashed (an empty file) or never started (none): that system's own.
+  assert.deepEqual(run({ cache: "failure" }, { [`observations-cache-${x86}.json`]: "", ...file(arm) }),
+    { ok: false, seen: [`cache-ok/${arm}`, `update-failed/${x86}`] });
+  assert.deepEqual(run({ cache: "cancelled" }), { ok: false, seen: [`update-failed/${arm}`, `update-failed/${x86}`] });
+  // Both reported, and the job failed after: the run's failure.
+  assert.deepEqual(run({ cache: "failure" }, { ...file(x86), ...file(arm) }),
+    { ok: false, seen: [`cache-ok/${arm}`, `cache-ok/${x86}`, "update-failed/-"] });
+  for (const result of ["failure", "cancelled"]) {
+    assert.deepEqual(run({ publish: result, cache: "skipped" }), { ok: false, seen: ["update-failed/-"] }, result);
+  }
+  assert.deepEqual(run({ resolve: "failure", cache: "failure" }, file(x86)),
+    { ok: false, seen: ["update-failed/-", `cache-ok/${x86}`, `update-failed/${arm}`].sort() });
+});
+
+test("workflows: no job that installs Nix downloads the global flake registry", () => {
+  const gh = join(import.meta.dirname, "..", ".github");
+  const files = [join(gh, "actions", "setup", "action.yml"),
+    ...readdirSync(join(gh, "workflows")).map((f) => join(gh, "workflows", f))];
+  let installs = 0;
+  for (const f of files) {
+    for (const step of readFileSync(f, "utf8").split("uses: cachix/install-nix-action@").slice(1)) {
+      installs++;
+      assert.match(step.split(/\n\s+- /)[0], /extra_nix_config: \|\n(?: +\S.*\n)*? +flake-registry =(?:\n|$)/, f);
+    }
+  }
+  assert.ok(installs >= 2);
+});
+
+test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested` needs every part", async () => {
+  const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
+  // A job's text, up to the blank line before the next job (or its comment).
+  const jobOf = (name: string) => ci.slice(ci.indexOf(`\n  ${name}:\n`) + 1).split(/\n\n  (?=[#a-z])/)[0];
+  const test = jobOf("test"), stable = jobOf("stable"), tested = jobOf("tested");
+  const matrix = (body: string) => /\n    strategy:\n[\s\S]*?\n    runs-on: .*\n/.exec(body)?.[0];
+  assert.ok(matrix(stable), "stable has a matrix");
+  // Each job's legs: both systems on their runners, times its script's parts
+  // (scripts/lib/parts.ts), and fail-fast off.
+  const { TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
+  const legs = (body: string) => [...(matrix(body) ?? "").matchAll(/- \{ system: (\S+), runner: (\S+), part: (\S+) \}/g)].map((m) => m.slice(1).join(" ")).sort();
+  const expected = (parts: readonly string[]) => [["x86_64-linux", "ubuntu-26.04"], ["aarch64-linux", "ubuntu-26.04-arm"]]
+    .flatMap(([s, r]) => parts.map((p) => `${s} ${r} ${p}`)).sort();
+  assert.deepEqual(legs(test), expected(TEST_PARTS));
+  assert.deepEqual(legs(stable), expected(STABLE_PARTS));
+  for (const job of [test, stable]) assert.match(matrix(job) ?? "", /\n      fail-fast: false\n/);
+  assert.match(stable, /\n    needs: one-commit\n/);
+  // Both jobs need main under the branch's commit (HEAD~1).
+  for (const job of [test, stable]) assert.match(job, /uses: actions\/checkout@[0-9a-f]{40} # .*\n\s+with:\n\s+fetch-depth: 2\n\s+persist-credentials: false\n/);
+  assert.match(stable, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+userns: true\n/);
+  assert.doesNotMatch(stable, /desktop-tools/, "stable.ts builds its smokes' tools itself");
+  // No Nix store cache in either job: builds start from scratch.
+  for (const job of [test, stable]) assert.doesNotMatch(job, /cache-nix-action/);
+  const at = (needle: string) => stable.indexOf(needle);
+  // The step as it was, with its limit; the job leaves 20 minutes over it.
+  const step = stable.slice(at("- name: NixOS stable")).split(/\n      - /)[0];
+  assert.match(step, /^- name: NixOS stable\n\s+timeout-minutes: 45\n\s+run: \|\n/);
+  assert.match(step, /\n\s+node scripts\/ci\/stable\.ts branch \$\{\{ matrix\.system \}\} results --next --branch --parent=HEAD~1 --part=\$\{\{ matrix\.part \}\}\n/);
+  const jobLimit = Number(/\n    timeout-minutes: (\d+)/.exec(stable)?.[1]);
+  const steps = [...stable.matchAll(/\n {8}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
+  assert.ok(steps.length >= 1 && jobLimit - steps.reduce((a, b) => a + b, 0) >= 20, `stable: steps ${steps.join("+")}, job ${jobLimit}`);
+  // A successful job has written and uploaded its own result: the check
+  // runs after stable.ts and before the upload, on every success.
+  const guard = stable.slice(at("- name: The result was written")).split(/\n      - /)[0];
+  assert.equal(guard, "- name: The result was written\n        run: test -s results/stable-branch-${{ matrix.system }}-${{ matrix.part }}.json", "no condition or continue-on-error");
+  assert.ok(at("node scripts/ci/stable.ts") < at("- name: The result was written") && at("- name: The result was written") < at("upload-artifact@"));
+  for (const [job, name] of [[test, "results-${{ matrix.system }}-${{ matrix.part }}"], [stable, "results-${{ matrix.system }}-stable-${{ matrix.part }}"]]) {
+    const upload = job.slice(job.indexOf("upload-artifact@")).split(/\n      - /)[0];
+    assert.match(upload, new RegExp(`\\n\\s+name: ${name.replace(/[$.{}\\]/g, "\\$&")}\\n`));
+    assert.match(upload, /if-no-files-found: error\n/);
+    assert.match(upload, /if: \$\{\{ !cancelled\(\) \}\}\n/);
+    assert.match(upload, /\n\s+path: results\n/);
+  }
+  assert.doesNotMatch(test, /stable\.ts/, "the default job no longer runs it");
+  // The runner line and sampler, in both jobs, the same step: after the
+  // checkout (which cleans the folder), before setup (whose Nix build
+  // counts). The script reads /proc only and leaves its loop to the runner,
+  // which ends it with the job.
+  for (const [name, job] of [["test", test], ["stable", stable]] as const) {
+    const sampler = job.slice(job.indexOf("- name: The runner, and a sampler for the job's length")).split(/\n      - /)[0];
+    assert.equal(sampler, '- name: The runner, and a sampler for the job\'s length\n        run: scripts/ci/sample.sh "results/sampler-$GITHUB_JOB-${{ matrix.system }}-${{ matrix.part }}.txt"', name);
+    assert.ok(job.indexOf("actions/checkout@") < job.indexOf("- name: The runner, and a sampler") && job.indexOf("- name: The runner, and a sampler") < job.indexOf("actions/setup"), name);
+  }
+  const sample = readFileSync(join(import.meta.dirname, "..", "scripts", "ci", "sample.sh"), "utf8").split("\n").filter((l) => l && (!l.startsWith("#") || l.startsWith("#!"))).join("\n");
+  assert.equal(sample, [
+    "#!/usr/bin/env bash",
+    "set -eu",
+    "file=$1",
+    "cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)",
+    "[ -n \"$cpu\" ] || cpu=$(sed -n 's/^CPU \\(implementer\\|part\\)[[:space:]]*: /\\1 /p' /proc/cpuinfo | head -2 | paste -sd ' ')",
+    'echo "CPU: $cpu; image: ${ImageOS:-} ${ImageVersion:-}"',
+    'mkdir -p "$(dirname "$file")"',
+    "sample() {",
+    "  while :; do",
+    '    echo "$(date +%s%3N) $(head -1 /proc/stat) $(awk \'NR > 2 && $1 != "lo:" { r += $2; t += $10 } END { print r, t }\' /proc/net/dev)"',
+    "    sleep 1",
+    "  done",
+    "}",
+    'sample > "$file" 2>/dev/null &',
+  ].join("\n"), "the sampler script, exactly (it runs on every branch CI job)");
+  // `test` checks its own result was written before the upload, as `stable` does.
+  const written = test.slice(test.indexOf("- name: The result was written")).split(/\n      - /)[0];
+  assert.equal(written, "- name: The result was written\n        run: test -s results/branch-${{ matrix.system }}-${{ matrix.part }}.json");
+  assert.ok(test.indexOf("node scripts/ci/test.ts") < test.indexOf("- name: The result was written") && test.indexOf("- name: The result was written") < test.indexOf("upload-artifact@"));
+  // `tested` needs both and checks each job's own result as well as the files.
+  assert.match(tested, /\n    needs: \[one-commit, test, stable\]\n/);
+  // The posting step runs whatever happened, with each job's result and the
+  // download's outcome (a tolerated download failure is `failure` there).
+  const post = tested.slice(tested.indexOf("- name: Post `tested`")).split("        run: |\n")[0];
+  assert.match(post, /^- name: Post `tested` if the suite passed on both systems\n\s+if: always\(\)\n/);
+  for (const line of ["ONE_COMMIT: ${{ needs.one-commit.result }}", "TEST: ${{ needs.test.result }}",
+    "STABLE: ${{ needs.stable.result }}", "DOWNLOAD: ${{ steps.download.outcome }}"]) assert.ok(post.includes(`\n          ${line}\n`), line);
+  assert.match(tested, /\[ "\$TEST" = success \] && \[ "\$STABLE" = success \]/);
+  assert.match(tested, /\n    if: always\(\)\n/);
+  assert.match(tested, /pattern: results-\*\n\s+path: results\n\s+merge-multiple: true\n/);
+
+  // The status script itself, run with each job's result and the files.
+  const script = tested.slice(tested.indexOf("        run: |\n", tested.indexOf("- name: Post `tested`")) + "        run: |\n".length)
+    .split("\n").filter((l) => l.startsWith("          ") || l === "").map((l) => l.slice(10)).join("\n");
+  assert.match(script, /gh api -X POST/);
+  const posted = (env: Record<string, string>, files: Record<string, unknown>) => {
+    const dir = mkdtempSync(join(tmpdir(), "tested-"));
+    try {
+      mkdirSync(join(dir, "results")); mkdirSync(join(dir, "bin"));
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, "results", name), typeof body === "string" ? body : JSON.stringify(body));
+      // Run in the fixture folder, so nothing in the shell code names its path.
+      writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > posted\n`);
+      chmodSync(join(dir, "bin", "gh"), 0o755);
+      let code = 0;
+      try {
+        // No profile or bashrc, so the machine running the tests can't change
+        // what the script sees (a bash given a pipe for stdin may read the
+        // user's bashrc otherwise).
+        execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { cwd: dir, stdio: "pipe",
+          env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", SHA: "abc", URL: "u", GH_TOKEN: "t",
+            ONE_COMMIT: "success", TEST: "success", STABLE: "success", DOWNLOAD: "success", ...env } });
+      } catch (e: any) { code = e.status; }
+      const args = existsSync(join(dir, "posted")) ? readFileSync(join(dir, "posted"), "utf8") : "";
+      return { code, state: /state=(\w+)/.exec(args)?.[1] };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const good: Record<string, unknown> = {};
+  for (const system of SYSTEMS) {
+    for (const part of TEST_PARTS) good[`branch-${system}-${part}.json`] = { passed: true, failed: [] };
+    for (const part of STABLE_PARTS) good[`stable-branch-${system}-${part}.json`] = { branch: [] };
+  }
+  const without = (name: string) => Object.fromEntries(Object.entries(good).filter(([k]) => k !== name));
+  assert.deepEqual(posted({}, good), { code: 0, state: "success" });
+  const failing: Record<string, string>[] = [{ STABLE: "failure" }, { STABLE: "cancelled" }, { TEST: "failure" }, { ONE_COMMIT: "failure" }, { DOWNLOAD: "failure" }];
+  for (const env of failing)
+    assert.deepEqual(posted(env, good), { code: 1, state: "failure" }, JSON.stringify(env));
+  // The script names every part's file, with the parts of scripts/lib/parts.ts.
+  assert.match(script, new RegExp(`for part in ${TEST_PARTS.join(" ")}; do files\\+=`));
+  assert.match(script, new RegExp(`for part in ${STABLE_PARTS.join(" ")}; do stable\\+=`));
+  const stray = { ...without("branch-x86_64-linux-rest2.json"), "branch-x86_64-linux-rest3.json": { passed: true, failed: [] } };
+  for (const files of [stray, without("stable-branch-aarch64-linux-b.json"), without("branch-x86_64-linux-rest2.json"),
+    { ...good, "stable-branch-x86_64-linux-a.json": { branch: ["stable-t3"] } }, { ...good, "branch-x86_64-linux-rest2.json": "" },
+    { ...good, "stable-branch-x86_64-linux-b.json": "" },
+    // An empty file beside one holding two results: still a file short.
+    { ...good, "branch-x86_64-linux-rest2.json": "", "branch-x86_64-linux-rest1.json": '{"passed":true}\n{"passed":true}\n' },
+    { ...good, "stable-branch-x86_64-linux-b.json": "", "stable-branch-x86_64-linux-a.json": '{"branch":[]}\n{"branch":[]}\n' }, { ...good, "branch-aarch64-linux-desktop.json": { passed: false, failed: ["t3"] } }])
+    assert.deepEqual(posted({}, files), { code: 1, state: "failure" }, Object.keys(files).join(" "));
+});
+
+test("workflow: update runs test and final in parts, merged for every job that reads the results; no store cache", async () => {
+  const { TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
+  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
+  const job = (name: string) => wf.slice(wf.indexOf(`\n  ${name}:\n`) + 1).split(/\n  [a-z-]+:\n/)[0];
+  const legsOf = (body: string) => [...body.matchAll(/^ {10}- \{ (system: .*) \}$/gm)].map((m) => m[1]).sort();
+  const expected = [["x86_64-linux", "ubuntu-26.04"], ["aarch64-linux", "ubuntu-26.04-arm"]].flatMap(([s, r]) => [
+    ...TEST_PARTS.map((p) => `system: ${s}, runner: ${r}, leg: ${p}, kind: test, part: ${p}`),
+    ...STABLE_PARTS.flatMap((p) => [`system: ${s}, runner: ${r}, leg: ${p}, kind: stable, part: ${p}, group: stable`,
+      `system: ${s}, runner: ${r}, leg: ${p}-next, kind: stable, part: ${p}, group: next`]),
+  ]).sort();
+  for (const [name, set] of [["test", "candidate"], ["final", "final"]]) {
+    const body = job(name);
+    assert.deepEqual(legsOf(body), expected, name);
+    assert.match(body, /\n      fail-fast: false\n/);
+    assert.match(body, /node scripts\/ci\/test\.ts \S+ \$\{\{ matrix\.system \}\} .* --part=\$\{\{ matrix\.part \}\}\n/);
+    assert.match(body, /- name: Test the (final )?candidate\n(?:\s+#.*\n)*\s+timeout-minutes: \d+\n\s+if: matrix\.kind == 'test'\n/);
+    assert.match(body, /if: \$\{\{ !cancelled\(\) && matrix\.kind == 'stable' \}\}/);
+    assert.match(body, /\n {10}tree=\$\(node scripts\/ci\/candidate\.ts tree "\$C"[^\n]*\)\n {10}node scripts\/ci\/stable\.ts \S+ \$\{\{ matrix\.system \}\} "\$R" --next --tree="\$tree" \\\n\s+--part=\$\{\{ matrix\.part \}\} --group=\$\{\{ matrix\.group \}\}\n/);
+    assert.match(body, /- name: Apply the (final )?candidate\n\s+if: matrix\.kind == 'test'\n/);
+    // The tree before the tests: a step that ends after them still leaves it.
+    assert.ok(body.indexOf(`> "$R/tree-part-${set}-`) > 0 && body.indexOf(`> "$R/tree-part-${set}-`) < body.indexOf("node scripts/ci/test.ts "), name);
+    assert.match(body, new RegExp(`name: results-${set}-\\$\\{\\{ matrix\\.system \\}\\}-\\$\\{\\{ matrix\\.leg \\}\\}\\n`));
+    assert.match(body, /desktop-tools: \$\{\{ needs\.resolve\.outputs\.desktop != '' && matrix\.leg == 'desktop' \}\}/);
+  }
+  // Every job that reads the parts' results merges them first, after setup
+  // (Node) and the download.
+  for (const name of ["narrow-plan", "decide", "publish", "cache"]) {
+    const body = job(name);
+    const at = (s: string) => body.indexOf(s);
+    assert.ok(at("download-artifact@") >= 0 && at("download-artifact@") < at("./.github/actions/setup")
+      && at("./.github/actions/setup") < at('node scripts/ci/merge-parts.ts "$RUNNER_TEMP/results"'), name);
+  }
+  assert.match(job("cache"), /pattern: results-\$\{\{ needs\.publish\.outputs\.set \}\}-\$\{\{ matrix\.system \}\}\*\n/);
+  // Builds start from scratch everywhere: no Nix store cache.
+  for (const f of ["update.yml", "ci.yml"]) {
+    assert.doesNotMatch(readFileSync(join(import.meta.dirname, "..", ".github", "workflows", f), "utf8"), /cache-nix-action/, f);
+  }
+});
+
+test("pages: a forced run deploys an unchanged site, only where deploys are on", () => {
+  const pages = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
+  assert.match(pages, /\n      force:\n        description: [^\n]+\n        type: boolean\n        default: false\n/);
+  assert.ok(pages.includes("          FORCE: ${{ inputs.force == true }}\n"));
+  assert.ok(pages.includes('          if [ "$ENABLED" = true ] && [ "$FORCE" = true ]; then deploy=true; fi\n'));
+  // Still after the deploy decision and before the live-read failure check.
+  assert.ok(pages.indexOf('[ "$FORCE" = true ]') < pages.indexOf("the live reads failed and nothing else changed"));
+});
+
+test("pages: deploy retries once on failure and waits for the built digest before releasing concurrency", () => {
+  const pages = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "pages.yml"), "utf8");
+  assert.ok(pages.includes("      digest: ${{ steps.build.outputs.digest }}\n"));
+  assert.ok(pages.includes('echo "digest=$digest" >> "$GITHUB_OUTPUT"\n'));
+  assert.ok(pages.includes("url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}\n"));
+  assert.ok(pages.includes("      - id: deploy\n        continue-on-error: true\n"));
+  assert.ok(pages.includes("      - id: deploy_retry\n        if: steps.deploy.outcome == 'failure'\n"));
+  // Both deploy steps pin the same actions/deploy-pages SHA.
+  const deployUses = [...pages.matchAll(/uses: (actions\/deploy-pages@[0-9a-f]{40} # v[^\n]+)/g)].map((m) => m[1]);
+  assert.equal(deployUses.length, 2);
+  assert.equal(deployUses[0], deployUses[1]);
+  // The post-deploy wait polls with a distinct query string per check and runs after deploy_retry.
+  assert.ok(pages.includes("DIGEST: ${{ needs.build.outputs.digest }}\n"));
+  assert.ok(pages.includes('?deploy=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${i}'));
+  assert.ok(pages.indexOf("id: deploy_retry") < pages.indexOf("Wait for built digest on live site"));
+});
+
+test("workflows: one-shot watcher and live-site curl reads retry in bounded loops without curl --retry", () => {
+  const read = (f: string) => readFileSync(join(import.meta.dirname, "..", ".github", "workflows", f), "utf8");
+  const pages = read("pages.yml"), health = read("health.yml");
+  for (const [name, text] of [["pages.yml", pages], ["health.yml", health]]) {
+    const code = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    assert.doesNotMatch(code, /--retry\b/, `${name} avoids curl --retry (which honors Retry-After)`);
+  }
+  assert.match(pages, /for attempt in 1 2 3; do\n\s+if curl -fsS --max-time 20 -H "Authorization: Bearer \$TOKEN" -o "\$RUNNER_TEMP\/health\.json" "\$URL\/health"; then/);
+  assert.match(pages, /for attempt in 1 2 3; do\n\s+if curl -fsS --max-time 20 -o "\$RUNNER_TEMP\/live-site\.json" "\$site_status\?run=\$GITHUB_RUN_ID"; then/);
+  assert.match(health, /for attempt in 1 2 3; do\n\s+rm -f "\$out"\n\s+if curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer \$TOKEN" -o "\$out" "\$URL\/health" 2> "\$RUNNER_TEMP\/curl\.err"; then/);
+  assert.ok(health.includes('if [ -f "$out" ]; then head -c 300 "$out"; fi'), "missing body file on pre-response curl error does not fail the step");
+});

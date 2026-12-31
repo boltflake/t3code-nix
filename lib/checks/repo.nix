@@ -70,8 +70,8 @@ let
           pkgs.actionlint
           pkgs.zizmor
           pkgs.util-linux # unshare, for tests/smoke.test.ts
-          pkgs.jq # ci.yml's `tested` script, run by tests/ci.test.ts
-          pkgs.yq-go # the workflows as parsed YAML, for tests/ci.test.ts
+          pkgs.jq # ci.yml's `tested` script, run by tests/ci-workflows.test.ts
+          pkgs.yq-go # the workflows as parsed YAML, for tests/ci-workflows.test.ts
           pkgs.shellcheck # scripts/**/*.sh (actionlint checks only run: steps)
         ];
       }

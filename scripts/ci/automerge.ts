@@ -15,7 +15,7 @@ import { REPO } from "./gh.ts";
 
 /** Actions exercised by ci.yml whose minor/patch Dependabot bumps may merge
  * automatically. Keep in step with `.github/dependabot.yml`'s `tested` group
- * (tests/ci.test.ts checks both). */
+ * (tests/ci-workflows.test.ts checks both). */
 export const ALLOWED_ACTIONS = [
   "actions/checkout",
   "actions/setup-node",

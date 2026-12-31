@@ -1,6 +1,6 @@
 # Dependabot moves the pinned outside actions. Weekly, releases at least 7 days
 # old. Each composite action under .github/actions needs its own entry in
-# `directories` (tests/ci.test.ts checks it). Minor and patch bumps of the four
+# `directories` (tests/ci-workflows.test.ts checks it). Minor and patch bumps of the four
 # actions branch CI exercises (`tested`) are grouped separately so automerge.yml
 # can land them once `tested` passes; major bumps and all other actions
 # (`actions`: cachix/* and the Pages actions) stay in a manual PR — `@dependabot
