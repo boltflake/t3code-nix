@@ -18,6 +18,13 @@ test("held: the resolve job's file lists the open holds", async () => {
   const out = join(tmp, "held.json");
   assert.deepEqual(await writeHeld(out, gh), { held: [{ package: "grok", version: "2" }] });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [{ package: "grok", version: "2" }]);
+  await issues.apply([obs("test-failed", "muse", "3", "d")], gh, now);
+  const result = await writeHeld(out, gh);
+  const held = JSON.parse(readFileSync(out, "utf8")) as { package: string; version: string }[];
+  assert.deepEqual(result.held, held, "writeHeld must return the versions it wrote");
+  assert.deepEqual(held.sort((a, b) => a.package.localeCompare(b.package)), [
+    { package: "grok", version: "2" }, { package: "muse", version: "3" },
+  ], "the resolve job's hold file must keep both versions");
 });
 
 // A candidate repo with a nixpkgs lock, and holds in HELD_JSON.

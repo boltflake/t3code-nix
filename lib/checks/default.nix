@@ -92,6 +92,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
 
   # Preview browser.
   (import ./preview-browser.nix {
+    inherit (pkgs) coreutils;
     inherit
       getent
       lib

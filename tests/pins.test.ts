@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { buildGithubPin, clearVerified, io as ghIo, verifyRelease } from "../scripts/lib/pin-github.ts";
 import { feedEntryFor, parseUpdateFeed } from "../scripts/lib/update-feed.ts";
 import { buildVendorPin, gcsHead, io, prefetch, Skip } from "../scripts/lib/vendors.ts";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Report, resolveT3code, resolveVendor } from "../scripts/update.ts";
@@ -371,6 +372,37 @@ test("github: an unprefixed tag with licenses: [] fetches no license and keeps r
 });
 
 const KIRO = "https://desktop-release.q.us-east-1.amazonaws.com";
+
+test("pin vendor: the CLI writes the exact version requested", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manual-pin-"));
+  try {
+    for (const src of ["scripts", "shared"]) cpSync(join(import.meta.dirname, "..", src), join(dir, src), { recursive: true });
+    mkdirSync(join(dir, "versions"));
+    const manifest = (version: string) => ({
+      version,
+      packages: ["x86_64", "aarch64"].map((arch) => ({
+        os: "linux", download: `${version}/kirocli-${arch}-linux.tar.gz`, sha256: hex("a"),
+      })),
+    });
+    const responses = {
+      [`${KIRO}/1.2.3/manifest.json`]: manifest("1.2.3"),
+      [`${KIRO}/latest/manifest.json`]: manifest("2.0.0"),
+    };
+    writeFileSync(join(dir, "fetch.mjs"), `
+      const responses = ${JSON.stringify(responses)};
+      globalThis.fetch = async (url) => Object.hasOwn(responses, String(url))
+        ? Response.json(responses[String(url)])
+        : new Response("unexpected URL", { status: 404 });
+    `);
+    const run = spawnSync(process.execPath, ["--import", "./fetch.mjs", "scripts/pin.ts", "vendor", "kiro-cli", "1.2.3"],
+      { cwd: dir, encoding: "utf8", timeout: 30_000, env: { HOME: dir, PATH: process.env.PATH } });
+    assert.equal(run.status, 0, `pin vendor failed: ${run.error ?? run.stderr}`);
+    const written = JSON.parse(readFileSync(join(dir, "versions", "kiro-cli.json"), "utf8"));
+    assert.equal(written.version, "1.2.3", "pin vendor must write the requested Kiro version");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("kiro: one manifest entry per architecture", async () => {
   routes[`${KIRO}/latest/manifest.json`] = { version: "1.20.0", packages: [

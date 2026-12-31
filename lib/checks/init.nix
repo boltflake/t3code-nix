@@ -128,6 +128,39 @@
         has 'previewBrowser.enable = true;'
         cmp $work/before $etc/flake.nix
 
+        reset
+        ln -s missing.nix $etc/flake.nix
+        run dangling-flake-link 0
+        has 'exists already'
+        [ "$(readlink $etc/flake.nix)" = missing.nix ] && [ ! -e $etc/flake.nix ] \
+          || { echo "init did not preserve the dangling flake.nix link"; exit 1; }
+
+        reset
+        (
+          # The wrapper prepends its own coreutils to PATH.
+          ln() {
+            echo 'created by another writer' > "$d/flake.nix"
+            command ln "$@"
+          }
+          export -f ln
+          export d
+          run flake-created-before-link 1
+          has "couldn't create $etc/flake.nix"
+          wrote 'created by another writer'
+        )
+
+        reset
+        (
+          # Duplicate the line in a copy of the template the packaged init reads.
+          sed '/^    nixpkgs\.url = /p' "$tpl" > "$work/duplicate.nix"
+          sed "s|^template=.*|template=$work/duplicate.nix|" "$init" > "$work/init-duplicate"
+          chmod +x "$work/init-duplicate"
+          init=$work/init-duplicate
+          run duplicate-template-field 1
+          has 'the template changed shape'
+          clean
+        )
+
         # nixos-unstable, from a channel build's version.
         reset
         echo '26.11pre912345.0123456789ab (Zebra)' > $work/version
@@ -572,5 +605,6 @@
         && !host.programs.t3code.telemetry.enable
         && host.fileSystems."/".device == "/dev/sda1";
       "the whole system evaluates" = lib.hasSuffix ".drv" host.system.build.toplevel.drvPath;
+      "the desktop template leaves the server off" = !host.programs.t3code.server.enable;
     } "";
 }

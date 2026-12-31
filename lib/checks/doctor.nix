@@ -488,6 +488,11 @@
         run ${doctor} trusted-substituters-no-key 1
         has "PROBLEM  binary cache: not set up for the system"
         scenario
+        echo "${cacheUrl} https://cache.nixos.org/" > $work/scenario/system-substituters
+        echo "cache.nixos.org-1:x" > $work/scenario/system-keys
+        run ${doctor} system-substituter-no-key 1
+        has "PROBLEM  binary cache: not set up for the system"
+        scenario
         echo "https://cache.nixos.org/" > $work/scenario/system-substituters
         touch $work/scenario/info-fails
         run ${doctor} info-fails 0
@@ -936,9 +941,11 @@
         has "WARN     server: t3code-server is masked, so it can't start"
         hasnt "there are two t3code-server units"
         rm $work/scenario/home/.config/systemd/user/t3code-server.service $work/scenario/root/etc/systemd/user/t3code-server.service
-        printf 'bad-setting\ninactive\n' > $work/scenario/unit
-        run ${serverForAlice} server-bad-setting 1
-        has "PROBLEM  server: t3code-server's unit couldn't be loaded"
+        for state in bad-setting error; do
+          printf '%s\ninactive\n' "$state" > $work/scenario/unit
+          run ${serverForAlice} "server-load-state-$state" 1
+          has "PROBLEM  server: t3code-server's unit couldn't be loaded"
+        done
         rm $work/scenario/user $work/scenario/uid
 
         # No nix; a nix that fails; no HOME at all.
@@ -1136,6 +1143,11 @@
         run ${hmOff} loaded-nixos-hm-off 0
         has "OK       server: systemd loaded the NixOS module's t3code-server unit (/etc/systemd/user/t3code-server.service, active); programs.t3code-nix.server is off"
         hasnt "still running from before"
+        # A description that only starts like ours belongs to a foreign unit.
+        echo ${lib.escapeShellArg "Description=${packages.doctor.unitDescription} custom"} > $sysu
+        run ${nixosOn} loaded-system-description-prefix 0
+        has "WARN     server: systemd loaded a system-wide (not t3code-nix's) t3code-server unit"
+        hasnt "OK       server: t3code-server is running"
         # The NixOS doctor with its server off and someone else's unit in /etc.
         otherunit $sysu
         run ${nixosOff} loaded-system-nixos-off 0

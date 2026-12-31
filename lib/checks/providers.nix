@@ -32,8 +32,32 @@
         unknownRuntime
         ;
       runtimes = acpRuntimes: (packages.t3.override { inherit acpRuntimes; }).passthru.acpRuntimes;
+      check =
+        tests: script:
+        (conditions "provider-selection" tests script).overrideAttrs {
+          nativeBuildInputs = [ pkgs.nix ];
+        };
+      script = ''
+        # tryEval doesn't expose the exception text, so evaluate the real selection.
+        export HOME=$(mktemp -d)
+        export NIX_STATE_DIR=$HOME/nix-state
+        if nix-instantiate --eval --strict --expr '
+          let
+            selector = import ${../../pkgs/t3code}/select-providers.nix {
+              lib = import ${pkgs.path + "/lib"};
+              available.codex = { name = "codex"; };
+              gone.grok = "upstream removed Grok";
+            };
+          in selector.select { providers = [ "codex" "grok" ]; }
+        ' > selection.log 2>&1; then
+          echo "provider-selection: selecting removed Grok succeeded"
+          exit 1
+        fi
+        grep -qF ${lib.escapeShellArg ''t3code: "grok" isn't a provider of this T3 Code release: upstream removed Grok. The providers are: codex. See the README, "Agent providers".''} selection.log \
+          || { echo "provider-selection: the Grok selection error omitted its removal reason or the available providers"; cat selection.log; exit 1; }
+      '';
     in
-    conditions "provider-selection" {
+    check {
       "ACP runtimes by name, once each, in the order given" =
         runtimes [ ] == [ ]
         &&
@@ -166,7 +190,7 @@
       "nothing near means no suggestion, and the list" =
         !lib.hasInfix "did you mean" (unknown "gemini")
         && lib.hasInfix "antigravity, claudeAgent, codex" (unknown "gemini");
-    } "";
+    } script;
 
   # What the provider wrappers do beyond their updater switches
   # (updater-switches) and guards (update-guards), from their text and by

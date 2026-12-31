@@ -1233,6 +1233,11 @@
         }
         && (unitOf srvDefault).unitConfig.ConditionUser == [ "!@system" ]
         && srvDefault.networking.firewall.allowedTCPPorts == [ ];
+      "LAN mode with openFirewall off leaves all TCP ports closed" =
+        (server {
+          lan = true;
+          openFirewall = false;
+        }).networking.firewall.allowedTCPPorts == [ ];
       "the options reach the unit" =
         envOf srvSet == {
           T3CODE_PORT = "4000";

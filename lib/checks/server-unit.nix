@@ -39,8 +39,20 @@
         ];
       }
       ''
+        [ ${lib.escapeShellArg unit.serviceConfig.WorkingDirectory} = '%h' ] \
+          || { echo "server WorkingDirectory must resolve relative state under the user's home"; exit 1; }
+        [ ${lib.escapeShellArg (toString unit.serviceConfig.TimeoutStartSec)} = infinity ] \
+          || { echo "server TimeoutStartSec must allow a long database backup"; exit 1; }
+        [ ${lib.escapeShellArg unit.serviceConfig.Restart} = always ] \
+          || { echo "server Restart must cover clean exits"; exit 1; }
+        [ ${lib.escapeShellArg unit.serviceConfig.KillMode} = mixed ] \
+          || { echo "server KillMode must let the main process shut down its clients"; exit 1; }
+        backup=${lib.escapeShellArg unit.serviceConfig.ExecStartPre}
+        case "$backup" in
+          /*) ;;
+          *) echo "server ExecStartPre must run the backup without an ignore-failure prefix: $backup"; exit 1 ;;
+        esac
         export HOME=$(mktemp -d)
-        backup=${unit.serviceConfig.ExecStartPre}
         db=$HOME/.t3/userdata/statev2.sqlite
         dir=$HOME/.t3/t3code-nix-backups
         # The build shell has nullglob: a glob that matches nothing is no
@@ -50,7 +62,9 @@
 
         # No database yet: nothing to copy; the version is recorded.
         $backup
-        [ "$(cat $dir/last-version)" = ${version} ] && [ "$(count)" = 0 ]
+        [ "$(cat $dir/last-version)" = ${version} ] \
+          || { echo "backup did not record the initial version before the database existed"; exit 1; }
+        [ "$(count)" = 0 ] || { echo "backup created a copy before the database existed"; exit 1; }
 
         # The same version again: no copy.
         mkdir -p $(dirname $db)
@@ -85,10 +99,18 @@
         kill $holder 2>/dev/null || true; wait $holder 2>/dev/null || true
 
         # A relative T3CODE_HOME is under the working directory, %h, and
-        # `~/` is the home folder.
+        # `~` and `~/` resolve against the home folder.
         mkdir -p $HOME/rel/userdata && cp $db $HOME/rel/userdata/statev2.sqlite
         (cd $HOME && T3CODE_HOME=rel $backup)
         one $HOME/rel/t3code-nix-backups/statev2-unknown-*.sqlite
+        mkdir -p $HOME/userdata $TMPDIR/backup-cwd
+        cp $db $HOME/userdata/statev2.sqlite
+        (cd $TMPDIR/backup-cwd && T3CODE_HOME='~' $backup)
+        set -- $HOME/t3code-nix-backups/statev2-unknown-*.sqlite
+        [ "$#" = 1 ] && [ -f "$1" ] \
+          || { echo "T3CODE_HOME=~ did not create a backup under HOME"; exit 1; }
+        [ "$(sqlite3 "$1" 'select x from t where x = 42')" = 42 ] \
+          || { echo "T3CODE_HOME=~ did not back up the live database row"; exit 1; }
         mkdir -p $HOME/tilde/userdata && cp $db $HOME/tilde/userdata/statev2.sqlite
         (cd / && T3CODE_HOME='~/tilde' $backup)
         one $HOME/tilde/t3code-nix-backups/statev2-unknown-*.sqlite
