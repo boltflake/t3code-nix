@@ -184,6 +184,16 @@ test("workflow: update can post tested and only real cache runs authenticate wit
   assert.equal(cachix?.if, "${{ !inputs.dry_run }}", "the Cachix action must run on real updates and skip dry runs");
 });
 
+test("workflow: the cache job can push without adding its destination as a substituter", () => {
+  const cache = workflow("update.yml").jobs.cache;
+  const cachix = cache.steps.find((s: any) => s.uses?.startsWith("cachix/cachix-action@"));
+  assert.equal(cachix.with.skipAddingSubstituter, true);
+  assert.equal(cachix.with.authToken, "${{ secrets.CACHIX_AUTH_TOKEN }}");
+  assert.equal(cachix.with.skipPush, true);
+  const push = cache.steps.find((s: any) => s.run?.includes("node scripts/ci/cache.ts"));
+  assert.equal(cachix.with.name, push.env.CACHIX_CACHE);
+});
+
 test("workflows: every scheduled workflow is in reconcile's SCHEDULED", () => {
   const scheduled = workflows().filter(([, wf]) => wf?.on?.schedule).map(([f]) => f);
   assert.ok(scheduled.length > 0);
@@ -242,6 +252,44 @@ test("workflows: stale-run bailout, fallback never reopens, and landed.yml dispa
   assert.equal(landed.jobs.dispatch.steps.length, 1);
   assert.ok(!landed.jobs.dispatch.steps[0].uses, "no checkout needed");
   assert.equal(landed.jobs.dispatch.steps[0].run.trim(), 'gh workflow run update.yml --repo "$GITHUB_REPOSITORY" --ref main');
+});
+
+test("workflow: the issues fallback matches the open issue by its metadata key", () => {
+  const step = workflow("update.yml").jobs.issues.steps.find((s: any) => s.name === "Fallback if applying observations failed");
+  assert.equal(step.if, "failure()");
+  const dir = mkdtempSync(join(tmp, "issues-fallback-"));
+  const gh = join(dir, "gh");
+  writeFileSync(gh, String.raw`#!/bin/sh
+set -e
+case "$1 $2" in
+  'issue list')
+    case " $* " in *' --state open '*) ;; *) exit 1 ;; esac
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --jq ]; then printf '%s\n' "$ISSUES" | jq -r "$2"; exit; fi
+      shift
+    done
+    printf '%s\n' "$ISSUES"
+    ;;
+  'issue comment') printf 'comment %s\n' "$3" ;;
+  'issue create') echo create ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+  const run = (issues: { number: number; body: string | null }[], dryRun = false) =>
+    execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], { cwd: dir, timeout: 30_000, encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, RUN_URL: "https://run", DRY_RUN: String(dryRun), ISSUES: JSON.stringify(issues) } }).trim();
+  const key = "update-failed/issues-job/-";
+  const marker = (key: string, detail = "") => `<!-- t3code-nix: ${JSON.stringify({ key, version: null, detail })} -->`;
+  const other = [
+    { number: 1, body: `See ${key}` },
+    { number: 2, body: marker("update-failed/-/-", key) },
+    { number: 3, body: marker(`${key}more`) },
+    { number: 4, body: `<!-- t3code-nix: { invalid ${key} } -->` },
+  ];
+  assert.equal(run([...other, { number: 6, body: marker(key) }]), "comment 6");
+  assert.equal(run([...other, { number: 5, body: null }]), "create");
+  assert.equal(run(other, true), "");
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "dry-run", "fallback.json"), "utf8")), [{ action: "upsert_issue", key }]);
 });
 
 test("update: a release during a run waits for it; the run isn't restarted", () => {
@@ -342,18 +390,32 @@ test("workflows: one queue of real update runs, no separate retry run", () => {
   }
 });
 
+test("workflow: cache observations are downloaded by the upload ID of each system", () => {
+  const jobs = workflow("update.yml").jobs;
+  const upload = jobs.cache.steps.find((s: any) => s.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(upload.id, "obs-artifact");
+  for (const system of SYSTEMS) {
+    const output = `obs-artifact-${system}`;
+    const id = `needs.cache.outputs.${output}`;
+    assert.equal(jobs.cache.outputs[output], `\${{ matrix.system == '${system}' && steps.obs-artifact.outputs.artifact-id || '' }}`);
+    const download = jobs.issues.steps.find((s: any) => s.with?.path === `\${{ runner.temp }}/obs-cache/${system}`);
+    assert.ok(download.uses.startsWith("actions/download-artifact@"));
+    assert.equal(download.if, `${id} != ''`);
+    assert.equal(download.with["artifact-ids"], `\${{ ${id} }}`);
+  }
+  assert.ok(jobs.issues.steps.every((s: any) => !s.with?.pattern));
+});
+
 test("workflow: the issues step reports a cache job that ended early per system, other failures as the run's", () => {
-  const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
-  assert.ok(wf.includes("\n          NEEDS: ${{ toJSON(needs) }}\n"));
-  const step = wf.slice(wf.indexOf("- name: Apply observations\n")).split("\n      - name: ")[0];
-  const script = step.slice(step.indexOf("        run: |\n") + "        run: |\n".length)
-    .split("\n").filter((l) => l.startsWith("          ") || l === "").map((l) => l.slice(10)).join("\n");
+  const step = workflow("update.yml").jobs.issues.steps.find((s: any) => s.name === "Apply observations");
+  assert.equal(step.env.NEEDS, "${{ toJSON(needs) }}");
+  const script = step.run;
   assert.match(script, /node scripts\/ci\/issues\.ts/);
   /** The step run with these job results and cache files: the flags and the
    * observations issues.ts would get. */
   const run = (results: Record<string, string>, cache: Record<string, string> = {}) => {
     const dir = mkdtempSync(join(tmp, "issues-step-"));
-    for (const d of ["bin", "obs", "obs-cache", "dry-run"]) mkdirSync(join(dir, d));
+    for (const d of ["bin", "obs", "obs-cache", "dry-run", ...SYSTEMS.map((s) => `obs-cache/${s}`)]) mkdirSync(join(dir, d));
     for (const [name, text] of Object.entries(cache)) writeFileSync(join(dir, "obs-cache", name), text);
     writeFileSync(join(dir, "bin", "node"), `#!/bin/sh\nprintf '%s\\n' "$@"\n`);
     chmodSync(join(dir, "bin", "node"), 0o755);
@@ -366,13 +428,17 @@ test("workflow: the issues step reports a cache job that ended early per system,
     const seen = issues.readObservations(args.filter((a) => a.endsWith(".json")), () => {});
     return { ok: args.includes("--run-ok"), seen: seen.map((o) => `${o.kind}/${o.channel ?? "-"}`).sort() };
   };
-  const file = (system: string, kind = "cache-ok") => ({ [`observations-cache-${system}.json`]: JSON.stringify({ observations: [obs(kind, null, null, "", system)] }) });
+  const path = (system: string) => `${system}/observations-cache-${system}.json`;
+  const file = (system: string, kind = "cache-ok", channel = system) =>
+    ({ [path(system)]: JSON.stringify({ observations: [obs(kind, null, null, "", channel)] }) });
   const [x86, arm] = SYSTEMS;
   assert.deepEqual(run({}, { ...file(x86), ...file(arm) }), { ok: true, seen: [`cache-ok/${arm}`, `cache-ok/${x86}`] });
   assert.deepEqual(run({ cache: "skipped" }), { ok: true, seen: [] }, "nothing published");
   // Crashed (an empty file) or never started (none): that system's own.
-  assert.deepEqual(run({ cache: "failure" }, { [`observations-cache-${x86}.json`]: "", ...file(arm) }),
+  assert.deepEqual(run({ cache: "failure" }, { [path(x86)]: "", ...file(arm) }),
     { ok: false, seen: [`cache-ok/${arm}`, `update-failed/${x86}`] });
+  assert.deepEqual(run({ cache: "failure" }, { ...file(x86, "cache-ok", arm), ...file(arm, "env-ok") }),
+    { ok: false, seen: [`update-failed/${arm}`, `update-failed/${x86}`] });
   assert.deepEqual(run({ cache: "cancelled" }), { ok: false, seen: [`update-failed/${arm}`, `update-failed/${x86}`] });
   // Both reported, and the job failed after: the run's failure.
   assert.deepEqual(run({ cache: "failure" }, { ...file(x86), ...file(arm) }),
@@ -382,6 +448,11 @@ test("workflow: the issues step reports a cache job that ended early per system,
   }
   assert.deepEqual(run({ resolve: "failure", cache: "failure" }, file(x86)),
     { ok: false, seen: ["update-failed/-", `cache-ok/${x86}`, `update-failed/${arm}`].sort() });
+});
+
+test("workflow: build jobs require the Nix sandbox and disable fallback", () => {
+  const setup = readFileSync(join(workflowDir, "..", "actions", "setup", "action.yml"), "utf8");
+  assert.match(setup, /extra_nix_config: \|\n\s+timeout = \d+\n\s+sandbox = true\n\s+sandbox-fallback = false\n/);
 });
 
 test("workflows: no job that installs Nix downloads the global flake registry", () => {

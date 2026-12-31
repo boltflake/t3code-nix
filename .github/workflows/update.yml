@@ -112,7 +112,8 @@ jobs:
         run: node scripts/ci/held.ts "$RUNNER_TEMP/held.json"
       # For the nixpkgs bump, which update.ts decides after its first pass
       # (with each new T3 Code on the latest channel, and at least weekly): `nix flake
-      # update` and the cache check's evaluation. Nothing is built here.
+      # update` and the cache check's evaluation. Sandbox settings aren't
+      # needed here because nothing is built.
       - if: steps.gate.outputs.current == 'true'
         uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
@@ -670,10 +671,9 @@ jobs:
 
   # Push the allowlisted free packages after checking each matches what the
   # tests built. It builds exactly the published tree (base + final inputs)
-  # from scratch, like every job, so nothing a vendor binary could have
-  # touched reaches Cachix. Vendor code runs only inside the Nix build
-  # sandbox. A dry run records what it would push. Needs the CACHIX_CACHE
-  # variable.
+  # without using our cache as a substituter. Vendor code runs only inside
+  # the Nix build sandbox. A dry run records what it would push. Needs the
+  # CACHIX_CACHE variable.
   cache:
     needs: [resolve, publish]
     if: >-
@@ -687,6 +687,10 @@ jobs:
           - { system: aarch64-linux, runner: ubuntu-26.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    outputs:
+      # Each leg sets only its own output. Actions leaves empty outputs unset.
+      obs-artifact-x86_64-linux: ${{ matrix.system == 'x86_64-linux' && steps.obs-artifact.outputs.artifact-id || '' }}
+      obs-artifact-aarch64-linux: ${{ matrix.system == 'aarch64-linux' && steps.obs-artifact.outputs.artifact-id || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -708,6 +712,7 @@ jobs:
           name: ${{ vars.CACHIX_CACHE }}
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
           skipPush: true
+          skipAddingSubstituter: true
       # The parts' results as the whole suite's (merge-parts.ts).
       - name: The parts' results, merged
         run: node scripts/ci/merge-parts.ts "$RUNNER_TEMP/results"
@@ -731,6 +736,7 @@ jobs:
           node scripts/ci/cache.ts "$RUNNER_TEMP/results/manifest-$SET-${{ matrix.system }}.json" \
             ${{ matrix.system }} > "$RUNNER_TEMP/obs/observations-cache-${{ matrix.system }}.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: obs-artifact
         if: always()
         with:
           name: observations-cache-${{ matrix.system }}
@@ -862,14 +868,19 @@ jobs:
           artifact-ids: ${{ steps.obs.outputs.ids }}
           path: ${{ runner.temp }}/obs
           merge-multiple: true
-      # The cache job is a matrix, whose outputs can't carry one ID per
-      # system: its artifacts are read by name, keeping only the kinds it
-      # makes, so a forged one can't close or hold anything else.
+      # One download per system, so each result stays with the job that made
+      # it. No ID means nothing was uploaded; an artifact that has gone fails
+      # the step, and the fallback below reports it.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.cache.outputs.obs-artifact-x86_64-linux != ''
         with:
-          pattern: observations-cache-*
-          path: ${{ runner.temp }}/obs-cache
-          merge-multiple: true
+          artifact-ids: ${{ needs.cache.outputs.obs-artifact-x86_64-linux }}
+          path: ${{ runner.temp }}/obs-cache/x86_64-linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.cache.outputs.obs-artifact-aarch64-linux != ''
+        with:
+          artifact-ids: ${{ needs.cache.outputs.obs-artifact-aarch64-linux }}
+          path: ${{ runner.temp }}/obs-cache/aarch64-linux
       - uses: ./.github/actions/setup
         with:
           nix: false
@@ -901,18 +912,16 @@ jobs:
             flags+=(--moved)
           fi
           shopt -s nullglob
-          # Numbered names, so a forged file can't replace a trusted one.
-          n=0
-          for f in "$RUNNER_TEMP"/obs-cache/*.json; do
-            n=$((n + 1))
-            # Exactly what cache.ts makes: its kinds, a system as channel,
-            # no version, and our own package names.
-            jq '{observations: [.observations[] | select(
+          for system in x86_64-linux aarch64-linux; do
+            f="$RUNNER_TEMP/obs-cache/$system/observations-cache-$system.json"
+            [ -s "$f" ] || continue
+            # Keep the cache kinds for this system, with no version.
+            jq --arg s "$system" '{observations: [.observations[] | select(
                   (.kind == "cache-ok" or .kind == "nondeterministic" or .kind == "update-failed")
-                  and (.channel == "x86_64-linux" or .channel == "aarch64-linux") and .version == null
+                  and .channel == $s and .version == null
                   and (.detail | type == "string")
                   and (.package == null or (.package | type == "string" and test("^[A-Za-z0-9._+-]+$"))))]}' \
-              "$f" > "$RUNNER_TEMP/obs/cache-filtered-$n.json"
+              "$f" > "$RUNNER_TEMP/obs/cache-filtered-$system.json"
           done
           # A cache job that ended early (setup, a download, the push) left no
           # observation for its system: reported here, in its channel.
@@ -944,12 +953,14 @@ jobs:
         run: |
           key="update-failed/issues-job/-"
           if [ "$DRY_RUN" = true ]; then
+            mkdir -p "$RUNNER_TEMP/dry-run"
             echo "[{\"action\": \"upsert_issue\", \"key\": \"$key\"}]" > "$RUNNER_TEMP/dry-run/fallback.json"
             exit 0
           fi
-          # Only an open issue: closed ones stay closed as history.
-          existing=$(gh issue list --label t3code-nix --state open --limit 100000 --json number,body \
-            --jq "[.[] | select(.body | contains(\"$key\"))][0].number // empty")
+          # Parse the marker here so this still works if issues.ts failed.
+          open=$(gh issue list --label t3code-nix --state open --limit 100000 --json number,body)
+          existing=$(jq -r --arg key "$key" 'first(.[] | select(.body // "" |
+            capture("<!-- t3code-nix: (?<json>\\{.*?\\}) -->"; "m") | .json | fromjson? | .key? == $key) | .number) // empty' <<< "$open")
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "The issues job failed again: $RUN_URL"
           else

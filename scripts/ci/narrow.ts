@@ -360,9 +360,10 @@ export function verdict(inputs: Input[], dir: string, set: string, names: string
   const sets = load(dir, trusted);
   const chosen = inputs.filter((i) => names.includes(i.name));
   const treeFiles = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith(`tree-${set}-`) && f.endsWith(".txt")) : [];
-  const trees = new Set(treeFiles.map((f) => readFileSync(join(dir, f), "utf8").trim()));
+  const trees = new Set(treeFiles.map((f) => readFileSync(join(dir, f), "utf8").replace(/\n$/, "")));
+  const invalidTree = [...trees].some((t) => t.length !== 40 || !HASH.test(t));
   const st = loadStable(dir);
-  const tree = trees.size === 1 ? [...trees][0] : null;
+  const tree = trees.size === 1 && !invalidTree ? [...trees][0] : null;
   // A stable result counts for this set only if it tested this tree.
   const files = st.get(set);
   for (const [sys, f] of files ?? []) if (f.tree !== tree) files!.delete(sys);
@@ -370,10 +371,12 @@ export function verdict(inputs: Input[], dir: string, set: string, names: string
   // Less what main's stable group fails too (the workflow gives the final
   // main's result from the narrowing).
   const stableGroup = ownStable(st, set);
-  const defaultOk = passed(sets, set) && trees.size === 1 && treeFiles.length === SYSTEMS.length;
+  const defaultOk = passed(sets, set) && tree !== null && treeFiles.length === SYSTEMS.length;
   const ok = defaultOk && (!stableBump || stableGroup.state === "pass");
   const observations: Observation[] = [...stableEvidence(st, set)];
-  if (defaultOk && !ok) {
+  if (invalidTree) {
+    observations.push(obs("update-failed", null, null, `${set} can't be published: a tree file has an invalid Git tree ID`));
+  } else if (defaultOk && !ok) {
     // A flaky stable check in the final: nothing this run, the next retries.
     observations.push(obs("update-failed", null, null,
       `${set} can't be published: it has ${STABLE_PIN}, whose NixOS-stable checks ${stableGroup.state === "fail" ? `failed: ${cut(stableGroup.failed)}` : "have no complete result"}`));
