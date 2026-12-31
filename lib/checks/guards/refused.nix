@@ -67,6 +67,21 @@ let
     [
       packages.codex
       "codex"
+      "app-server --mcp-launch-cwd dev /bin/tool /tmp daemon update --from-cli --yes"
+    ]
+    [
+      packages.codex
+      "codex"
+      "app-server --plugin-mcp-launch-cwd sample@market dev /tmp daemon update --from-cli --yes"
+    ]
+    [
+      packages.codex
+      "codex"
+      "app-server --forced-login-method api daemon update --from-cli --yes"
+    ]
+    [
+      packages.codex
+      "codex"
       "-c x=y app-server daemon bootstrap"
     ]
     [
@@ -834,6 +849,41 @@ let
       packages.pi
       "pi"
       "update -a"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir profile update"
+    ]
+    [
+      packages.pi
+      "pi"
+      "update --agent-dir profile"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir 'first profile' update --agent-dir 'second profile'"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir profile update --self"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir profile update --all"
+    ]
+    [
+      packages.pi
+      "pi"
+      "update --agent-dir profile --force"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir --help update"
     ]
     [
       packages.t3

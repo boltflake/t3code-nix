@@ -317,9 +317,9 @@ refused and allowed commands still run.
   `refuseT3` (or `t3ConnectRefused` under `connect`).
 - **`codex` (`refuseCodex`):** `codexRefused`, `codexAllowed`,
   `codexShortFlags`, `codexHiddenCommands`, `codexValueOptions`,
-  `codexMultiOptions`, and `codexCommands`. Commands under `app-server
-  daemon` and `remote-control` are refused by default until listed in
-  `codexAllowed`.
+  `codexMultiOptions`, `codexTripleOptions`, and `codexCommands`. Commands
+  under `app-server daemon` and `remote-control` are refused by default
+  until listed in `codexAllowed`.
 - **Other providers (`refuse`):** `providerRefused`, `providerHelp`,
   `providerCommands`, and `refusedOptions`. The guard lets a line starting
   with a listed command in `providerCommands` through whatever follows

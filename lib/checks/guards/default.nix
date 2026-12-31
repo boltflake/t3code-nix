@@ -36,10 +36,9 @@ let
       ;
   };
 
-  # Every refused command with `--help` or `-h` right after it: passed,
-  # and it prints its help, or for agy's `-h` a usage error (not just an
-  # absent refusal, since an update that ran would only fail here for want
-  # of a network). codex's and t3's guards take help anywhere; a few forms.
+  # Every refused command with `--help` or `-h` right after it prints help.
+  # Check the output too, since an update here could fail for want of a
+  # network. codex's and t3's guards take help anywhere; a few forms.
   helpOnly =
     presentRows [
       [
@@ -71,6 +70,21 @@ let
         packages.opencode
         "opencode"
         "--log-level debug upgrade --help"
+      ]
+      [
+        packages.opencode
+        "opencode"
+        "login update --standalone --help"
+      ]
+      [
+        packages.pi
+        "pi"
+        "--agent-dir profile update --help"
+      ]
+      [
+        packages.pi
+        "pi"
+        "update --agent-dir --force --help"
       ]
       [
         packages.codex
@@ -289,6 +303,7 @@ let
     let
       names = [
         "arg"
+        "args"
         "at"
         "c"
         "cmd"

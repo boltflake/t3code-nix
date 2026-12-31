@@ -195,9 +195,6 @@ let
       "credits"
       "doctor"
       "help"
-      "hook"
-      # `hooks` is a hidden alias of `hook` (not in `fx --help`).
-      "hooks"
       "issue"
       "login"
       "logout"
@@ -206,9 +203,9 @@ let
       "permissions"
       "pr"
       "provider"
+      "replay"
       "session"
       "sessions"
-      "setup"
       "slack"
       "status"
       "teams"
@@ -299,6 +296,8 @@ let
       "api"
       "auth"
       "debug"
+      # Hidden alias of `auth login`.
+      "login"
       "machine"
       "mcp"
       "mini"
@@ -372,7 +371,7 @@ let
         "--version"
         "-version"
       ];
-      # Go's flag package takes -help as well as --help; -h is an error.
+      # `update` and `install` also print help for -help.
       after = [ "-help" ];
     };
     "claude-code".version = [
@@ -467,9 +466,9 @@ let
   # codex's command line as clap parses it, for refuseCodex. The options
   # that take a separate value, at the top level and under `app-server`,
   # `app-server daemon` and `remote-control` (the levels the guard reads);
-  # those that take several (`-i a.png b.png`, until the next option); and
-  # the top-level commands and their aliases. Kept by hand when a release is
-  # read; no check compares them.
+  # those that take several (`-i a.png b.png`, until the next option);
+  # those that take exactly three; and the top-level commands and aliases.
+  # Kept by hand when a release is read; no check compares them.
   codexValueOptions = [
     "-C"
     "-a"
@@ -486,6 +485,7 @@ let
     "--disable"
     "--enable"
     "--env"
+    "--forced-login-method"
     "--listen"
     "--local-provider"
     "--log-dir"
@@ -506,6 +506,10 @@ let
   codexMultiOptions = [
     "-i"
     "--image"
+  ];
+  codexTripleOptions = [
+    "--mcp-launch-cwd"
+    "--plugin-mcp-launch-cwd"
   ];
   codexCommands = [
     "agents"
@@ -560,6 +564,7 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
     t3BooleanWords
     codexValueOptions
     codexMultiOptions
+    codexTripleOptions
     codexCommands
     codexRefused
     codexAllowed
@@ -684,7 +689,9 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
     in
     run ''
       path= skip= multi= help=
-      for arg in "$@"; do
+      while [ "$#" -gt 0 ]; do
+        arg=$1
+        shift
         if [ -n "$skip" ]; then skip=; continue; fi
         case "$arg" in
           --) break ;;
@@ -700,6 +707,14 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
             continue ;;
           ${alt codexValueOptions}) skip=1 multi=; continue ;;
           ${alt codexMultiOptions}) skip=1 multi=1; continue ;;
+          ${alt codexTripleOptions})
+            multi=
+            # Clap takes three separate values. A lone - can be a value.
+            if [ "$path" = app-server ] && [ "$#" -ge 3 ] &&
+              [[ "$1" != -?* && "$2" != -?* && "$3" != -?* ]]; then
+              shift 3
+            fi
+            continue ;;
           -*) multi=; continue ;;
         esac
         [ -z "$multi" ] || continue
@@ -726,6 +741,18 @@ assert lib.intersectLists t3ConnectSubcommands t3ConnectRefused == [ ];
   # `--all` anywhere after it. `pi update --extensions` (or `--models`, or a
   # named package source) still runs, and so does `pi update --help`.
   refusePiSelfUpdate = run ''
+    # pi takes out --agent-dir DIR pairs before dispatch. This subshell
+    # leaves the original arguments in place for pi, including bad pairs.
+    args=()
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --agent-dir) [ -n "''${2-}" ] || exit 0; shift 2 ;;
+        --) break ;;
+        *) args+=("$1"); shift ;;
+      esac
+    done
+    set -- "''${args[@]}" "$@"
+
     # pi reads a command only from its first argument (`pi --offline update`
     # is a prompt).
     sub=''${1-}
