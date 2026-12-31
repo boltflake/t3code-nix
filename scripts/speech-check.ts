@@ -1,4 +1,4 @@
-// Dictation, in the Nix sandbox (lib/checks.nix): t3code's speech worker
+// Dictation, in the Nix sandbox (lib/checks/speech.nix): t3code's speech worker
 // starts, and the packaged transcribe-cpp transcribes speech on the CPU.
 //
 //   node speech-check.ts worker T3_EXECUTABLE

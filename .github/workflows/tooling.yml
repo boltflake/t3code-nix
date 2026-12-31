@@ -41,7 +41,7 @@ jobs:
         run: |
           [ -e .github/actionlint.yaml ] || exit 0
           : > "$RUNNER_TEMP/empty.yaml"
-          # The workflows the unit check lints (lib/checks.nix).
+          # The workflows the unit check lints (lib/checks/repo.nix).
           mapfile -t workflows < <(find .github/workflows -name '*.yml' -o -name '*.yaml')
           out="$RUNNER_TEMP/probe.out" code=0
           nix run --inputs-from . nixpkgs#actionlint -- -config-file "$RUNNER_TEMP/empty.yaml" -shellcheck= "${workflows[@]}" > "$out" 2>&1 || code=$?

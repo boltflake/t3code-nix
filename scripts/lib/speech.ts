@@ -1,4 +1,4 @@
-// The speech model the dictation checks transcribe with (lib/checks.nix,
+// The speech model the dictation checks transcribe with (lib/checks/speech.nix,
 // speech-smoke): whisper-tiny.en, 45 MB, from t3code's own model catalog at
 // the release's commit (apps/server/src/speech/catalog.json). The catalog is
 // compiled into the CLI and app.asar, so speech-model-pin can check the

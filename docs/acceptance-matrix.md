@@ -134,7 +134,7 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
   It also puts nixpkgs' bubblewrap first on `PATH`. `codex-layout` checks
   the package against the vendor's archive: every file as shipped except
   `rg` (nixpkgs') and the patched voice runtime (see the check in
-  `lib/checks.nix`).
+  `lib/checks/providers.nix`).
 
   Known gap ([openai/codex#41188](https://github.com/openai/codex/issues/41188)):
   the TUI's `/daemon` menu runs the vendor binary's own `app-server daemon

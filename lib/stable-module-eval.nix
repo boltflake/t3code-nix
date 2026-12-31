@@ -83,7 +83,7 @@ let
     channel = "nightly";
   };
   # The module's default CLI: set.t3's own, unless the two stable pins differ
-  # in a driver gone-providers.nix lists (matching latestCli in lib/checks.nix).
+  # in a driver gone-providers.nix lists (matching latestCli in lib/checks/module-eval.nix).
   stableCli = set.t3.override { inherit (set.t3code) providers; };
   tests = {
     "nixpkgs = stable installs the stable set's app and CLI" =

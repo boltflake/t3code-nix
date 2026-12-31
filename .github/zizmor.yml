@@ -1,4 +1,4 @@
-# zizmor's settings for the unit check (lib/checks.nix), which runs it offline
+# zizmor's settings for the unit check (lib/checks/repo.nix), which runs it offline
 # on every workflow and composite action. Findings we accept are ignored where
 # they occur, with the reason next to them.
 rules:

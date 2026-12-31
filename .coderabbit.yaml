@@ -22,7 +22,7 @@ reviews:
     - path: ".github/**"
       instructions: >-
         Outside actions are pinned to a full commit SHA with the tag in a
-        comment. The unit check (lib/checks.nix) runs actionlint on every
+        comment. The unit check (lib/checks/repo.nix) runs actionlint on every
         workflow (not the composite actions) and zizmor on every workflow and
         composite action; accepted zizmor findings are ignored where they
         occur, with the reason beside them.

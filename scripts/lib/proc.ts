@@ -1,5 +1,5 @@
 // Processes, process groups and the other chores the smoke tests share.
-// Only Node built-ins: lib/checks.nix copies just this file next to
+// Only Node built-ins: lib/checks/ copies just this file next to
 // t3-smoke.ts and acp-check.ts.
 import { spawn, spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, closeSync, constants as fsConstants, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
