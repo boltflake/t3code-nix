@@ -107,6 +107,21 @@ test("compare: a missing build hook", async () => {
   assert.deepEqual(v.missing, ["x: auto-patchelf-hook"]);
 });
 
+test("compare: a cached x86_64 build does not hide an aarch64 cache miss", async () => {
+  const g = new Graph();
+  const oldHook = g.add("old-arm-hook");
+  const armHook = g.add("arm-hook");
+  const x86 = g.add("tool-x86");
+  const base = g.add("tool-arm", [[oldHook, ["out"]]]);
+  const next = g.add("tool-arm", [[armHook, ["out"]]]);
+  const v = await compare(
+    { "x86_64-linux": [x86.path], "aarch64-linux": [base.path] },
+    { "x86_64-linux": [x86.path], "aarch64-linux": [next.path] },
+    g.show, cache(new Set(outs(x86, oldHook))),
+  );
+  assert.deepEqual(v, { missing: ["aarch64-linux: arm-hook"], unknown: [] }, "compare must report the missing aarch64 build hook");
+});
+
 test("compare: a same-name rebuild (cached at the baseline, not at the new revision)", async () => {
   const { g, base, next, before, after } = bump();
   const v = await compare({ x: [base.path] }, { x: [next.path] }, g.show, cache(new Set(outs(...Object.values(before), after.hook, after.gcc))));

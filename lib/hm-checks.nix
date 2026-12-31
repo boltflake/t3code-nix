@@ -205,6 +205,10 @@ let
     server.enable = true;
   };
   serverOnly = ours { server.enable = true; };
+  serverCodex = ours {
+    server.enable = true;
+    providers = [ "codex" ];
+  };
   picked = ours {
     enable = true;
     providers = [ "codex" ];
@@ -546,6 +550,25 @@ let
         };
       };
     };
+    tailscale-port = paired {
+      server = {
+        enable = true;
+        tailscaleServe = {
+          enable = true;
+          port = 8443;
+        };
+      };
+      nixos = {
+        services.tailscale.enable = true;
+        programs.t3code.server = {
+          enable = true;
+          tailscaleServe = {
+            enable = true;
+            port = 8443;
+          };
+        };
+      };
+    };
   };
 
   # A profile's store path, or null when it doesn't evaluate.
@@ -593,6 +616,7 @@ in
         "the server alone installs its t3 at high priority, and no app" =
           map (p: p.meta.priority or 5) (installed serverOnly "t3") == [ (-10) ]
           && installed serverOnly "t3code" == [ ];
+        "a server-only user gets the selected Codex provider on PATH" = has serverCodex packages.codex;
         "the overlay's t3code: the app with its CLI, and the module's t3 at high priority" =
           has appCli overlayAllowed.t3code
           && map (p: p.meta.priority or 5) (installed appCli "t3") == [ (-10) ];
@@ -1095,8 +1119,8 @@ in
         ''
           # Not the variables NixOS gives every unit (systemd.globalEnvironment).
           lines() { grep -E '^(ExecStart|ExecStartPre|Environment|EnvironmentFile)=' "$1" | grep -vE '^Environment="(LOCALE_ARCHIVE|TZDIR)=' | sort; }
-          [ -s ${p.nixosUnit} ] && [ -n ${lib.escapeShellArg (toString p.homeUnit)} ] \
-            || { echo "${name}: a unit didn't evaluate"; exit 1; }
+          [ -s "${p.nixosUnit}" ] || { echo "${name}: NixOS unit is missing or empty"; exit 1; }
+          [ -s "${p.homeUnit}" ] || { echo "${name}: Home Manager unit is missing or empty"; exit 1; }
           if ! diff <(lines ${p.nixosUnit}) <(lines ${p.homeUnit}); then
             echo "${name}: the units differ"; exit 1
           fi
@@ -1110,6 +1134,12 @@ in
           # Its environmentFile is in both, not left out of both.
           for u in ${p.nixosUnit} ${p.homeUnit}; do
             grep -q '^EnvironmentFile=' $u || { echo "${name}: $u has no EnvironmentFile line"; exit 1; }
+          done
+        ''
+        + lib.optionalString (name == "tailscale-port") ''
+          for u in ${p.nixosUnit} ${p.homeUnit}; do
+            grep -qxF 'Environment="T3CODE_TAILSCALE_SERVE_PORT=8443"' "$u" \
+              || { echo "Tailscale unit $u does not use the configured Serve port 8443"; exit 1; }
           done
         ''
         + ''

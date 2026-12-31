@@ -52,6 +52,15 @@ test("the default suite: a part without a result leaves the suite without one (i
   assert.match(logged[0], /no result from rest2/);
 });
 
+test("the default suite: a missing cache manifest still yields a result and tree", () => {
+  testParts();
+  rmSync(join(dir, `manifest-candidate-${SYS}-rest2.json`));
+  assert.doesNotThrow(() => merge(dir, quiet), "merge must accept result parts without every cache manifest");
+  assert.equal(read(`candidate-${SYS}.json`).passed, true, "merge must write the passing suite result");
+  assert.equal(readFileSync(join(dir, `tree-candidate-${SYS}.txt`), "utf8").trim(), TREE, "merge must write the tested tree");
+  assert.ok(!existsSync(join(dir, `manifest-candidate-${SYS}.json`)), "merge must omit the incomplete manifest");
+});
+
 test("a whole file already there (narrowing's, unparted) is left alone", () => {
   put(`main-${SYS}.json`, { set: "main", system: SYS, passed: true, failed: [] });
   assert.deepEqual(merge(dir, quiet), []);

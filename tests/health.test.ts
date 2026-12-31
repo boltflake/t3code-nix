@@ -68,6 +68,8 @@ test("health: a version seen over an hour ago and not on main is update-lag", ()
   // (an older reading). Long after, a waiting run alone is a stuck queue.
   assert.deepEqual(lagging([run(at(1000), "queued"), run(at(LAG_MS * 2), "done", at(HANDOVER_MS - 60_000))]), []);
   assert.deepEqual(lagging([run(at(1000), "queued"), run(at(LAG_MS * 2), "done", at(HANDOVER_MS + 60_000))]).length, 3);
+  assert.ok(lagging([run(at(1000), "queued"), run(at(LAG_MS * 2), "done", at(30 * 60_000))]).includes("update-lag:codex"),
+    "a run still queued 30 minutes after the previous completion must not hide Codex lag");
   // A waiting run just replaced by a newer dispatch isn't a handover: the
   // watcher's dispatches would otherwise hide a stuck queue.
   assert.deepEqual(lagging([run(at(1000), "queued"), run(at(LAG_MS * 2), "cancelled", at(60_000))]).length, 3);

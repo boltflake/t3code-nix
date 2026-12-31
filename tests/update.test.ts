@@ -417,7 +417,7 @@ test("update: held versions are resolved again, downloads included, only when no
   // kiro-cli and grok against a faked network; versions above the pinned ones.
   const KIRO = "https://desktop-release.q.us-east-1.amazonaws.com", GROK = "https://storage.googleapis.com/grok-build-public-artifacts/cli";
   const real = { fetch: globalThis.fetch, log: console.log, sleep: timing.sleep, prefetch: io.prefetch, locks: u.locks.read };
-  const run = async (holds: string[], lock = { head: null as string | null, work: null as string | null }) => {
+  const run = async (holds: string[], lock = { head: null as string | null, work: null as string | null }, source = "flag") => {
     const heldFile = join(dir, "held.json");
     writeFileSync(heldFile, JSON.stringify(holds.map((p) => ({ package: p, version: "99.0.0" }))));
     const prefetched: string[] = [];
@@ -438,9 +438,14 @@ test("update: held versions are resolved again, downloads included, only when no
     console.log = (s: string) => { out += s; };
     timing.sleep = async () => {};
     clearFetched();
+    const oldHeld = process.env.HELD_JSON;
+    if (source === "env") process.env.HELD_JSON = heldFile;
     try {
-      assert.equal(await u.main(["--only", "kiro-cli,grok", "--held", heldFile]), 0);
+      const args = ["--only", "kiro-cli,grok"];
+      if (source === "flag") args.push("--held", heldFile);
+      assert.equal(await u.main(args), 0, "the updater resolves both packages with the hold file");
     } finally {
+      if (oldHeld === undefined) delete process.env.HELD_JSON; else process.env.HELD_JSON = oldHeld;
       Object.assign(globalThis, { fetch: real.fetch });
       console.log = real.log;
       timing.sleep = real.sleep;
@@ -464,6 +469,8 @@ test("update: held versions are resolved again, downloads included, only when no
   // kiro-cli is new: no second pass, grok stays held and isn't downloaded.
   const one = await run(["grok"]);
   assert.deepEqual([one.changed, one.held, one.grok], [["kiro-cli"], ["grok"], []]);
+  const fromEnv = await run(["grok"], undefined, "env");
+  assert.deepEqual(fromEnv, one, "HELD_JSON alone must keep Grok held and skip its downloads");
   // A new nixpkgs revision is something new too.
   const lock = (rev: string) => JSON.stringify({ nodes: { nixpkgs: { locked: { rev } } } });
   const bumped = await run(["kiro-cli", "grok"], { head: lock("a"), work: lock("b") });

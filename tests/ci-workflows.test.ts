@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { UPDATE_JOBS } from "../scripts/ci/gh.ts";
 import { BRANCH_ONLY, checkNames } from "../scripts/ci/test.ts";
 import * as issues from "../scripts/ci/issues.ts";
@@ -126,24 +126,63 @@ test("dependabot: one entry and two groups (tested allowlist + manual catch-all)
 
 // Each workflow as parsed YAML (yq, in the unit check's inputs), so a test
 // reads its jobs and steps however they're written.
-function workflows(): [string, any][] {
-  const dir = join(import.meta.dirname, "..", ".github", "workflows");
-  const files = readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).sort();
-  assert.ok(files.length > 0, "workflows found");
-  return files.map((f) => {
-    let json: string;
-    try {
-      json = execFileSync("yq", ["-o=json", ".", join(dir, f)], { encoding: "utf8" });
-    } catch (e: any) {
-      throw new Error(`yq couldn't read ${f} (the unit check has it): ${e.message}`);
-    }
-    try {
-      return [f, JSON.parse(json)];
-    } catch (e: any) {
-      throw new Error(`${f}: not one YAML document: ${e.message}`);
-    }
-  });
+const workflowDir = join(import.meta.dirname, "..", ".github", "workflows");
+function workflow(file: string) {
+  let json: string;
+  try {
+    json = execFileSync("yq", ["-o=json", ".", join(workflowDir, file)], { encoding: "utf8" });
+  } catch (e: any) {
+    throw new Error(`yq couldn't read ${file} (the unit check has it): ${e.message}`);
+  }
+  try {
+    return JSON.parse(json);
+  } catch (e: any) {
+    throw new Error(`${file}: not one YAML document: ${e.message}`);
+  }
 }
+
+function workflows(): [string, any][] {
+  const files = readdirSync(workflowDir).filter((f) => /\.ya?ml$/.test(f)).sort();
+  assert.ok(files.length > 0, "workflows found");
+  return files.map((f) => [f, workflow(f)]);
+}
+
+test("workflow: the one-commit gate accepts exactly one commit above main", () => {
+  const step = workflow("ci.yml").jobs["one-commit"].steps.find((s: any) => s.name === "Exactly one commit on top of main");
+  assert.equal(typeof step?.run, "string", "ci.yml is missing the one-commit gate script");
+  const dir = mkdtempSync(join(tmpdir(), "one-commit-"));
+  try {
+    writeFileSync(join(dir, "git"), `#!/bin/sh
+case "$*" in
+  "rev-list --count origin/main..HEAD") echo "$AHEAD" ;;
+  "merge-base origin/main HEAD" | "rev-parse origin/main") echo base ;;
+  *) echo "unexpected git arguments: $*" >&2; exit 2 ;;
+esac
+`, { mode: 0o755 });
+    const counts = [0, 1, 2];
+    const results = counts.map((count) => {
+      const run = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", step.run], {
+        cwd: dir, env: { PATH: `${dir}:${process.env.PATH}`, HOME: dir, AHEAD: String(count) },
+        encoding: "utf8", timeout: 30_000,
+      });
+      assert.ifError(run.error);
+      return run;
+    });
+    assert.deepEqual(results.map((r) => r.status), [1, 0, 1], "one-commit gate must refuse 0 and 2 commits and accept 1");
+    for (const [index, count] of counts.entries()) {
+      if (count !== 1) assert.ok(results[index].stdout.includes(`squash to one commit (found ${count})`), `one-commit gate did not explain its refusal of ${count} commits`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("workflow: update can post tested and only real cache runs authenticate with Cachix", () => {
+  const jobs = workflow("update.yml").jobs;
+  assert.equal(jobs.publish.permissions?.statuses, "write", "update.yml's publish job needs statuses: write to post tested");
+  const cachix = jobs.cache.steps.find((s: any) => s.uses?.startsWith("cachix/cachix-action@"));
+  assert.equal(cachix?.if, "${{ !inputs.dry_run }}", "the Cachix action must run on real updates and skip dry runs");
+});
 
 test("workflows: every scheduled workflow is in reconcile's SCHEDULED", () => {
   const scheduled = workflows().filter(([, wf]) => wf?.on?.schedule).map(([f]) => f);
@@ -437,17 +476,23 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
   assert.match(tested, /\n    needs: \[one-commit, test, stable\]\n/);
   // The posting step runs whatever happened, with each job's result and the
   // download's outcome (a tolerated download failure is `failure` there).
-  const post = tested.slice(tested.indexOf("- name: Post `tested`")).split("        run: |\n")[0];
-  assert.match(post, /^- name: Post `tested` if the suite passed on both systems\n\s+if: always\(\)\n/);
-  for (const line of ["ONE_COMMIT: ${{ needs.one-commit.result }}", "TEST: ${{ needs.test.result }}",
-    "STABLE: ${{ needs.stable.result }}", "DOWNLOAD: ${{ steps.download.outcome }}"]) assert.ok(post.includes(`\n          ${line}\n`), line);
+  const job = workflow("ci.yml").jobs.tested;
+  assert.equal(job.permissions?.statuses, "write", "ci.yml's tested job needs statuses: write to post tested");
+  const post = job.steps.find((s: any) => s.name === "Post `tested` if the suite passed on both systems");
+  assert.ok(post, "ci.yml is missing the tested status step");
+  assert.equal(post.if, "always()");
+  assert.equal(post["continue-on-error"], undefined, "a failed tested status step must fail the job");
+  for (const [key, expr] of Object.entries({
+    ONE_COMMIT: "${{ needs.one-commit.result }}", TEST: "${{ needs.test.result }}",
+    STABLE: "${{ needs.stable.result }}", DOWNLOAD: "${{ steps.download.outcome }}",
+  })) assert.equal(post.env[key], expr, `the tested step reads ${key}`);
   assert.match(tested, /\[ "\$TEST" = success \] && \[ "\$STABLE" = success \]/);
   assert.match(tested, /\n    if: always\(\)\n/);
   assert.match(tested, /pattern: results-\*\n\s+path: results\n\s+merge-multiple: true\n/);
 
   // The status script itself, run with each job's result and the files.
-  const script = tested.slice(tested.indexOf("        run: |\n", tested.indexOf("- name: Post `tested`")) + "        run: |\n".length)
-    .split("\n").filter((l) => l.startsWith("          ") || l === "").map((l) => l.slice(10)).join("\n");
+  const script = post.run;
+  assert.equal(typeof script, "string", "ci.yml is missing the tested status script");
   assert.match(script, /gh api -X POST/);
   const posted = (env: Record<string, string>, files: Record<string, unknown>) => {
     const dir = mkdtempSync(join(tmpdir(), "tested-"));
@@ -455,14 +500,14 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
       mkdirSync(join(dir, "results")); mkdirSync(join(dir, "bin"));
       for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, "results", name), typeof body === "string" ? body : JSON.stringify(body));
       // Run in the fixture folder, so nothing in the shell code names its path.
-      writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > posted\n`);
+      writeFileSync(join(dir, "bin", "gh"), `#!/bin/sh\nprintf '%s\\n' "$@" > posted\nexit "\${GH_EXIT:-0}"\n`);
       chmodSync(join(dir, "bin", "gh"), 0o755);
       let code = 0;
       try {
         // No profile or bashrc, so the machine running the tests can't change
         // what the script sees (a bash given a pipe for stdin may read the
         // user's bashrc otherwise).
-        execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { cwd: dir, stdio: "pipe",
+        execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { cwd: dir, stdio: "pipe", timeout: 30_000,
           env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", SHA: "abc", URL: "u", GH_TOKEN: "t",
             ONE_COMMIT: "success", TEST: "success", STABLE: "success", DOWNLOAD: "success", ...env } });
       } catch (e: any) { code = e.status; }
@@ -479,6 +524,8 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
   }
   const without = (name: string) => Object.fromEntries(Object.entries(good).filter(([k]) => k !== name));
   assert.deepEqual(posted({}, good), { code: 0, state: "success" });
+  assert.deepEqual(posted({ GH_EXIT: "23" }, good), { code: 23, state: "success" },
+    "the tested job must fail when posting its successful status fails");
   const failing: Record<string, string>[] = [{ STABLE: "failure" }, { STABLE: "cancelled" }, { TEST: "failure" }, { ONE_COMMIT: "failure" }, { DOWNLOAD: "failure" }];
   for (const env of failing)
     assert.deepEqual(posted(env, good), { code: 1, state: "failure" }, JSON.stringify(env));

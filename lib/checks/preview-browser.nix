@@ -1,5 +1,6 @@
 # Checks the preview browser's release pins, data link and opt-in wiring.
 {
+  coreutils,
   getent,
   lib,
   packages,
@@ -107,6 +108,34 @@
     before=$(stat -c %i $d)
     T3CODE_HOME=$TMPDIR/dl link 1 $target p 1
     [ "$(stat -c %i $d)" = "$before" ] || { echo "FAIL: relinked a correct link"; exit 1; }
+
+    ln -sfn "$TMPDIR/cwd" "$d"
+    T3CODE_HOME=$TMPDIR/dl link 1 $target p 1
+    [ -z "$(find "$(dirname "$d")" -maxdepth 1 -name '1.link-*')" ] \
+      || { echo "FAIL: stale link replacement left a temporary link"; exit 1; }
+    expect $TMPDIR/dl "did not replace a link to the wrong browser"
+
+    rm "$d"
+    mkdir "$d"
+    echo 'old browser' > "$d/chrome-headless-shell"
+    (
+      # Swap only the move command. Moving the download aside and restoring
+      # it still use the real mv.
+      move() {
+        case "$3" in
+          "$d".link-*) touch "$TMPDIR/final-move-failed"; return 1 ;;
+        esac
+        ${coreutils}/bin/mv "$@"
+      }
+      . <(sed 's|${coreutils}/bin/mv|move|g' ${packages.t3.passthru.linkPreviewBrowser})
+      if T3CODE_HOME=$TMPDIR/dl link 1 $target p 1; then
+        echo "FAIL: installing the browser succeeded after its final move failed"
+        exit 1
+      fi
+      [ -f "$TMPDIR/final-move-failed" ] || { echo "FAIL: the fixture did not reach the final move"; exit 1; }
+      [ "$(cat "$d/chrome-headless-shell")" = 'old browser' ] \
+        || { echo "FAIL: the old browser was not restored after the final move failed"; exit 1; }
+    )
     echo "preview-browser-link: all cases pass"
     touch $out
   '';
