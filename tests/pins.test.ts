@@ -2,7 +2,8 @@
 // Run: node --test tests/*.test.ts
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { buildGithubPin } from "../scripts/lib/pin-github.ts";
+import { buildGithubPin, clearVerified, io as ghIo, verifyRelease } from "../scripts/lib/pin-github.ts";
+import { feedEntryFor, parseUpdateFeed } from "../scripts/lib/update-feed.ts";
 import { buildVendorPin, gcsHead, io, prefetch, Skip } from "../scripts/lib/vendors.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,11 +15,13 @@ import { clearFetched, releaseNotes, settleReleased, sha256Hex, sri, timing, typ
 
 const realFetch = globalThis.fetch;
 const realPrefetch = io.prefetch;
+const realGh = ghIo.gh;
 const realSleep = timing.sleep;
 let routes: Record<string, string | object | [number, string, Record<string, string>?]> = {};
 let fetched: string[] = [];
 let heads: string[] = [];
 let prefetched: string[] = [];
+let ghCalls: string[][] = [];
 // Requests that must run together: each waits for the rest of its group. One
 // that waits in vain (they were made one after another) is noted in `alone`
 // and goes on.
@@ -44,10 +47,16 @@ beforeEach(() => {
   fetched = [];
   heads = [];
   prefetched = [];
+  ghCalls = [];
   groups = [];
   alone = [];
   clearFetched();
+  clearVerified();
   timing.sleep = async () => {};
+  ghIo.gh = async (args: string[]) => {
+    ghCalls.push(args);
+    throw new Error(`unexpected gh call in test: ${args.join(" ")}`);
+  };
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     fetched.push(String(url));
     if (init?.method === "HEAD") heads.push(String(url));
@@ -66,6 +75,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch;
   io.prefetch = realPrefetch;
+  ghIo.gh = realGh;
   timing.sleep = realSleep;
 });
 
@@ -580,6 +590,10 @@ test("prefetch: the SRI hash of the downloaded bytes, retried like any read", as
   assert.equal(n, 2);
 });
 
+const sha512B64 = (byte: number) => Buffer.alloc(64, byte).toString("base64");
+const mkFeed = (v: string, deb: string, sha512: string, size: number) =>
+  `version: ${v}\nfiles:\n  - url: T3-Code.AppImage\n    sha512: ${sha512B64(0x99)}\n    size: 999\n  - url: ${deb}\n    sha512: ${sha512}\n    size: ${size}\npath: T3-Code.AppImage\nsha512: ${sha512B64(0x99)}\nreleaseDate: '2026-11-12T00:00:00.000Z'\n`;
+
 test("update: the nightly pins take the nightly (a prerelease), never the newer latest-channel release", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pins-test-"));
   const env = process.env.GH_TOKEN;
@@ -588,13 +602,20 @@ test("update: the nightly pins take the nightly (a prerelease), never the newer 
     const repo = "pingdotgg/t3code";
     const release = (tag: string, prerelease: boolean) => {
       const v = tag.slice(1), dl = `https://github.com/${repo}/releases/download/${tag}`;
+      const prefix = prerelease ? "nightly" : "latest";
       const names = [`t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`, `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`];
-      const assets: any[] = names.map((name, i) => ({ id: i + 1, name, digest: `sha256:${hex("abcd"[i])}`, browser_download_url: `${dl}/${name}` }));
+      const assets: any[] = names.map((name, i) => ({ id: i + 1, name, size: 1000 + i, digest: `sha256:${hex("abcd"[i])}`, browser_download_url: `${dl}/${name}` }));
       assets.push({ id: 9, name: "SHA256SUMS", digest: null, browser_download_url: `${dl}/SHA256SUMS` });
       routes[`${dl}/SHA256SUMS`] = names.map((n, i) => `${hex("abcd"[i])}  ${n}`).join("\n") + "\n";
+      const feedNames = [`${prefix}-linux.yml`, `${prefix}-linux-arm64.yml`];
+      for (const [j, feedName] of feedNames.entries()) {
+        const body = mkFeed(v, names[2 + j], sha512B64(j + 1), 1002 + j);
+        routes[`${dl}/${feedName}`] = body;
+        assets.push({ id: 10 + j, name: feedName, size: Buffer.byteLength(body), digest: `sha256:${sha256Hex(body)}`, browser_download_url: `${dl}/${feedName}` });
+      }
       routes[`https://api.github.com/repos/${repo}/releases/tags/${tag}`] = { tag_name: tag, draft: false, prerelease, assets };
       routes[`https://api.github.com/repos/${repo}/git/ref/tags/${tag}`] = { object: { type: "commit", sha: COMMIT } };
-      return { tagName: tag, isPrerelease: prerelease, isDraft: false, createdAt: "2026-11-12T00:00:00Z", releaseAssets: { nodes: [...names, "SHA256SUMS"].map((name) => ({ name })) } };
+      return { tagName: tag, isPrerelease: prerelease, isDraft: false, createdAt: "2026-11-12T00:00:00Z", releaseAssets: { nodes: [...names, "SHA256SUMS", ...feedNames].map((name) => ({ name })) } };
     };
     routes[`https://raw.githubusercontent.com/${repo}/${COMMIT}/LICENSE`] = "MIT";
     for (const name of ["t3code", "t3code-nightly"]) {
@@ -607,6 +628,8 @@ test("update: the nightly pins take the nightly (a prerelease), never the newer 
     await resolveT3code(r, new Set(), false, new Set(["t3code", "t3code-nightly"]), new Date("2026-11-13T00:00:00Z"), async () => doc);
     assert.deepEqual(r.observations.filter((o) => o.kind === "resolve-failed"), []);
     assert.deepEqual(r.changed.map((c) => [c.name, c.to]).sort(), [["t3code", "0.2.0"], ["t3code-nightly", "0.1.10-nightly.20261112.4564"]]);
+    assert.equal(r.pins.get("t3code")!.assets["x86_64-linux"].publishedSha512, `sha512-${sha512B64(1)}`);
+    assert.equal(r.pins.get("t3code-nightly")!.assets["aarch64-linux"].publishedSha512, `sha512-${sha512B64(2)}`);
   } finally {
     if (env === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = env;
     rmSync(dir, { recursive: true, force: true });
@@ -621,9 +644,15 @@ test("update: a t3code release whose SHA256SUMS lists only the CLI archives stil
     const repo = "pingdotgg/t3code", tag = "v0.2.0", v = "0.2.0";
     const dl = `https://github.com/${repo}/releases/download/${tag}`;
     const names = [`t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`, `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`];
-    const assets: any[] = names.map((name, i) => ({ id: i + 1, name, digest: `sha256:${hex("abcd"[i])}`, browser_download_url: `${dl}/${name}` }));
+    const assets: any[] = names.map((name, i) => ({ id: i + 1, name, size: 2000 + i, digest: `sha256:${hex("abcd"[i])}`, browser_download_url: `${dl}/${name}` }));
     assets.push({ id: 9, name: "SHA256SUMS", digest: null, browser_download_url: `${dl}/SHA256SUMS` });
     routes[`${dl}/SHA256SUMS`] = `${hex("a")}  ${names[0]}\n${hex("b")}  ${names[1]}\n`;
+    const feedNames = ["latest-linux.yml", "latest-linux-arm64.yml"];
+    for (const [j, feedName] of feedNames.entries()) {
+      const body = mkFeed(v, names[2 + j], sha512B64(j + 3), 2002 + j);
+      routes[`${dl}/${feedName}`] = body;
+      assets.push({ id: 10 + j, name: feedName, size: Buffer.byteLength(body), digest: `sha256:${sha256Hex(body)}`, browser_download_url: `${dl}/${feedName}` });
+    }
     routes[`https://api.github.com/repos/${repo}/releases/tags/${tag}`] = { tag_name: tag, draft: false, prerelease: false, assets };
     routes[`https://api.github.com/repos/${repo}/git/ref/tags/${tag}`] = { object: { type: "commit", sha: COMMIT } };
     routes[`https://raw.githubusercontent.com/${repo}/${COMMIT}/LICENSE`] = "MIT";
@@ -631,15 +660,261 @@ test("update: a t3code release whose SHA256SUMS lists only the CLI archives stil
     // the Electron version's file is missing (unknown, a note).
     writeFileSync(join(dir, "t3code.json"), JSON.stringify({ name: "t3code", version: "0.1.9", assets: {},
       browser: { source: sourceUrl(repo, COMMIT) }, speech: { checked: catalogUrl(repo, COMMIT), fromCatalog: true } }));
-    const node = { tagName: tag, isPrerelease: false, isDraft: false, createdAt: "2026-11-12T00:00:00Z", releaseAssets: { nodes: [...names, "SHA256SUMS"].map((name) => ({ name })) } };
+    const node = { tagName: tag, isPrerelease: false, isDraft: false, createdAt: "2026-11-12T00:00:00Z", releaseAssets: { nodes: [...names, "SHA256SUMS", ...feedNames].map((name) => ({ name })) } };
     const doc = { data: { repository: { latestRelease: node, releases: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [node] } } } };
     const r = new Report(dir);
     await resolveT3code(r, new Set(), false, new Set(["t3code"]), new Date("2026-11-13T00:00:00Z"), async () => doc);
     assert.deepEqual(r.observations.filter((o) => o.kind === "resolve-failed"), []);
     assert.deepEqual(r.changed.map((c) => [c.name, c.to]), [["t3code", "0.2.0"]]);
     assert.equal(r.pins.get("t3code")!.assets["aarch64-linux"].hash, sri("sha256", hex("d")));
+    assert.equal(r.pins.get("t3code")!.assets["aarch64-linux"].publishedSha512, `sha512-${sha512B64(4)}`);
   } finally {
     if (env === undefined) delete process.env.GH_TOKEN; else process.env.GH_TOKEN = env;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- update-feed parser & desktop feeds -------------------------------------
+
+test("update-feed: parses electron-builder YAML and rejects malformed input", () => {
+  const s = sha512B64(0x11);
+  const valid = `version: '0.1.18'\nfiles:\n  - url: "T3-Code-0.1.18-amd64.deb"\n    sha512: ${s}\n    size: 225077396\nreleaseDate: '2026-12-26T00:35:36.905Z'\n`;
+  assert.deepEqual(feedEntryFor(valid, "0.1.18", "T3-Code-0.1.18-amd64.deb", "latest-linux.yml"), { sha512: `sha512-${s}`, size: 225077396 });
+  assert.equal(parseUpdateFeed(valid).files.length, 1);
+  // Single-quoted escaped apostrophe works; double-quoted backslash is rejected.
+  assert.equal(parseUpdateFeed(`version: '1''2'\nfiles:\n`).version, "1'2");
+  assert.throws(() => parseUpdateFeed(`version: "1\\n2"\nfiles:\n`), /unsupported escape/);
+  assert.throws(() => parseUpdateFeed(`version: 1.0.0\r\nfiles:\n`), /CR or tab/);
+  assert.throws(() => parseUpdateFeed(`version: 1.0.0\nfiles:\n\t- url: a\n`), /CR or tab/);
+  assert.throws(() => parseUpdateFeed(`version: 1.0.0\nversion: 1.0.0\nfiles:\n`), /duplicate key/);
+  assert.throws(() => parseUpdateFeed(`version: [1.0.0]\nfiles:\n`), /unsupported YAML value/);
+  assert.throws(() => parseUpdateFeed(`version: 1.0.0\nfiles:\n  - url: a\n    url: b\n`), /duplicate key/);
+  assert.throws(() => feedEntryFor(valid, "0.1.19", "T3-Code-0.1.18-amd64.deb"), /for version 0\.1\.18/);
+  assert.throws(() => feedEntryFor(valid, "0.1.18", "missing.deb"), /no entries/);
+  // Conflicting duplicate entries and inline YAML comments in plain scalars are rejected.
+  assert.throws(() => feedEntryFor(
+    `version: 0.1.18\nfiles:\n  - url: a.deb\n    sha512: ${s}\n    size: 10\n  - url: a.deb\n    sha512: ${sha512B64(0x22)}\n    size: 10\n`,
+    "0.1.18", "a.deb",
+  ), /duplicate entries/);
+  assert.throws(() => feedEntryFor(
+    `version: 0.1.18\nfiles:\n  - url: a.deb # original\n    sha512: ${sha512B64(0x22)}\n    size: 10\n  - url: a.deb\n    sha512: ${s}\n    size: 10\n`,
+    "0.1.18", "a.deb",
+  ), /unsupported YAML syntax/);
+  assert.throws(() => parseUpdateFeed(`version: # comment\nfiles:\n`), /unsupported YAML value/);
+  // Non-canonical base64 padding bits in the 86th char are rejected.
+  const nonCanonical = `${"A".repeat(85)}B==`;
+  assert.throws(() => feedEntryFor(`version: 0.1.18\nfiles:\n  - url: a.deb\n    sha512: ${nonCanonical}\n    size: 10\n`, "0.1.18", "a.deb"), /non-canonical sha512/);
+  assert.throws(() => feedEntryFor(`version: 0.1.18\nfiles:\n  - url: a.deb\n    sha512: ${s}\n    size: 0\n`, "0.1.18", "a.deb"), /invalid size/);
+});
+
+test("github: update feeds cross-check feed digest, asset size, and same-digest sha512 changes", async () => {
+  const feeds = { "x86_64-linux": "latest-linux.yml", "aarch64-linux": "latest-linux-arm64.yml" };
+  const setup = (xSize = 100, armSize = 200, xSha = sha512B64(1), armSha = sha512B64(2)) => {
+    const f1 = mkFeed("1.2.3", "tool-1.2.3-x64.tar.gz", xSha, xSize);
+    const f2 = mkFeed("1.2.3", "tool-1.2.3-arm64.tar.gz", armSha, armSize);
+    routes[`${DL}/latest-linux.yml`] = f1;
+    routes[`${DL}/latest-linux-arm64.yml`] = f2;
+    routes[`${API}/releases/tags/v1.2.3`] = {
+      tag_name: "v1.2.3", draft: false, prerelease: false,
+      assets: [
+        { id: 1, name: "tool-1.2.3-x64.tar.gz", size: 100, digest: `sha256:${hex("a")}`, browser_download_url: `${DL}/tool-1.2.3-x64.tar.gz` },
+        { id: 2, name: "tool-1.2.3-arm64.tar.gz", size: 200, digest: `sha256:${hex("b")}`, browser_download_url: `${DL}/tool-1.2.3-arm64.tar.gz` },
+        { id: 3, name: "latest-linux.yml", size: Buffer.byteLength(f1), digest: `sha256:${sha256Hex(f1)}`, browser_download_url: `${DL}/latest-linux.yml` },
+        { id: 4, name: "latest-linux-arm64.yml", size: Buffer.byteLength(f2), digest: `sha256:${sha256Hex(f2)}`, browser_download_url: `${DL}/latest-linux-arm64.yml` },
+      ],
+    };
+    lightweightTag();
+    routes[`https://raw.githubusercontent.com/o/r/${COMMIT}/LICENSE`] = "MIT";
+  };
+
+  setup();
+  const pin = await buildGithubPin("tool", "o/r", "v1.2.3", wanted, { feeds });
+  assert.equal(pin.assets["x86_64-linux"].publishedSha512, `sha512-${sha512B64(1)}`);
+  assert.equal(pin.assets["aarch64-linux"].publishedSha512, `sha512-${sha512B64(2)}`);
+
+  // Size mismatch against GitHub asset metadata fails.
+  clearFetched();
+  setup(999, 200);
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted, { feeds }), /says size 999, GitHub says 100/);
+
+  // Feed bytes not matching GitHub's feed digest fails.
+  clearFetched();
+  setup();
+  (routes[`${API}/releases/tags/v1.2.3`] as any).assets[2].digest = `sha256:${hex("f")}`;
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted, { feeds }), /downloaded bytes hash to/);
+
+  // Feed larger than 64 KiB fails before download.
+  clearFetched();
+  setup();
+  (routes[`${API}/releases/tags/v1.2.3`] as any).assets[2].size = 70_000;
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted, { feeds }), /limit 65536/);
+
+  // Same version + same asset digest + different publishedSha512 fails permanently
+  // (cannot slip through candidate()'s details-only path).
+  clearFetched();
+  setup(100, 200, sha512B64(9), sha512B64(2));
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted, { feeds, previous: pin }), /changed sha512 for the same/);
+});
+
+// ---- GitHub Immutable Releases (`gh release verify`) ------------------------
+
+function attestationJson(repo: string, tag: string, refSha: string, assetHashes: Record<string, string>) {
+  return JSON.stringify({
+    verificationResult: {
+      statement: {
+        predicate: { repository: repo, tag },
+        subject: [
+          { uri: `pkg:github/${repo}@${tag}`, digest: { sha1: refSha } },
+          ...Object.entries(assetHashes).map(([name, sha256]) => ({ name, digest: { sha256 } })),
+        ],
+      },
+    },
+  });
+}
+
+test("github immutable: verifies annotated tag ref (not peeled commit), caches per repo+tag, and skips unchanged pins", async () => {
+  const tagObjSha = "1".repeat(40);
+  release({ immutable: true, published_at: "2026-12-29T00:00:00Z" });
+  routes[`${API}/git/ref/tags/v1.2.3`] = { object: { type: "tag", sha: tagObjSha } };
+  routes[`${API}/git/tags/${tagObjSha}`] = { object: { type: "commit", sha: COMMIT } };
+  routes[`https://raw.githubusercontent.com/o/r/${COMMIT}/LICENSE`] = "MIT";
+
+  ghIo.gh = async (args) => {
+    ghCalls.push(args);
+    return attestationJson("o/r", "v1.2.3", tagObjSha, {
+      "tool-1.2.3-x64.tar.gz": hex("a"),
+      "tool-1.2.3-arm64.tar.gz": hex("b"),
+    });
+  };
+
+  // First build (new pin): verifies via gh and matches annotated tag object SHA.
+  const pin = await buildGithubPin("tool", "o/r", "v1.2.3", wanted);
+  assert.equal(ghCalls.length, 1);
+  assert.deepEqual(ghCalls[0], ["release", "verify", "v1.2.3", "--repo", "o/r", "--format", "json"]);
+
+  // Second build in the same run (e.g. sibling package sharing the same tag): cached.
+  await buildGithubPin("tool-cli", "o/r", "v1.2.3", wanted);
+  assert.equal(ghCalls.length, 1);
+
+  // Unchanged pin on a fresh run: skips gh release verify completely.
+  clearVerified();
+  ghCalls = [];
+  await buildGithubPin("tool", "o/r", "v1.2.3", wanted, { previous: pin });
+  assert.equal(ghCalls.length, 0);
+
+  // With licenses: [] (no commit recorded on previous): never skips.
+  await buildGithubPin("tool", "o/r", "v1.2.3", wanted, { licenses: [], previous: { ...pin, licenses: {} } });
+  assert.equal(ghCalls.length, 1);
+
+  // Mutable release never calls gh.
+  clearVerified();
+  clearFetched();
+  ghCalls = [];
+  release({ immutable: false });
+  lightweightTag();
+  await buildGithubPin("tool", "o/r", "v1.2.3", wanted);
+  assert.equal(ghCalls.length, 0);
+});
+
+test("github immutable: rejects mismatched tag ref, asset digest, missing asset, or bad predicate", async () => {
+  release({ immutable: true });
+  lightweightTag();
+  routes[`https://raw.githubusercontent.com/o/r/${COMMIT}/LICENSE`] = "MIT";
+
+  // Tag ref mismatch.
+  ghIo.gh = async () => attestationJson("o/r", "v1.2.3", "e".repeat(40), {
+    "tool-1.2.3-x64.tar.gz": hex("a"),
+    "tool-1.2.3-arm64.tar.gz": hex("b"),
+  });
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted), /attestation tag ref .* does not match/);
+
+  // Asset digest mismatch.
+  clearVerified();
+  ghIo.gh = async () => attestationJson("o/r", "v1.2.3", COMMIT, {
+    "tool-1.2.3-x64.tar.gz": hex("f"),
+    "tool-1.2.3-arm64.tar.gz": hex("b"),
+  });
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted), /attestation says .* GitHub's digest says/);
+
+  // Missing asset in attestation.
+  clearVerified();
+  ghIo.gh = async () => attestationJson("o/r", "v1.2.3", COMMIT, {
+    "tool-1.2.3-x64.tar.gz": hex("a"),
+  });
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted), /omits asset for tool-1\.2\.3-arm64/);
+
+  // Wrong repository in predicate.
+  clearVerified();
+  ghIo.gh = async () => attestationJson("other/r", "v1.2.3", COMMIT, {
+    "tool-1.2.3-x64.tar.gz": hex("a"),
+    "tool-1.2.3-arm64.tar.gz": hex("b"),
+  });
+  await assert.rejects(buildGithubPin("tool", "o/r", "v1.2.3", wanted), /attestation is for other\/r/);
+});
+
+test("github immutable: classifies transient vs permanent gh errors and retries no-attestation", async () => {
+  // Timeout / killed -> retried 3 times, then transient.
+  let calls = 0;
+  ghIo.gh = async () => {
+    calls++;
+    throw Object.assign(new Error("timeout"), { killed: true, signal: "SIGKILL" });
+  };
+  const timeoutErr: any = await verifyRelease("o/r", "v1.2.3").catch((e) => e);
+  assert.equal(calls, 3);
+  assert.equal(timeoutErr.transient, true);
+
+  // Network and Go net/http timeout errors -> retried 3 times, then transient.
+  for (const stderr of [
+    'Get "https://tuf-repo-cdn.sigstore.dev/4.root.json": dial tcp: no such host',
+    'Get "https://api.github.com/...": context deadline exceeded (Client.Timeout exceeded while awaiting headers)',
+    'Get "https://api.github.com/...": net/http: timeout awaiting response headers',
+  ]) {
+    clearVerified();
+    calls = 0;
+    ghIo.gh = async () => {
+      calls++;
+      throw Object.assign(new Error("net"), { stderr });
+    };
+    const netErr: any = await verifyRelease("o/r", "v1.2.3").catch((e) => e);
+    assert.equal(calls, 3, stderr);
+    assert.equal(netErr.transient, true, stderr);
+  }
+
+  // ENOENT / exit 4 / HTTP 401 -> permanent, no retry.
+  for (const errObj of [
+    Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }),
+    Object.assign(new Error("auth"), { code: 4, stderr: "To get started with GitHub CLI..." }),
+    Object.assign(new Error("401"), { stderr: "HTTP 401: Bad credentials" }),
+  ]) {
+    clearVerified();
+    calls = 0;
+    ghIo.gh = async () => { calls++; throw errObj; };
+    const perm: any = await verifyRelease("o/r", "v1.2.3").catch((e) => e);
+    assert.equal(calls, 1);
+    assert.equal(perm.transient, undefined);
+  }
+
+  // "no attestations for tag" and "no attestations found for release" retry 3
+  // times; transient if published < 1 h ago, permanent otherwise.
+  const now = Date.parse("2026-12-30T12:00:00Z");
+  for (const stderr of [
+    "no attestations for tag v1.2.3 (sha1:abc)",
+    "no attestations found for release v1.2.3",
+  ]) {
+    clearVerified();
+    calls = 0;
+    ghIo.gh = async () => {
+      calls++;
+      throw Object.assign(new Error("no att"), { stderr });
+    };
+    const recentErr: any = await verifyRelease("o/r", "v1.2.3", "2026-12-30T11:30:00Z", now).catch((e) => e);
+    assert.equal(calls, 3, stderr);
+    assert.equal(recentErr.transient, true, stderr);
+
+    clearVerified();
+    calls = 0;
+    const oldErr: any = await verifyRelease("o/r", "v1.2.3", "2026-12-30T10:00:00Z", now).catch((e) => e);
+    assert.equal(calls, 3, stderr);
+    assert.equal(oldErr.transient, undefined, stderr);
   }
 });

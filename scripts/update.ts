@@ -63,7 +63,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { appendPage, classify, decisive, fillRules, isComplete, select, type Repository } from "../shared/channels.ts";
+import { appendPage, classify, decisive, desktopFeeds, fillRules, isComplete, select, type Repository } from "../shared/channels.ts";
 import { fillAssets, GITHUB, highestTag, RECENT, T3_MAX_PAGES, T3_RELEASE, t3Releases, versionOfTag } from "../shared/sources.ts";
 import { browserPin } from "./lib/browser.ts";
 import { io as channels, newestStable } from "./lib/nixos-channel.ts";
@@ -335,8 +335,12 @@ export async function resolveT3code(report: Report, held: Set<string>, retry: bo
     }
     try {
       const previous = currentPin(name, report.versionsDir);
-      const pin = await buildGithubPin(name, "pingdotgg/t3code", tag, assets,
-        { prerelease: channel === "nightly", partialSums: true, previous });
+      const pin = await buildGithubPin(name, "pingdotgg/t3code", tag, assets, {
+        prerelease: channel === "nightly",
+        partialSums: true,
+        feeds: assets === DEB ? desktopFeeds(tag) : undefined,
+        previous,
+      });
       // The license URL names the tag's commit (see buildGithubPin).
       const commit = /^https:\/\/raw\.githubusercontent\.com\/pingdotgg\/t3code\/([0-9a-f]{40})\/LICENSE$/.exec(pin.licenses?.LICENSE?.url ?? "")?.[1]
         ?? fail(`${name} ${tag}: can't tell the release's commit`);

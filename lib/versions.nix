@@ -110,6 +110,33 @@ in
     find ${dir} -type d \( -name '*-musl*' -o -name 'musl_*' \) -prune -exec rm -rf {} +
   '';
 
+  # Shell lines checking `$src` against the pin's `publishedSha512` (from an
+  # upstream update feed, cross-checking the SHA-256 digest already verified by
+  # fetchurl). Empty when absent, so older snapshots keep identical derivations.
+  checkPublishedSha512 =
+    pin: system:
+    let
+      sri = pin.assets.${system}.publishedSha512 or null;
+    in
+    lib.optionalString (sri != null) (
+      let
+        m = builtins.match "sha512-([A-Za-z0-9+/]{86}==)" sri;
+        b64 =
+          if m != null then
+            builtins.head m
+          else
+            throw "${pin.name} ${pin.version} (${system}): invalid publishedSha512 ${builtins.toJSON sri}";
+      in
+      ''
+        want=$(printf '%s' ${lib.escapeShellArg b64} | base64 -d | od -An -vtx1 | tr -d ' \n')
+        got=$(sha512sum "$src" | cut -d' ' -f1)
+        [ "$got" = "$want" ] || {
+          echo "${pin.name} ${pin.version}: publishedSha512 mismatch for $(basename "$src") (want $want, got $got)" >&2
+          exit 1
+        }
+      ''
+    );
+
   # Shell lines installing the vendor's license files, pinned from the same
   # release, into $out/share/licenses/<name>/.
   installLicenses =

@@ -7106,6 +7106,34 @@ let
         "t3-unwrapped"
         "t3-unwrapped-nightly"
       ];
+      # versions.checkPublishedSha512 on a small known file ("hello\n"): passes
+      # with its real SHA-512, fails with a wrong one.
+      fakePublished =
+        publishedSha512:
+        let
+          fakePin = {
+            name = "fake-published";
+            version = "1.2.3";
+            assets.${stdenv.hostPlatform.system} = {
+              inherit publishedSha512;
+            };
+          };
+        in
+        stdenv.mkDerivation {
+          pname = "fake-published";
+          version = "1.2.3";
+          src = pkgs.writeText "fake.deb" "hello\n";
+          dontUnpack = true;
+          installPhase = versions.checkPublishedSha512 fakePin stdenv.hostPlatform.system + ''
+            touch $out
+          '';
+        };
+      badHelloSha512 = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==";
+      goodHelloSha512 = builtins.convertHash {
+        hash = builtins.hashString "sha512" "hello\n";
+        hashAlgo = "sha512";
+        toHashFormat = "sri";
+      };
       # versions.installCheck itself, on a program that prints the version
       # and exits with `status`.
       fakeVersion =
@@ -7145,6 +7173,9 @@ let
           grep -q 'fake --version exited with status 1' ${pkgs.testers.testBuildFailure (fakeVersion 1)}/testBuildFailure.log \
             || { echo "versions.installCheck let a failing --version pass"; exit 1; }
           [ -x ${fakeVersion 0}/bin/fake ]
+          grep -q 'publishedSha512 mismatch' ${pkgs.testers.testBuildFailure (fakePublished badHelloSha512)}/testBuildFailure.log \
+            || { echo "versions.checkPublishedSha512 let a mismatched file pass"; exit 1; }
+          [ -e ${fakePublished goodHelloSha512} ]
         ''
         + lib.concatStrings (
           lib.mapAttrsToList (n: want: ''

@@ -36,14 +36,14 @@ Checked against upstream on 2026-11-12.
 
 - **Version source:** GitHub `anomalyco/opencode`, the highest `vX.Y.Z` with X ≥ 2 among its last 30 releases (upstream puts GitHub's Latest marker on its 1.x line while 2.x moves ahead; t3code drives every major from 2 on as 2.x; the repo also releases `process-daemon-v*`)
 - **Asset:** `https://github.com/anomalyco/opencode/releases/download/v{v}/opencode-linux-{x64,arm64}.tar.gz`
-- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`
+- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`, and when the release is immutable, with the cryptographically verified GitHub release attestation (`gh release verify`)
 - **Version probe:** `opencode --version`
 
 ### pi: ✅ x86_64 · 🔲 aarch64 · pin [versions/pi.json](../versions/pi.json)
 
 - **Version source:** GitHub `earendil-works/pi`, GitHub's latest release
 - **Asset:** `https://github.com/earendil-works/pi/releases/download/v{v}/pi-linux-{x64,arm64}.tar.gz`
-- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`
+- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`, and when the release is immutable, with the cryptographically verified GitHub release attestation (`gh release verify`)
 - **Version probe:** `pi --version`
 
 ### claude-code: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/claude-code.json](../versions/claude-code.json)
@@ -92,12 +92,13 @@ Checked against upstream on 2026-11-12.
 
 - **Latest:** the GitHub GraphQL `latestRelease` of `pingdotgg/t3code` (the latest channel, named after upstream's desktop update channel).
 - **Nightly:** the newest `vX.Y.Z-nightly.<date>.<n>` prerelease, never a latest-channel release. Previews (`-preview.`), `android-*` and drafts are skipped on purpose.
-- **Completeness:** a release counts only once all five assets below are listed.
+- **Completeness:** a release counts only once all seven assets below are listed (the two CLI archives, the two desktop `.deb`s, `SHA256SUMS`, and both Linux update feeds: `latest-linux.yml` / `latest-linux-arm64.yml` on latest, `nightly-linux.yml` / `nightly-linux-arm64.yml` on nightly).
+- **Immutable releases:** for any GitHub-released package whose release has `immutable: true` (currently `opencode`), the updater verifies the release attestation with `gh release verify` whenever the pin's tag, assets, or tag commit changes (skipping unchanged hourly pins when license URLs record the commit) and confirms the attested tag ref and asset SHA-256 digests match.
 - **Electron:** the desktop pins record the exact Electron upstream bundles (`apps/desktop/package.json` at the release's commit; `null` when it isn't a plain X.Y.Z), which the build checks against the `.deb`'s program. `electron = "auto"` (the default) runs the app on nixpkgs' `electron_N-bin` of that major when it's usable and at least as new, built into a separate slimmed `t3code-electron` runtime (`pkgs/t3code/electron.nix`, renamed `t3code` with a tiny packaged-mode bootstrapper in `pkgs/t3code/electron-app/`) so T3 Code bumps and `nightly` reuse it without re-copying or re-downloading Electron; both runtimes are built and smoke-tested, and a release whose nixpkgs runtime alone fails ships on bundled (`ci/electron-fallback.json`, `lib/electron.nix`). Which one each Desktop app package runs is recorded in `ci/electron-runtime.json` (evaluated from the package in the update run's resolve job, best effort), which the status page and the release notes name; the `electron-runtime` check fails an entry that describes its tree and isn't what the package evaluates to.
 
 | Package | Asset | Checksum | Version probe |
 | --- | --- | --- | --- |
-| t3code (desktop) | `https://github.com/pingdotgg/t3code/releases/download/v{v}/T3-Code-{v}-{amd64,arm64}.deb` | GitHub asset digest (upstream's `SHA256SUMS` covers only the CLI archives; an entry there would have to agree) | desktop smoke test |
+| t3code (desktop) | `https://github.com/pingdotgg/t3code/releases/download/v{v}/T3-Code-{v}-{amd64,arm64}.deb` | GitHub asset digest (upstream's `SHA256SUMS` covers only the CLI archives; an entry there would have to agree), cross-checked against `{latest,nightly}-linux{,-arm64}.yml` (`size` at resolve time, `publishedSha512` against the downloaded `.deb` at Nix build time) | desktop smoke test |
 | t3 (CLI) | `…/v{v}/t3-{v}-linux-{x64,arm64}.tar.gz` | GitHub asset digest; must agree with `SHA256SUMS` | `t3 --version` |
 | chrome-headless-shell (preview browser, unfree) | `https://storage.googleapis.com/chrome-for-testing-public/{browser}/{linux64,linux-arm64}/chrome-headless-shell-{…}.zip` | the SHA-256 t3code's own `apps/server/src/preview/PreviewBrowser.ts` pins, read at the release's commit; the `preview-browser-pin` check confirms the bundled server pins the same | t3 smoke: screenshot through t3code's path, `t3 browser setup` ready |
 

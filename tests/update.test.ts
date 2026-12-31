@@ -499,7 +499,14 @@ test("update: npm is asked while the sources are still resolving", async () => {
   assert.equal(late, false);
 });
 
-const files = (v: string) => [`t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`, `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`, "SHA256SUMS"].map((name) => ({ name }));
+const files = (v: string) => {
+  const prefix = /-nightly\./.test(v) ? "nightly" : "latest";
+  return [
+    `t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`,
+    `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`,
+    "SHA256SUMS", `${prefix}-linux.yml`, `${prefix}-linux-arm64.yml`,
+  ].map((name) => ({ name }));
+};
 const rel = (tagName: string, isPrerelease: boolean, createdAt: string, complete = true) =>
   ({ tagName, isPrerelease, isDraft: false, createdAt, releaseAssets: { nodes: complete ? files(tagName.slice(1)) : [] } });
 const doc = (nodes: any[], hasNextPage = false) =>

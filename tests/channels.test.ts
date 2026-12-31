@@ -2,17 +2,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { classify, compareTags, isComplete, select } from "../shared/channels.ts";
+import { classify, compareTags, desktopFeeds, isComplete, select } from "../shared/channels.ts";
 const tags = (list: { tagName: string }[]) => list.map((r) => r.tagName);
 
 const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/t3code-releases-2026-11-12.json", import.meta.url), "utf8"),
 ).data.repository;
 
-const files = (v: string) => [
-  `t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`,
-  `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`, "SHA256SUMS",
-].map((name) => ({ name }));
+const files = (v: string) => {
+  const prefix = /-nightly\./.test(v) ? "nightly" : "latest";
+  return [
+    `t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`,
+    `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`,
+    "SHA256SUMS", `${prefix}-linux.yml`, `${prefix}-linux-arm64.yml`,
+  ].map((name) => ({ name }));
+};
 const rel = (tagName: string, isPrerelease: boolean, createdAt: string, complete = true) => ({
   tagName, isPrerelease, isDraft: false, createdAt,
   releaseAssets: { nodes: complete ? files(tagName.slice(1)) : [] },
@@ -122,12 +126,17 @@ test("channels: upstream's update-feed release is skipped, and a release needs e
   assert.equal(classify(feed), "skip");
   const latestChannelRelease = rel("v0.1.9", false, "2026-11-11T09:11:31Z");
   assert.deepEqual(select({ latestRelease: latestChannelRelease, releases: { nodes: [feed, latestChannelRelease] } }).unknown, []);
-  // Missing any one of the files leaves a release incomplete.
-  for (const missing of files("0.2.0").map((f) => f.name)) {
-    const r = { ...rel("v0.2.0", false, "2026-11-13T00:00:00Z"), releaseAssets: { nodes: files("0.2.0").filter((f) => f.name !== missing) } };
-    assert.equal(isComplete(r), false, missing);
+  // Missing any one of the files leaves a release incomplete (latest and nightly).
+  for (const tag of ["v0.2.0", "v0.2.0-nightly.20261113.1"]) {
+    const v = tag.slice(1);
+    for (const missing of files(v).map((f) => f.name)) {
+      const r = { ...rel(tag, tag.includes("-nightly."), "2026-11-13T00:00:00Z"), releaseAssets: { nodes: files(v).filter((f) => f.name !== missing) } };
+      assert.equal(isComplete(r), false, `${tag} missing ${missing}`);
+    }
+    assert.equal(isComplete(rel(tag, tag.includes("-nightly."), "2026-11-13T00:00:00Z")), true, tag);
   }
-  assert.equal(isComplete(rel("v0.2.0", false, "2026-11-13T00:00:00Z")), true);
+  assert.deepEqual(desktopFeeds("v0.2.0"), { "x86_64-linux": "latest-linux.yml", "aarch64-linux": "latest-linux-arm64.yml" });
+  assert.deepEqual(desktopFeeds("v0.2.0-nightly.20261113.1"), { "x86_64-linux": "nightly-linux.yml", "aarch64-linux": "nightly-linux-arm64.yml" });
 });
 
 test("channels: an unknown release older than the latest channel's raises nothing", () => {
