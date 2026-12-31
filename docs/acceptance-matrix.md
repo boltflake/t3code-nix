@@ -197,9 +197,11 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
   The X11 clipboard add-on needs `libxcb`.
 - **kiro-cli:** nixpkgs packages 2.35.1 inside an FHS environment, because
   2.x unpacked a separate Bun runtime at run time. 3.x is one binary that
-  needs only glibc and libgcc. `--help` and `chat --help` write nothing,
-  so it's patched directly. The t3 smoke test finds it at its pinned
-  version; a signed-in session isn't tested here (it needs an account).
+  needs only glibc and libgcc. It still embeds a runtime, which
+  `kiro-cli _ extract-runtime --dir DIR` unpacks to a writable folder, but
+  `--help` and `chat --help` write nothing, so it's patched directly. The
+  t3 smoke test finds it at its pinned version; a signed-in session isn't
+  tested here (it needs an account).
 - **claude-code:** a Bun-compiled executable, patched with plain
   autoPatchelf. Its wrapper sets `DISABLE_AUTOUPDATER`,
   `DISABLE_INSTALLATION_CHECKS` and `DISABLE_UPDATES`, and
@@ -267,8 +269,15 @@ accepted over-refusals and forms that must run or print help.
 | muse | none found | no update command |
 | t3 (the CLI) | `T3CODE_DISABLE_AUTO_UPDATE` is the desktop app's; the CLI has no background updater | `update`, `service install`, `service update`, `up`, plain `connect` (they install upstream's own t3 and its service; `programs.t3code.server` replaces it, and `t3 connect link` gives it T3 Connect; `cli.allowUpstreamService` turns this off) |
 
-Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):
+Provider behaviour the guards don't cover (upstream's, seen 2026-11-16
+unless dated otherwise):
 
+- `codex app-server daemon enable-remote-control` and
+  `disable-remote-control` can restart the updater of a managed daemon
+  already installed outside Nix when its automatic updates are on. Both
+  commands stay allowed so remote access can always be turned off. The
+  updater restart was traced in 0.180.0's source and wasn't run
+  (2027-01-01).
 - opencode's TUI starts a background `opencode serve --service` on
   127.0.0.1:49374 that outlives the TUI and keeps the PATH and store path it
   started with, so after an upgrade the old one runs until it is stopped;
@@ -293,8 +302,12 @@ Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):
 - claude applies the `env` block of its settings files over its own
   environment, so a repository's `.claude/settings.json` (or the user's)
   can turn the wrapper's update switches off; with one set to "0", claude
-  updated itself into `~/.local` in an ordinary session. Only its
-  machine policy, under `/etc/claude-code`, ranks above those files
+  updated itself into `~/.local` in an ordinary session.
+  `claude --args-from-env` takes its arguments from
+  `CLAUDE_CODE_ARGS_FROM_ENV`, which the guard doesn't see
+  (2.1.358, 2027-01-01). `DISABLE_UPDATES` still makes claude refuse an
+  update in those arguments unless settings or `--settings` override it.
+  Only its machine policy, under `/etc/claude-code`, ranks above those files
   (checked: it held against project, local and user files, `--settings`,
   `--setting-sources` and the managed-settings variables). The NixOS
   module writes it as a copied drop-in,
@@ -313,9 +326,9 @@ Provider behaviour the guards don't cover (upstream's, seen 2026-11-16):
   replace or merge with the file's `env`. `CLAUDE_CODE_MANAGED_SETTINGS_PATH`
   isn't honoured by this claude, and a wrapper `--settings` would be
   replaced by a later one (T3 Code passes its own on one path).
-- `claude doctor` in a fresh HOME warns that a native installation exists
-  but `~/.local/bin` isn't on PATH, and suggests `/doctor` in a session can
-  fix it; on Nix neither applies.
+- In a fresh HOME the unwrapped `claude doctor` warns that a native
+  installation exists and `~/.local/bin` is missing from PATH. The wrapped
+  command reports no installation issues. Both print the `/doctor` footer.
 
 ## t3code findings (build step 3)
 

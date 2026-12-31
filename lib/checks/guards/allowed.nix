@@ -130,6 +130,11 @@ let
       "run update"
     ]
     [
+      packages.fx
+      "fx"
+      "replay update"
+    ]
+    [
       packages.pi
       "pi"
       "update --extensions"
@@ -138,6 +143,37 @@ let
       packages.pi
       "pi"
       "update --extension self"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir profile update --extensions"
+    ]
+    [
+      packages.pi
+      "pi"
+      "update --extensions --agent-dir profile"
+    ]
+    [
+      packages.pi
+      "pi"
+      "--agent-dir profile update --models"
+    ]
+    [
+      packages.pi
+      "pi"
+      "update --models --agent-dir profile"
+    ]
+    # pi reports a missing or empty directory before it dispatches update.
+    [
+      packages.pi
+      "pi"
+      "update --agent-dir"
+    ]
+    [
+      packages.pi
+      "pi"
+      "update --agent-dir ''"
     ]
     [
       packages.codex
@@ -166,6 +202,11 @@ let
       packages.codex
       "codex"
       "app-server daemon version"
+    ]
+    [
+      packages.codex
+      "codex"
+      "app-server --mcp-launch-cwd daemon /bin/tool /tmp generate-json-schema --out schema"
     ]
     # A hidden command's own words, the version, help below the daemon.
     [
