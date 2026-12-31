@@ -130,12 +130,13 @@
 ") env)}
         ${unit.serviceConfig.ExecStart} > $HOME/server.log 2>&1 &
         pid=$!
-        for i in $(seq 120); do
-          curl -sf -o /dev/null http://127.0.0.1:${toString port}/ && break
+        deadline=$((SECONDS + 120))
+        while (( SECONDS < deadline )); do
+          curl -sf --max-time 30 -o /dev/null http://127.0.0.1:${toString port}/ && break
           kill -0 $pid 2>/dev/null || { echo "t3 serve exited"; cat $HOME/server.log; exit 1; }
           sleep 1
         done
-        curl -sf -o /dev/null http://127.0.0.1:${toString port}/ || { echo "no answer on ${toString port}"; cat $HOME/server.log; exit 1; }
+        curl -sf --max-time 30 -o /dev/null http://127.0.0.1:${toString port}/ || { echo "no answer on ${toString port}"; cat $HOME/server.log; exit 1; }
         kill $pid; wait $pid || true
         touch $out
       '';
