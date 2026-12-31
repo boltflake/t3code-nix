@@ -7,13 +7,15 @@
       "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-amd64.deb",
       "hash": "sha256-F3tspzpDgyABIdnxIKbREgJ0wgPGc9b2Gw1+ONaiwMU=",
       "assetId": 943588077,
-      "digest": "sha256:177b6ca73a4383200121d9f120a6d1120274c203c673d6f61b0d7e38d6a2c0c5"
+      "digest": "sha256:177b6ca73a4383200121d9f120a6d1120274c203c673d6f61b0d7e38d6a2c0c5",
+      "publishedSha512": "sha512-aE2+h/dS1lQ2Tp9VhvB5rRUOEYd8D6xwLyRYEdKv0NvXkej5zr3xwpJ/rVguS+8R9n4Jrn0mAvMdV6wXa5G1Dw=="
     },
     "aarch64-linux": {
       "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.deb",
       "hash": "sha256-eq4zDfnHb1zTKiy8GsxWqZbRbPcTyoLVQZ8IURb8Kxo=",
       "assetId": 943588057,
-      "digest": "sha256:7aae330df9c76f5cd32a2cbc1acc56a996d16cf713ca82d5419f085116fc2b1a"
+      "digest": "sha256:7aae330df9c76f5cd32a2cbc1acc56a996d16cf713ca82d5419f085116fc2b1a",
+      "publishedSha512": "sha512-eq/eZwxkNPZP4iT2qbh4rl4K31Dmejr2xeSuGKUTAKyyxC+GqE56Ykl8ZPOjDaXnbpjTaHE1/7qYH2v+1i/ZMg=="
     }
   },
   "licenses": {
