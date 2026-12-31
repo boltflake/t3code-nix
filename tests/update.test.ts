@@ -739,6 +739,11 @@ test("history: when flake.lock last changed, and a latest-channel T3 Code publis
   }
 });
 
+test("update.ts reports the nixpkgs revision main locks (on-main)", () => {
+  const src = readFileSync(join(import.meta.dirname, "..", "scripts", "update.ts"), "utf8");
+  assert.match(src, /const onMain = nixpkgsRev\(lock\.head\);\n\s+if \(onMain\) report\.observe\(obs\("on-main", "nixpkgs", onMain\)\);/);
+});
+
 /** maybeBump with a faked bumper. */
 async function bumped(result: Partial<u.BumpResult> | null, h: u.LockHistory, report = new u.Report(dir), held = new Set<string>(),
   elapsedMs = 0) {
