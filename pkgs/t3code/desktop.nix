@@ -104,6 +104,7 @@ let
       exit 1
     }
   '';
+  publishedCheck = versions.checkPublishedSha512 pin stdenv.hostPlatform.system;
   binName = "t3code${ch.suffix}";
   # The patcher and its archive library only, so other scripts' changes
   # don't rebuild the app.
@@ -221,7 +222,7 @@ stdenv.mkDerivation {
     # "opt/T3 Code (Beta)" on the latest channel, "opt/T3 Code (Nightly)" for nightly.
     app=(opt/*)
     [ ''${#app[@]} = 1 ] || { echo "expected one app folder in opt/: ''${app[*]}"; exit 1; }
-    ${bundledCheck}
+    ${bundledCheck}${publishedCheck}
     ${
       if swapped then
         ''

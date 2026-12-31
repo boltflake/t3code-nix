@@ -58,6 +58,15 @@ export function compareTags(a: string, b: string): number {
   return 0;
 }
 
+/** The electron-builder Linux update feeds for a T3 Code release, per system. */
+export function desktopFeeds(tagName: string): Record<"x86_64-linux" | "aarch64-linux", string> {
+  const prefix = NIGHTLY.test(tagName) ? "nightly" : "latest";
+  return {
+    "x86_64-linux": `${prefix}-linux.yml`,
+    "aarch64-linux": `${prefix}-linux-arm64.yml`,
+  };
+}
+
 // The release files t3code-nix needs. A release counts only once all are listed.
 export function requiredAssets(tagName: string): string[] {
   const v = tagName.replace(/^v/, "");
@@ -67,6 +76,7 @@ export function requiredAssets(tagName: string): string[] {
     `T3-Code-${v}-amd64.deb`,
     `T3-Code-${v}-arm64.deb`,
     "SHA256SUMS",
+    ...Object.values(desktopFeeds(tagName)),
   ];
 }
 

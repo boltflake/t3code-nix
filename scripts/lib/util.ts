@@ -31,6 +31,9 @@ export interface Asset {
   hash: string;
   assetId?: number;
   digest?: string;
+  /** SRI SHA-512 from an upstream update feed (e.g. electron-builder's
+   * latest-linux*.yml), verified against the downloaded file at Nix build time. */
+  publishedSha512?: string;
   checksumSource?: string;
   md5?: string | null;
 }

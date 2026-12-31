@@ -22,7 +22,14 @@ class FakeKV implements KV {
   }
 }
 
-const files = (v: string) => [`t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`, `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`, "SHA256SUMS"].map((name) => ({ name }));
+const files = (v: string) => {
+  const prefix = /-nightly\./.test(v) ? "nightly" : "latest";
+  return [
+    `t3-${v}-linux-x64.tar.gz`, `t3-${v}-linux-arm64.tar.gz`,
+    `T3-Code-${v}-amd64.deb`, `T3-Code-${v}-arm64.deb`,
+    "SHA256SUMS", `${prefix}-linux.yml`, `${prefix}-linux-arm64.yml`,
+  ].map((name) => ({ name }));
+};
 const rel = (tagName: string, pre: boolean, complete = true) =>
   ({ tagName, isPrerelease: pre, isDraft: false, createdAt: "2026-11-12T00:00:00Z", releaseAssets: { nodes: complete ? files(tagName.slice(1)) : [] } });
 const node = (tag: string, complete = true) => ({ tagName: tag, isDraft: false, isPrerelease: false, a0: { totalCount: 1 }, a1: { totalCount: complete ? 1 : 0 } });
