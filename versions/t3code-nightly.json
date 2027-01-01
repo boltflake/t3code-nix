@@ -1,32 +1,32 @@
 {
   "name": "t3code-nightly",
-  "version": "0.1.19-nightly.20270101.7124",
-  "tag": "v0.1.19-nightly.20270101.7124",
+  "version": "0.1.19-nightly.20270101.7137",
+  "tag": "v0.1.19-nightly.20270101.7137",
   "assets": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7124/T3-Code-0.1.19-nightly.20270101.7124-amd64.deb",
-      "hash": "sha256-Xg/pe0a29Y+YqnM4ocRYC3cvu2ENA0lZirV77WMw1Vc=",
-      "assetId": 983617830,
-      "digest": "sha256:5e0fe97b46b6f58f98aa7338a1c4580b772fbb610d0349598ab57bed6330d557",
-      "publishedSha512": "sha512-ZkuL00lA+nLrf4CjjxB4G4lzSS/PNsV4+ouoz7a/beEyA3FZ1tNNiy2Py+rb0jObd9Duo1Wj8cZXUgsMVy3lrg=="
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7137/T3-Code-0.1.19-nightly.20270101.7137-amd64.deb",
+      "hash": "sha256-n25hIMZW3/1qp2HhBSTGjlvR19OT/mJYNNB6CCRaSak=",
+      "assetId": 985301214,
+      "digest": "sha256:9f6e6120c656dffd6aa761e10524c68e5bd1d7d393fe625834d07a08245a49a9",
+      "publishedSha512": "sha512-4KGL6DWansr5rPQfzzuA8C1sD5fv2topCBlkfrg8YI+wWuOUnrEzJ/SmW1cXkrr8/yf17jpxnd4cVKLtyCI6Eg=="
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7124/T3-Code-0.1.19-nightly.20270101.7124-arm64.deb",
-      "hash": "sha256-DuZh5kZieZIpcenmll8djXNNz39Hj91lZ1XtKLMMt9M=",
-      "assetId": 983617850,
-      "digest": "sha256:0ee661e6466279922971e9e6965f1d8d734dcf7f478fdd656755ed28b30cb7d3",
-      "publishedSha512": "sha512-jQelnUXUgbEawpwh7OVGDpYsRDmyyDxYg/ewOdVOFu8ekKC9BdrRuIpfvJsXQ3XPnzWXPdVD+jpPHHWp0NLz6Q=="
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.19-nightly.20270101.7137/T3-Code-0.1.19-nightly.20270101.7137-arm64.deb",
+      "hash": "sha256-Bj9Bd+BKX7vUIgYzG01A1HC6tua9g6+pDhcqDEBxEe0=",
+      "assetId": 985301204,
+      "digest": "sha256:063f4177e04a5fbbd42206331b4d40d470bab6e6bd83afa90e172a0c407111ed",
+      "publishedSha512": "sha512-zn21aBz78KiiqtTnOqlFDiF/x3Bay83FP6v1xnjJXmFXfS0KNoLDSMOBOlBNFhhQqOgLEKzt2rk6mvQCqEbmAg=="
     }
   },
   "licenses": {
     "LICENSE": {
-      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/890b3d0835437944f9bfcb6c26437706b5d62a4a/LICENSE",
+      "url": "https://raw.githubusercontent.com/pingdotgg/t3code/7a93e6fa8d66ee4c6ff4ba14a35730295b1de382/LICENSE",
       "hash": "sha256-k12PKvDHA/nDlRfuV8xJMLGdAtUzvpMLY/DoL5NhS0M="
     }
   },
   "browser": {
     "version": "159.0.8154.112",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/890b3d0835437944f9bfcb6c26437706b5d62a4a/apps/server/src/preview/PreviewBrowser.ts",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7a93e6fa8d66ee4c6ff4ba14a35730295b1de382/apps/server/src/preview/PreviewBrowser.ts",
     "assets": {
       "x86_64-linux": {
         "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
@@ -45,13 +45,13 @@
     "size": 45904544,
     "sha256": "e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa",
     "url": "https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/becb8bcb804405dc97b380a523d9975888820986/whisper-tiny.en-Q8_0.gguf",
-    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/890b3d0835437944f9bfcb6c26437706b5d62a4a/apps/server/src/speech/catalog.json",
-    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/890b3d0835437944f9bfcb6c26437706b5d62a4a/apps/server/src/speech/catalog.json",
+    "source": "https://raw.githubusercontent.com/pingdotgg/t3code/7a93e6fa8d66ee4c6ff4ba14a35730295b1de382/apps/server/src/speech/catalog.json",
+    "checked": "https://raw.githubusercontent.com/pingdotgg/t3code/7a93e6fa8d66ee4c6ff4ba14a35730295b1de382/apps/server/src/speech/catalog.json",
     "fromCatalog": true
   },
   "electron": "44.13.3",
   "released": {
-    "at": "2027-01-01T12:24:28.000Z",
+    "at": "2027-01-01T18:46:44.000Z",
     "kind": "published"
   }
 }
