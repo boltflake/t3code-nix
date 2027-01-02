@@ -434,6 +434,14 @@ preview browser and usage-data settings, binary cache, Claude Code policy,
 and systemd units—read-only, no `sudo`, exits `1` on `PROBLEM` and prints
 `→` fix hints.
 
+Pass `--json` (or `nix run github:boltflake/t3code-nix#doctor -- --json`)
+for machine-readable JSON output with the same exit codes (`0` when clean
+or warnings-only, `1` on `PROBLEM`, `2` on invalid flags), `schemaVersion`,
+`summary` counts, `checks` (`section`, `status`, `message`, `fix`), and
+`notes`. Raw telemetry and server environment values
+(`T3CODE_TELEMETRY_ENABLED`, `DO_NOT_TRACK`, `/proc/<pid>/environ`) and
+`server.environmentFile` contents are never printed in either mode.
+
 ### Reporting problems
 
 Report security issues privately per [SECURITY.md](SECURITY.md). For

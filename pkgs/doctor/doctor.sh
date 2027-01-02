@@ -32,6 +32,36 @@
 # T3CODE_DOCTOR_ROOT (tests only) is prefixed to the system paths it reads;
 # T3CODE_DOCTOR_USER and T3CODE_DOCTOR_UID (tests only) stand for `id -un`
 # and `id -u`.
+usage() {
+  cat <<'EOF'
+usage: t3code-nix doctor [--json]
+
+Inspects this T3 Code installation and prints OK, WARN, or PROBLEM lines.
+Read-only, never needs sudo, and exits 1 if any PROBLEM is found.
+
+  --json       print the report as JSON instead of plain text
+  -h, --help   show this help and exit
+EOF
+}
+
+json=0
+help=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --json) json=1; shift ;;
+    -h | --help) help=1; shift ;;
+    *)
+      printf 't3code-nix doctor: unknown argument: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+if [ "$help" -eq 1 ]; then
+  usage
+  exit 0
+fi
+
 # shellcheck source=/dev/null
 . @data@
 root=${T3CODE_DOCTOR_ROOT:-}
@@ -148,12 +178,93 @@ on_path() {
     if [ -f "$f" ] && [ -x "$f" ]; then printf '%s\n' "$f"; fi
   done
 }
+oks=0
+warns=0
 problems=0
+section=''
+chk_sec=()
+chk_status=()
+chk_msg=()
+chk_fix=()
+note_sec=()
+note_msg=()
 
-say() { printf '  %-8s %s\n' "$1" "$2"; [ -z "${3:-}" ] || printf '  %-8s → %s\n' "" "$3"; }
-ok() { say OK "$1" "${2:-}"; }
-warn() { say WARN "$1" "$2"; }
-problem() { say PROBLEM "$1" "$2"; problems=$((problems + 1)); }
+say() {
+  if [ "$json" -eq 1 ]; then
+    chk_sec+=("$section")
+    chk_status+=("$1")
+    chk_msg+=("$2")
+    chk_fix+=("${3:-}")
+  else
+    printf '  %-8s %s\n' "$1" "$2"
+    [ -z "${3:-}" ] || printf '  %-8s → %s\n' "" "$3"
+  fi
+}
+ok() { oks=$((oks + 1)); say OK "$1" "${2:-}"; }
+warn() { warns=$((warns + 1)); say WARN "$1" "$2"; }
+problem() { problems=$((problems + 1)); say PROBLEM "$1" "$2"; }
+note() {
+  if [ "$json" -eq 1 ]; then
+    note_sec+=("$section")
+    note_msg+=("$1")
+  else
+    printf '  (%s)\n' "$1"
+  fi
+}
+emit_json() {
+  local i
+  {
+    for i in "${!chk_status[@]}"; do
+      printf '%s\0%s\0%s\0%s\0' "${chk_sec[$i]}" "${chk_status[$i]}" "${chk_msg[$i]}" "${chk_fix[$i]}"
+    done
+    for i in "${!note_msg[@]}"; do
+      printf '%s\0%s\0' "${note_sec[$i]}" "${note_msg[$i]}"
+    done
+  } | jq -MRs \
+    --arg version "${VERSION:-}" \
+    --arg channel "${CHANNEL:-}" \
+    --arg nixpkgs "${NIXPKGS:-unstable}" \
+    --arg module "${MODULE:-}" \
+    --arg electron "${ELECTRON:-}" \
+    --argjson okCount "$oks" \
+    --argjson warnCount "$warns" \
+    --argjson problemCount "$problems" \
+    --argjson checkCount "${#chk_status[@]}" \
+    '
+      split("\u0000")[:-1] as $a
+      | ($checkCount * 4) as $split
+      | {
+          schemaVersion: 1,
+          version: $version,
+          channel: $channel,
+          nixpkgs: $nixpkgs,
+          module: (if $module == "" then null else $module end),
+          electron: (if $electron == "" then null else $electron end),
+          ok: ($problemCount == 0),
+          summary: {
+            ok: $okCount,
+            warn: $warnCount,
+            problem: $problemCount
+          },
+          checks: [
+            range(0; $split; 4)
+            | {
+                section: $a[.],
+                status: $a[. + 1],
+                message: $a[. + 2],
+                fix: (if $a[. + 3] == "" then null else $a[. + 3] end)
+              }
+          ],
+          notes: [
+            range($split; ($a | length); 2)
+            | {
+                section: $a[.],
+                message: $a[. + 1]
+              }
+          ]
+        }
+    '
+}
 # A value of T3CODE_TELEMETRY_ENABLED or DO_NOT_TRACK as a state, into REPLY,
 # so a value itself is never printed: unset (also empty, as T3 Code takes
 # it), blank (whitespace only, as the shell's locale reads [:space:]), true,
@@ -205,18 +316,23 @@ dntname() { case $1 in true) REPLY='set' ;; unset) REPLY='unset' ;; *) REPLY="se
 # "name-1.2.3" from a store path's base name, without the hash.
 store_name() { local b=${1#/nix/store/}; b=${b%%/*}; printf '%s' "${b#*-}"; }
 
-if [ "${NIXPKGS:-unstable}" = stable ]; then
-  echo "t3code-nix doctor (T3 Code $VERSION, $CHANNEL channel, on NixOS stable)"
-else
-  echo "t3code-nix doctor (T3 Code $VERSION, $CHANNEL channel)"
+if [ "$json" -eq 0 ]; then
+  if [ "${NIXPKGS:-unstable}" = stable ]; then
+    echo "t3code-nix doctor (T3 Code $VERSION, $CHANNEL channel, on NixOS stable)"
+  else
+    echo "t3code-nix doctor (T3 Code $VERSION, $CHANNEL channel)"
+  fi
+  [ -z "${ELECTRON:-}" ] || echo "$ELECTRON"
+  echo
 fi
-[ -z "${ELECTRON:-}" ] || echo "$ELECTRON"
-echo
 # The flake's own doctor (no module) knows only its default packages.
 standalone=''
 [ -n "$MODULE" ] || standalone="; this doctor knows this flake's default packages, not one you overrode"
-echo "Providers (looked up on this terminal's PATH; T3 Code takes yours from your login"
-echo "shell, which is usually the same, and falls back to the ones it bundles):"
+section=providers
+if [ "$json" -eq 0 ]; then
+  echo "Providers (looked up on this terminal's PATH; T3 Code takes yours from your login"
+  echo "shell, which is usually the same, and falls back to the ones it bundles):"
+fi
 while read -r driver name pver path command; do
   [ -n "$driver" ] || continue
   if [ "$command" = - ]; then
@@ -293,7 +409,7 @@ if [ "${BUNDLED_COUNT:-0}" -eq 0 ]; then
 fi
 for h in "${homes[@]}"; do
   [ ! -e "$h/tools/codex/active.json" ] ||
-    echo "  (T3 Code also has its own Codex download in $h/tools/codex, used when the codex above doesn't fit it.)"
+    note "T3 Code also has its own Codex download in $h/tools/codex, used when the codex above doesn't fit it."
 done
 # A daemon package an unwrapped codex (0.157 or later, daemon auto-start on)
 # set up, perhaps on another machine with this ~/.codex copied across. The
@@ -399,9 +515,12 @@ if [ -n "$cpath" ]; then
     esac
   fi
 fi
-echo "  (A binary path set in T3 Code's own provider settings comes before all of this.)"
-echo
-echo "This system:"
+note "A binary path set in T3 Code's own provider settings comes before all of this."
+section=system
+if [ "$json" -eq 0 ]; then
+  echo
+  echo "This system:"
+fi
 
 # The binary cache. An untrusted user's own nix.conf and NIX_CONFIG don't
 # reach the daemon, so for them only the system's settings count.
@@ -917,8 +1036,11 @@ else
   fi
 fi
 
-echo
-echo "Usage data (product events and relay traces T3 Code sends; warnings only):"
+section=usage_data
+if [ "$json" -eq 0 ]; then
+  echo
+  echo "Usage data (product events and relay traces T3 Code sends; warnings only):"
+fi
 # This build's setting, for the app and the CLI apart (they can differ).
 progs=()
 [ "${TELEMETRY_APP:-unknown}" = none ] || progs+=(app)
@@ -1055,8 +1177,11 @@ fi
 senv='' sdnt=''
 if [ -n "$xtrace" ]; then set -x; fi
 
-echo
-echo "Preview browser (HTML previews, screenshots and recordings):"
+section=preview_browser
+if [ "$json" -eq 0 ]; then
+  echo
+  echo "Preview browser (HTML previews, screenshots and recordings):"
+fi
 bprogs=()
 [ "${BROWSER_APP:-unknown}" = none ] || bprogs+=(app)
 [ "${CLI_INSTALLED:-unknown}" = no ] || bprogs+=(cli)
@@ -1068,6 +1193,12 @@ for prog in "${bprogs[@]}"; do
     *) ok "$what: unknown (a package without t3code-nix's preview browser setting)" ;;
   esac
 done
+
+if [ "$json" -eq 1 ]; then
+  emit_json || exit 1
+  [ "$problems" -eq 0 ] || exit 1
+  exit 0
+fi
 
 echo
 if [ "$problems" -gt 0 ]; then
