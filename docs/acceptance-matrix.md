@@ -9,91 +9,98 @@ one thing compiled is a build tool, wrap-buddy, which opencode is patched
 with.
 Today every vendor ships both x86_64 and aarch64 Linux builds.
 
-Status: ✅ built and version-checked here · ⏳ not yet packaged · 🔲 not yet
-checked on that system (aarch64 is checked in CI).
+**Immutable GitHub releases:** for any GitHub-released package (`codex`,
+`fx`, `opencode`, `pi`, `antigravity`, and `t3code`/`t3` on both channels)
+whose release has `immutable: true` (currently only `opencode`), the updater
+verifies the release attestation with `gh release verify` whenever the pin's
+tag, assets, or tag commit changes (skipping unchanged pins when license
+URLs record the commit) and confirms the attested tag ref and asset SHA-256
+digests match.
 
-Checked against upstream on 2026-11-12.
+Status: ✅ built and checked in CI on that system (`x86_64-linux` on
+`ubuntu-26.04`, `aarch64-linux` on `ubuntu-26.04-arm`).
+
+Checked against upstream on 2027-01-02.
 
 ## Providers
 
 `{v}` is the version without any leading `v` or `rust-v`.
 
-### codex: ✅ x86_64 · 🔲 aarch64 · pin [versions/codex.json](../versions/codex.json)
+### codex: ✅ x86_64 · ✅ aarch64 · pin [versions/codex.json](../versions/codex.json)
 
 - **Version source:** GitHub `openai/codex`, GitHub's latest release (stable `rust-v*` tags; alphas are marked prerelease, so they never appear)
 - **Asset:** `https://github.com/openai/codex/releases/download/rust-v{v}/codex-package-{x86_64,aarch64}-unknown-linux-musl.tar.zst`
 - **Checksum:** GitHub asset digest (sigstore bundles also published)
 - **Version probe:** `codex --version`
 
-### fx: ✅ x86_64 · 🔲 aarch64 · pin [versions/fx.json](../versions/fx.json)
+### fx: ✅ x86_64 · ✅ aarch64 · pin [versions/fx.json](../versions/fx.json)
 
 - **Version source:** GitHub `vercel-labs/fx`, GitHub's latest release
 - **Asset:** `https://github.com/vercel-labs/fx/releases/download/v{v}/fx-linux-{x86_64,aarch64}.tar.gz`
 - **Checksum:** GitHub asset digest; must agree with the published `<asset>.sha256`
 - **Version probe:** `fx --version`
 
-### opencode: ✅ x86_64 · 🔲 aarch64 · pin [versions/opencode.json](../versions/opencode.json)
+### opencode: ✅ x86_64 · ✅ aarch64 · pin [versions/opencode.json](../versions/opencode.json)
 
-- **Version source:** GitHub `anomalyco/opencode`, the highest `vX.Y.Z` with X ≥ 2 among its last 30 releases (upstream puts GitHub's Latest marker on its 1.x line while 2.x moves ahead; t3code drives every major from 2 on as 2.x; the repo also releases `process-daemon-v*`)
+- **Version source:** GitHub `anomalyco/opencode`, the highest `vX.Y.Z` with X ≥ 2 among its last 100 releases (upstream puts GitHub's Latest marker on its 1.x line while 2.x moves ahead; t3code drives every major from 2 on as 2.x; the repo also releases `process-daemon-v*` and `cli-rs-v*` tags)
 - **Asset:** `https://github.com/anomalyco/opencode/releases/download/v{v}/opencode-linux-{x64,arm64}.tar.gz`
-- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`, and when the release is immutable, with the cryptographically verified GitHub release attestation (`gh release verify`)
+- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS` and the cryptographically verified GitHub release attestation (`gh release verify`; upstream releases are immutable)
 - **Version probe:** `opencode --version`
 
-### pi: ✅ x86_64 · 🔲 aarch64 · pin [versions/pi.json](../versions/pi.json)
+### pi: ✅ x86_64 · ✅ aarch64 · pin [versions/pi.json](../versions/pi.json)
 
 - **Version source:** GitHub `earendil-works/pi`, GitHub's latest release
 - **Asset:** `https://github.com/earendil-works/pi/releases/download/v{v}/pi-linux-{x64,arm64}.tar.gz`
-- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`, and when the release is immutable, with the cryptographically verified GitHub release attestation (`gh release verify`)
+- **Checksum:** GitHub asset digest; must agree with the published `SHA256SUMS`
 - **Version probe:** `pi --version`
 
-### claude-code: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/claude-code.json](../versions/claude-code.json)
+### claude-code: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/claude-code.json](../versions/claude-code.json)
 
 - **Version source:** `https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest` (plain text)
 - **Asset:** `…/claude-code-releases/{v}/linux-{x64,arm64}/claude` (musl builds `linux-{x64,arm64}-musl` also exist)
 - **Checksum:** `…/claude-code-releases/{v}/manifest.json`, `platforms.<platform>.checksum` (SHA-256)
 - **Version probe:** `claude --version`
 
-### grok: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/grok.json](../versions/grok.json)
+### grok: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/grok.json](../versions/grok.json)
 
 - **Version source:** `https://storage.googleapis.com/grok-build-public-artifacts/cli/stable` (plain text)
 - **Asset:** `https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-{v}-linux-{x86_64,aarch64}`
 - **Checksum:** **none published**, so the updater pins the bytes it downloads
 - **Version probe:** `grok --version`
 
-### cursor-agent: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/cursor-agent.json](../versions/cursor-agent.json)
+### cursor-agent: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/cursor-agent.json](../versions/cursor-agent.json)
 
 - **Version source:** the `lab/<version>` path in `https://cursor.com/install`, polled every 5 minutes
 - **Asset:** `https://downloads.cursor.com/lab/{v}/linux/{x64,arm64}/agent-cli-package.tar.gz`
 - **Checksum:** `<asset>.sha256`, next to the asset
-- **Version probe:** `agent --version`
+- **Version probe:** `cursor-agent --version` and `agent --version`
 
-### antigravity: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/antigravity.json](../versions/antigravity.json)
+### antigravity: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/antigravity.json](../versions/antigravity.json)
 
-- **Version source:** GitHub `google-antigravity/antigravity-cli`, GitHub's latest release (unprefixed tags, e.g. `1.6.4`)
+- **Version source:** GitHub `google-antigravity/antigravity-cli`, GitHub's latest release (unprefixed tags, e.g. `1.6.7`)
 - **Asset:** `https://github.com/google-antigravity/antigravity-cli/releases/download/{v}/agy_cli_linux_{x64,arm64}.tar.gz`
 - **Checksum:** GitHub asset digest (no checksum file published)
 - **Version probe:** `agy --version`
 
-### kiro-cli: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/kiro-cli.json](../versions/kiro-cli.json)
+### kiro-cli: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/kiro-cli.json](../versions/kiro-cli.json)
 
 - **Version source:** `https://desktop-release.q.us-east-1.amazonaws.com/latest/manifest.json`
 - **Asset:** `https://desktop-release.q.us-east-1.amazonaws.com/{v}/kirocli-{x86_64,aarch64}-linux.tar.gz` (also `.zip`, `.tar.zst`, musl and `.deb` variants)
 - **Checksum:** the manifest's `packages[].sha256`
 - **Version probe:** `kiro-cli --version`
 
-### muse: ✅ x86_64 · 🔲 aarch64 · unfree · pin [versions/muse.json](../versions/muse.json)
+### muse: ✅ x86_64 · ✅ aarch64 · unfree · pin [versions/muse.json](../versions/muse.json)
 
 - **Version source:** `https://api.meta.ai/muse-code/channels/muse-stable`
 - **Asset:** `https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version={v}&file=muse-{x86,aarch64}-linux`
 - **Checksum:** `…&version={v}&file=manifest.json`, `artifacts.{x86,aarch64}_linux.checksum` (SHA-256)
 - **Version probe:** `muse --version`
 
-## T3 Code: ✅ x86_64 · 🔲 aarch64 · pins [versions/t3code.json](../versions/t3code.json), [t3.json](../versions/t3.json) and their `-nightly` twins
+## T3 Code: ✅ x86_64 · ✅ aarch64 · pins [versions/t3code.json](../versions/t3code.json), [t3.json](../versions/t3.json) and their `-nightly` twins
 
 - **Latest:** the GitHub GraphQL `latestRelease` of `pingdotgg/t3code` (the latest channel, named after upstream's desktop update channel).
-- **Nightly:** the newest `vX.Y.Z-nightly.<date>.<n>` prerelease, never a latest-channel release. Previews (`-preview.`), `android-*` and drafts are skipped on purpose.
+- **Nightly:** the newest `vX.Y.Z-nightly.<date>.<n>` prerelease, never a latest-channel release. Previews (`-preview.`), `android-*`, `update-feed` and drafts are skipped on purpose.
 - **Completeness:** a release counts only once all seven assets below are listed (the two CLI archives, the two desktop `.deb`s, `SHA256SUMS`, and both Linux update feeds: `latest-linux.yml` / `latest-linux-arm64.yml` on latest, `nightly-linux.yml` / `nightly-linux-arm64.yml` on nightly).
-- **Immutable releases:** for any GitHub-released package whose release has `immutable: true` (currently `opencode`), the updater verifies the release attestation with `gh release verify` whenever the pin's tag, assets, or tag commit changes (skipping unchanged hourly pins when license URLs record the commit) and confirms the attested tag ref and asset SHA-256 digests match.
 - **Electron:** the desktop pins record the exact Electron upstream bundles (`apps/desktop/package.json` at the release's commit; `null` when it isn't a plain X.Y.Z), which the build checks against the `.deb`'s program. `electron = "auto"` (the default) runs the app on nixpkgs' `electron_N-bin` of that major when it's usable and at least as new, built into a separate slimmed `t3code-electron` runtime (`pkgs/t3code/electron.nix`, renamed `t3code` with a tiny packaged-mode bootstrapper in `pkgs/t3code/electron-app/`) so T3 Code bumps and `nightly` reuse it without re-copying or re-downloading Electron; both runtimes are built and smoke-tested, and a release whose nixpkgs runtime alone fails ships on bundled (`ci/electron-fallback.json`, `lib/electron.nix`). Which one each Desktop app package runs is recorded in `ci/electron-runtime.json` (evaluated from the package in the update run's resolve job, best effort), which the status page and the release notes name; the `electron-runtime` check fails an entry that describes its tree and isn't what the package evaluates to.
 
 | Package | Asset | Checksum | Version probe |
@@ -105,8 +112,8 @@ Checked against upstream on 2026-11-12.
 ## NixOS stable: pin [versions/nixpkgs-stable.json](../versions/nixpkgs-stable.json), snapshot [versions/stable/](../versions/stable/)
 
 - **What:** every package above but the nightlies, built on the newest released NixOS (`legacyPackages.<system>.stable`), from the snapshot's copy of the pins
-- **Version source:** the newest released `nixos-YY.MM` channel's revision (prefetched; a move waits until the stable set needs nothing cache.nixos.org lacks), checked with each new T3 Code on the latest channel and at least weekly
-- **Checks:** the stable acceptance suite (`lib/stable-suite.nix`) on both systems, as `stable-<check>` (the snapshot) and `stable-next-<check>` (the current pins), plus the desktop smoke; the snapshot moves at publish only to a set whose stable-next checks all passed
+- **Version source:** the newest released `nixos-YY.MM` channel's revision (prefetched; a move waits until the stable set needs nothing cache.nixos.org lacks), checked with each new T3 Code on the latest channel, at least weekly, and immediately when a newer NixOS release leaves beta
+- **Checks:** the stable acceptance suite (`lib/stable-suite.nix`) on both systems, as `stable-<check>` (the snapshot) and `stable-next-<check>` (the current pins), plus the desktop smoke (update runs skip unaffected stable legs); the snapshot moves at publish only to a set whose stable-next checks all passed
 - **Downloads:** the resolve job asks for every file the snapshot pins on each run (`stable-unfetchable` when one is gone)
 
 ## Vendors with no checksum source
@@ -187,6 +194,8 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
     `wrapBuddy: cannot map config`). `ldd` and `patchelf` no longer
     describe it; `LD_TRACE_LOADED_OBJECTS=1 <binary>` shows what it
     really loads.
+  - Its wrapper puts nixpkgs' `fzf` and `ripgrep` on `PATH` (it would
+    otherwise download its own).
   - It writes `$TMPDIR/opencode` on start.
   - 2.x embeds an `opencode-pty` helper that it writes to its own bin
     folder and runs, unpatched, so it needs nix-ld on NixOS. It serves only
@@ -204,16 +213,23 @@ the new file (see [MAINTAINING.md](../MAINTAINING.md)).
   tested here (it needs an account).
 - **claude-code:** a Bun-compiled executable, patched with plain
   autoPatchelf. Its wrapper sets `DISABLE_AUTOUPDATER`,
-  `DISABLE_INSTALLATION_CHECKS` and `DISABLE_UPDATES`, and
-  `CLAUDE_CODE_CERT_STORE=system` unless the user set it.
-- **grok, muse:** static binaries; nothing to patch. Only `grok` goes on
-  `PATH`. The binary also answers to `agent`, which belongs to cursor.
+  `DISABLE_INSTALLATION_CHECKS` and `DISABLE_UPDATES`,
+  `CLAUDE_CODE_CERT_STORE=system` unless the user set it, and puts
+  nixpkgs' `bubblewrap` and `socat` on `PATH` for its sandbox.
+- **grok, muse:** static binaries; nothing to patch. For `grok`, only
+  `grok` goes on `PATH` (the binary also answers to `agent`, which belongs
+  to cursor), and T3 Code dropped its `grok` driver in `0.1.14` (and
+  nightlies from `0.1.14-nightly.20261201.5530` on;
+  `pkgs/t3code/gone-providers.nix`), so `grok` is packaged for standalone
+  use only.
 - **cursor-agent:** a bash launcher runs the bundled `node` on `index.js`.
   The folder also holds Node single-file executables, `rg`, a sandbox
-  helper and native add-ons. The dynamically linked files are patched; the
-  static helpers (`rg` and `crepectl`, and `cursorsandbox` on x86_64) are
-  left as shipped. Both `agent` and `cursor-agent` go on `PATH`; T3 Code
-  runs cursor through its SDK and looks up neither.
+  helper and native add-ons. The dynamically linked files are patched
+  (including `cursorsandbox` on aarch64); the static helpers (`rg` and
+  `crepectl`, and `cursorsandbox` on x86_64) are left as shipped, and the
+  wrapper puts nixpkgs' `coreutils` on `PATH`. Both `agent` and
+  `cursor-agent` go on `PATH`; T3 Code runs cursor through its SDK and
+  looks up neither.
 - **antigravity:** one dynamically linked binary, patched with plain
   autoPatchelf. `agy acp` (what t3code starts) runs. On start it writes a
   `webm_encoder` helper to `~/.gemini/antigravity-cli/bin` whose
@@ -330,7 +346,7 @@ unless dated otherwise):
   installation exists and `~/.local/bin` is missing from PATH. The wrapped
   command reports no installation issues. Both print the `/doctor` footer.
 
-## t3code findings (build step 3)
+## T3 Code findings
 
 - `t3code` and `t3` bundle providers only when listed in `providers` (none
   by default). t3code's server puts the login-shell `PATH` ahead of the
@@ -338,12 +354,12 @@ unless dated otherwise):
   wins over any bundled one (kept by the user's choice; see the README).
 - t3code enables only codex and claude by default; the others are switched
   on in its settings.
-- On a Nix install, T3 Code (0.1.13 and the 2026-11-27 nightlies) offers no
-  update for a provider it finds in the Nix store: its maintenance resolver
-  makes any `/nix/store/` command path "manual only" (`canUpdate: false`),
-  so neither the sidebar nor Settings' "Update all" lists it. (Older
-  releases reported `canUpdate: true` for claude, grok and pi, with their own
-  update command, which the guards refuse.)
+- Since 0.1.13 (and the 2026-11-27 nightlies), T3 Code offers no update on
+  a Nix install for a provider it finds in the Nix store: its maintenance
+  resolver makes any `/nix/store/` command path "manual only"
+  (`canUpdate: false`), so neither the sidebar nor Settings' "Update all"
+  lists it. (Older releases reported `canUpdate: true` for claude, grok
+  and pi, with their own update command, which the guards refuse.)
 - Antigravity is found through a link named `agy_acp_server.par` to `agy`,
   which lives only on t3code's `PATH` when `antigravity` is bundled
   (`pkgs/t3code/wrap.nix`).
