@@ -184,6 +184,18 @@ test("reconcile: a disabled pages.yml is enabled too", async () => {
   assert.ok(o.some((x) => x.kind === "pages-enabled"));
 });
 
+test("reconcile: a disabled vm-tests.yml is enabled too", async () => {
+  const repo = new Repo({ t3code: "0.1.9" });
+  const wf = join(repo.work, ".github", "workflows");
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(join(wf, "vm-tests.yml"), "name: vm-tests\n");
+  const gh = new Fake();
+  gh.workflows["vm-tests.yml"] = "disabled_inactivity";
+  const o = await reconcile(gh, wf);
+  assert.equal(gh.workflows["vm-tests.yml"], "active");
+  assert.ok(o.some((x) => x.kind === "vm-tests-enabled"));
+});
+
 test("gate: only .github/ and scripts/ changes make a definition stale", () => {
   const repo = new Repo({ grok: "1" });
   const defined = repo.head();

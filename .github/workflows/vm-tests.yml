@@ -1,0 +1,54 @@
+# Weekly and manual NixOS VM tests for the server modules (lib/vm-test.nix
+# and lib/vm-test-home-manager.nix). Kept out of branch CI and flake checks
+# because they need KVM and are heavier than the sandbox checks. Scheduled runs
+# execute on main once UPDATES is true; manual dispatches can test any branch.
+name: vm-tests
+on:
+  schedule:
+    - cron: "23 5 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vm-test:
+    if: github.event_name == 'workflow_dispatch' || (vars.UPDATES == 'true' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [server, homeManager]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check KVM and Nix system-features
+        run: |
+          if [ ! -c /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::error::/dev/kvm is missing or not read/write accessible on this runner"
+            ls -la /dev/kvm 2>&1 || true
+            exit 1
+          fi
+          features=$(nix config show system-features | tr '\n' ' ')
+          echo "Nix system-features: $features"
+          for feature in kvm nixos-test; do
+            case " $features " in
+              *" $feature "*) ;;
+              *)
+                echo "::error::Nix system-features is missing '$feature' (got: $features)"
+                exit 1
+                ;;
+            esac
+          done
+      - name: Run VM test
+        timeout-minutes: 25
+        env:
+          TEST: ${{ matrix.test }}
+        run: nix build --no-link --no-accept-flake-config -L ".#legacyPackages.x86_64-linux.vmTests.$TEST"
