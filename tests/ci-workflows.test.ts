@@ -22,7 +22,7 @@ test("workflows: afterPublish notes are written only after publish and ci.yml ru
   assert.ok(wf.indexOf("- name: Notes for after the publish") > wf.indexOf("node scripts/ci/publish.ts"), "after publish");
   assert.match(step, /^- name: Notes for after the publish\n\s+if: steps\.publish\.outcome == 'success' && \(steps\.publish\.outputs\.published != '' \|\| inputs\.dry_run\)\n\s+run: \|\n\s+jq '\{observations: \.afterPublish\}' "\$RUNNER_TEMP\/obs\/observations-verdict\.json" > "\$RUNNER_TEMP\/obs\/observations-after-publish\.json"/);
   const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
-  assert.match(ci, /PATH="\$DESKTOP_TOOLS_PATH:\$PATH" node scripts\/ci\/test\.ts branch \$\{\{ matrix\.system \}\} results --desktop --part=\$\{\{ matrix\.part \}\}\n/);
+  assert.match(ci, /DESKTOP: \$\{\{ matrix\.part == 'desktop' && '--desktop' \|\| '' \}\}\n\s+run: \|\n\s+PATH="\$\{DESKTOP_TOOLS_PATH:\+\$DESKTOP_TOOLS_PATH:\}\$PATH" \\\n\s+node scripts\/ci\/test\.ts branch \$\{\{ matrix\.system \}\} results \$\{DESKTOP:\+"\$DESKTOP"\} --part=\$\{\{ matrix\.part \}\}\n/);
   both(tmp, "final", true);
   assert.deepEqual(narrow.verdict(inputs, tmp, "final", ["grok"]).afterPublish, []);
 });
@@ -473,9 +473,13 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
   const ci = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "ci.yml"), "utf8");
   // A job's text, up to the blank line before the next job (or its comment).
   const jobOf = (name: string) => ci.slice(ci.indexOf(`\n  ${name}:\n`) + 1).split(/\n\n  (?=[#a-z])/)[0];
-  const test = jobOf("test"), stable = jobOf("stable"), tested = jobOf("tested");
+  const oneCommit = jobOf("one-commit"), test = jobOf("test"), stable = jobOf("stable"), stableNext = jobOf("stable-next"), tested = jobOf("tested");
   const matrix = (body: string) => /\n    strategy:\n[\s\S]*?\n    runs-on: .*\n/.exec(body)?.[0];
   assert.ok(matrix(stable), "stable has a matrix");
+  assert.ok(matrix(stableNext), "stable-next has a matrix");
+  // one-commit exposes whether the NixOS-stable snapshot is behind, gating stable-next.
+  assert.match(oneCommit, /\n    outputs:\n      behind: \$\{\{ steps\.snapshot\.outputs\.behind \}\}\n/);
+  assert.match(oneCommit, /run: \|\n\s+behind=\$\(node scripts\/lib\/snapshot\.ts behind\)\n\s+\[ "\$behind" = true \] \|\| \[ "\$behind" = false \] \|\| \{ echo "unexpected behind output: \$behind"; exit 1; \}\n\s+echo "behind=\$behind" >> "\$GITHUB_OUTPUT"(?:\n|$)/);
   // Each job's legs: both systems on their runners, times its script's parts
   // (scripts/lib/parts.ts), and fail-fast off.
   const { TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
@@ -484,28 +488,41 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
     .flatMap(([s, r]) => parts.map((p) => `${s} ${r} ${p}`)).sort();
   assert.deepEqual(legs(test), expected(TEST_PARTS));
   assert.deepEqual(legs(stable), expected(STABLE_PARTS));
-  for (const job of [test, stable]) assert.match(matrix(job) ?? "", /\n      fail-fast: false\n/);
+  assert.deepEqual(legs(stableNext), expected(STABLE_PARTS));
+  for (const job of [test, stable, stableNext]) assert.match(matrix(job) ?? "", /\n      fail-fast: false\n/);
   assert.match(stable, /\n    needs: one-commit\n/);
-  // Both jobs need main under the branch's commit (HEAD~1).
-  for (const job of [test, stable]) assert.match(job, /uses: actions\/checkout@[0-9a-f]{40} # .*\n\s+with:\n\s+fetch-depth: 2\n\s+persist-credentials: false\n/);
-  assert.match(stable, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+userns: true\n/);
-  assert.doesNotMatch(stable, /desktop-tools/, "stable.ts builds its smokes' tools itself");
-  // No Nix store cache in either job: builds start from scratch.
-  for (const job of [test, stable]) assert.doesNotMatch(job, /cache-nix-action/);
-  const at = (needle: string) => stable.indexOf(needle);
-  // The step as it was, with its limit; the job leaves 20 minutes over it.
-  const step = stable.slice(at("- name: NixOS stable")).split(/\n      - /)[0];
-  assert.match(step, /^- name: NixOS stable\n\s+timeout-minutes: 45\n\s+run: \|\n/);
-  assert.match(step, /\n\s+node scripts\/ci\/stable\.ts branch \$\{\{ matrix\.system \}\} results --next --branch --parent=HEAD~1 --part=\$\{\{ matrix\.part \}\}\n/);
-  const jobLimit = Number(/\n    timeout-minutes: (\d+)/.exec(stable)?.[1]);
-  const steps = [...stable.matchAll(/\n {8}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
-  assert.ok(steps.length >= 1 && jobLimit - steps.reduce((a, b) => a + b, 0) >= 20, `stable: steps ${steps.join("+")}, job ${jobLimit}`);
-  // A successful job has written and uploaded its own result: the check
-  // runs after stable.ts and before the upload, on every success.
-  const guard = stable.slice(at("- name: The result was written")).split(/\n      - /)[0];
-  assert.equal(guard, "- name: The result was written\n        run: test -s results/stable-branch-${{ matrix.system }}-${{ matrix.part }}.json", "no condition or continue-on-error");
-  assert.ok(at("node scripts/ci/stable.ts") < at("- name: The result was written") && at("- name: The result was written") < at("upload-artifact@"));
-  for (const [job, name] of [[test, "results-${{ matrix.system }}-${{ matrix.part }}"], [stable, "results-${{ matrix.system }}-stable-${{ matrix.part }}"]]) {
+  assert.match(stableNext, /\n    needs: one-commit\n    if: needs\.one-commit\.outputs\.behind == 'true'\n/);
+  // Every build job needs main under the branch's commit (HEAD~1).
+  for (const job of [test, stable, stableNext]) assert.match(job, /uses: actions\/checkout@[0-9a-f]{40} # .*\n\s+with:\n\s+fetch-depth: 2\n\s+persist-credentials: false\n/);
+  assert.match(test, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+userns: true\n\s+desktop-tools: \$\{\{ matrix\.part == 'desktop' \}\}\n/);
+  for (const job of [stable, stableNext]) {
+    assert.match(job, /uses: \.\/\.github\/actions\/setup\n\s+with:\n\s+userns: true\n/);
+    assert.doesNotMatch(job, /desktop-tools/, "stable.ts builds its smokes' tools itself");
+  }
+  // No Nix store cache in any job: builds start from scratch.
+  for (const job of [test, stable, stableNext]) assert.doesNotMatch(job, /cache-nix-action/);
+  // Both stable jobs keep their 45m step limit and 20m headroom, and check
+  // their result file before uploading.
+  for (const [label, job, stepName, group, suffix] of [
+    ["stable", stable, "NixOS stable", "stable", ""],
+    ["stable-next", stableNext, "NixOS stable-next", "next", "-next"],
+  ] as const) {
+    const at = (needle: string) => job.indexOf(needle);
+    const step = job.slice(at(`- name: ${stepName}`)).split(/\n      - /)[0];
+    assert.match(step, new RegExp(`^- name: ${stepName}\\n\\s+timeout-minutes: 45\\n\\s+run: \\|\\n`), label);
+    assert.match(step, new RegExp(`\\n\\s+node scripts/ci/stable\\.ts branch \\$\\{\\{ matrix\\.system \\}\\} results --next --branch --parent=HEAD~1 --part=\\$\\{\\{ matrix\\.part \\}\\} --group=${group}\\n`), label);
+    const jobLimit = Number(/\n    timeout-minutes: (\d+)/.exec(job)?.[1]);
+    const steps = [...job.matchAll(/\n {8}timeout-minutes: (\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(steps.length >= 1 && jobLimit - steps.reduce((a, b) => a + b, 0) >= 20, `${label}: steps ${steps.join("+")}, job ${jobLimit}`);
+    const guard = job.slice(at("- name: The result was written")).split(/\n      - /)[0];
+    assert.equal(guard, `- name: The result was written\n        run: test -s results/stable-branch-\${{ matrix.system }}-\${{ matrix.part }}${suffix}.json`, `${label}: no condition or continue-on-error`);
+    assert.ok(at("node scripts/ci/stable.ts") < at("- name: The result was written") && at("- name: The result was written") < at("upload-artifact@"), label);
+  }
+  for (const [job, name] of [
+    [test, "results-${{ matrix.system }}-${{ matrix.part }}"],
+    [stable, "results-${{ matrix.system }}-stable-${{ matrix.part }}"],
+    [stableNext, "results-${{ matrix.system }}-stable-${{ matrix.part }}-next"],
+  ]) {
     const upload = job.slice(job.indexOf("upload-artifact@")).split(/\n      - /)[0];
     assert.match(upload, new RegExp(`\\n\\s+name: ${name.replace(/[$.{}\\]/g, "\\$&")}\\n`));
     assert.match(upload, /if-no-files-found: error\n/);
@@ -513,38 +530,15 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
     assert.match(upload, /\n\s+path: results\n/);
   }
   assert.doesNotMatch(test, /stable\.ts/, "the default job no longer runs it");
-  // The runner line and sampler, in both jobs, the same step: after the
-  // checkout (which cleans the folder), before setup (whose Nix build
-  // counts). The script reads /proc only and leaves its loop to the runner,
-  // which ends it with the job.
-  for (const [name, job] of [["test", test], ["stable", stable]] as const) {
-    const sampler = job.slice(job.indexOf("- name: The runner, and a sampler for the job's length")).split(/\n      - /)[0];
-    assert.equal(sampler, '- name: The runner, and a sampler for the job\'s length\n        run: scripts/ci/sample.sh "results/sampler-$GITHUB_JOB-${{ matrix.system }}-${{ matrix.part }}.txt"', name);
-    assert.ok(job.indexOf("actions/checkout@") < job.indexOf("- name: The runner, and a sampler") && job.indexOf("- name: The runner, and a sampler") < job.indexOf("actions/setup"), name);
-  }
-  const sample = readFileSync(join(import.meta.dirname, "..", "scripts", "ci", "sample.sh"), "utf8").split("\n").filter((l) => l && (!l.startsWith("#") || l.startsWith("#!"))).join("\n");
-  assert.equal(sample, [
-    "#!/usr/bin/env bash",
-    "set -eu",
-    "file=$1",
-    "cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)",
-    "[ -n \"$cpu\" ] || cpu=$(sed -n 's/^CPU \\(implementer\\|part\\)[[:space:]]*: /\\1 /p' /proc/cpuinfo | head -2 | paste -sd ' ')",
-    'echo "CPU: $cpu; image: ${ImageOS:-} ${ImageVersion:-}"',
-    'mkdir -p "$(dirname "$file")"',
-    "sample() {",
-    "  while :; do",
-    '    echo "$(date +%s%3N) $(head -1 /proc/stat) $(awk \'NR > 2 && $1 != "lo:" { r += $2; t += $10 } END { print r, t }\' /proc/net/dev)"',
-    "    sleep 1",
-    "  done",
-    "}",
-    'sample > "$file" 2>/dev/null &',
-  ].join("\n"), "the sampler script, exactly (it runs on every branch CI job)");
+  // The temporary timing pilot's sampler script is gone.
+  assert.ok(!existsSync(join(import.meta.dirname, "..", "scripts", "ci", "sample.sh")));
+  assert.doesNotMatch(ci, /sample\.sh|sampler/);
   // `test` checks its own result was written before the upload, as `stable` does.
   const written = test.slice(test.indexOf("- name: The result was written")).split(/\n      - /)[0];
   assert.equal(written, "- name: The result was written\n        run: test -s results/branch-${{ matrix.system }}-${{ matrix.part }}.json");
   assert.ok(test.indexOf("node scripts/ci/test.ts") < test.indexOf("- name: The result was written") && test.indexOf("- name: The result was written") < test.indexOf("upload-artifact@"));
-  // `tested` needs both and checks each job's own result as well as the files.
-  assert.match(tested, /\n    needs: \[one-commit, test, stable\]\n/);
+  // `tested` needs every job and checks each job's own result as well as the files.
+  assert.match(tested, /\n    needs: \[one-commit, test, stable, stable-next\]\n/);
   // The posting step runs whatever happened, with each job's result and the
   // download's outcome (a tolerated download failure is `failure` there).
   const job = workflow("ci.yml").jobs.tested;
@@ -554,8 +548,9 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
   assert.equal(post.if, "always()");
   assert.equal(post["continue-on-error"], undefined, "a failed tested status step must fail the job");
   for (const [key, expr] of Object.entries({
-    ONE_COMMIT: "${{ needs.one-commit.result }}", TEST: "${{ needs.test.result }}",
-    STABLE: "${{ needs.stable.result }}", DOWNLOAD: "${{ steps.download.outcome }}",
+    ONE_COMMIT: "${{ needs.one-commit.result }}", BEHIND: "${{ needs.one-commit.outputs.behind }}",
+    TEST: "${{ needs.test.result }}", STABLE: "${{ needs.stable.result }}",
+    STABLE_NEXT: "${{ needs.stable-next.result }}", DOWNLOAD: "${{ steps.download.outcome }}",
   })) assert.equal(post.env[key], expr, `the tested step reads ${key}`);
   assert.match(tested, /\[ "\$TEST" = success \] && \[ "\$STABLE" = success \]/);
   assert.match(tested, /\n    if: always\(\)\n/);
@@ -580,7 +575,7 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
         // user's bashrc otherwise).
         execFileSync("bash", ["--noprofile", "--norc", "-e", "-c", script], { cwd: dir, stdio: "pipe", timeout: 30_000,
           env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", SHA: "abc", URL: "u", GH_TOKEN: "t",
-            ONE_COMMIT: "success", TEST: "success", STABLE: "success", DOWNLOAD: "success", ...env } });
+            ONE_COMMIT: "success", BEHIND: "false", TEST: "success", STABLE: "success", STABLE_NEXT: "skipped", DOWNLOAD: "success", ...env } });
       } catch (e: any) { code = e.status; }
       const args = existsSync(join(dir, "posted")) ? readFileSync(join(dir, "posted"), "utf8") : "";
       return { code, state: /state=(\w+)/.exec(args)?.[1] };
@@ -589,28 +584,55 @@ test("workflow: branch CI runs the suite and NixOS stable in parts, and `tested`
     }
   };
   const good: Record<string, unknown> = {};
+  const goodBehind: Record<string, unknown> = {};
   for (const system of SYSTEMS) {
-    for (const part of TEST_PARTS) good[`branch-${system}-${part}.json`] = { passed: true, failed: [] };
-    for (const part of STABLE_PARTS) good[`stable-branch-${system}-${part}.json`] = { branch: [] };
+    for (const part of TEST_PARTS) {
+      good[`branch-${system}-${part}.json`] = { passed: true, failed: [] };
+      goodBehind[`branch-${system}-${part}.json`] = { passed: true, failed: [] };
+    }
+    for (const part of STABLE_PARTS) {
+      good[`stable-branch-${system}-${part}.json`] = { branch: [], behind: false };
+      goodBehind[`stable-branch-${system}-${part}.json`] = { branch: [], behind: true };
+      goodBehind[`stable-branch-${system}-${part}-next.json`] = { branch: [], behind: true };
+    }
   }
-  const without = (name: string) => Object.fromEntries(Object.entries(good).filter(([k]) => k !== name));
+  const without = (obj: Record<string, unknown>, name: string) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== name));
   assert.deepEqual(posted({}, good), { code: 0, state: "success" });
+  assert.deepEqual(posted({ BEHIND: "true", STABLE_NEXT: "success" }, goodBehind), { code: 0, state: "success" });
   assert.deepEqual(posted({ GH_EXIT: "23" }, good), { code: 23, state: "success" },
     "the tested job must fail when posting its successful status fails");
-  const failing: Record<string, string>[] = [{ STABLE: "failure" }, { STABLE: "cancelled" }, { TEST: "failure" }, { ONE_COMMIT: "failure" }, { DOWNLOAD: "failure" }];
+  const failing: Record<string, string>[] = [
+    { STABLE: "failure" }, { STABLE: "cancelled" }, { TEST: "failure" }, { ONE_COMMIT: "failure" }, { DOWNLOAD: "failure" },
+    { STABLE_NEXT: "failure" }, { STABLE_NEXT: "success" }, { BEHIND: "" }, { BEHIND: "maybe" },
+  ];
   for (const env of failing)
     assert.deepEqual(posted(env, good), { code: 1, state: "failure" }, JSON.stringify(env));
+  for (const env of [{ BEHIND: "true", STABLE_NEXT: "skipped" }, { BEHIND: "true", STABLE_NEXT: "failure" }, { BEHIND: "true", STABLE_NEXT: "cancelled" }])
+    assert.deepEqual(posted(env, goodBehind), { code: 1, state: "failure" }, JSON.stringify(env));
   // The script names every part's file, with the parts of scripts/lib/parts.ts.
   assert.match(script, new RegExp(`for part in ${TEST_PARTS.join(" ")}; do files\\+=`));
-  assert.match(script, new RegExp(`for part in ${STABLE_PARTS.join(" ")}; do stable\\+=`));
-  const stray = { ...without("branch-x86_64-linux-rest2.json"), "branch-x86_64-linux-rest3.json": { passed: true, failed: [] } };
-  for (const files of [stray, without("stable-branch-aarch64-linux-b.json"), without("branch-x86_64-linux-rest2.json"),
-    { ...good, "stable-branch-x86_64-linux-a.json": { branch: ["stable-t3"] } }, { ...good, "branch-x86_64-linux-rest2.json": "" },
+  assert.match(script, new RegExp(`for part in ${STABLE_PARTS.join(" ")}; do\\n\\s+stable\\+=`));
+  const stray = { ...without(good, "branch-x86_64-linux-rest2.json"), "branch-x86_64-linux-rest3.json": { passed: true, failed: [] } };
+  for (const files of [stray, without(good, "stable-branch-aarch64-linux-b.json"), without(good, "branch-x86_64-linux-rest2.json"),
+    { ...good, "stable-branch-x86_64-linux-a.json": { branch: ["stable-t3"], behind: false } },
+    { ...good, "stable-branch-x86_64-linux-a.json": { branch: [], behind: true } },
+    { ...good, "stable-branch-x86_64-linux-a.json": { branch: [] } },
+    { ...good, "stable-branch-x86_64-linux-a.json": { branch: [], behind: "false" } },
+    { ...good, "branch-x86_64-linux-rest2.json": "" },
     { ...good, "stable-branch-x86_64-linux-b.json": "" },
     // An empty file beside one holding two results: still a file short.
     { ...good, "branch-x86_64-linux-rest2.json": "", "branch-x86_64-linux-rest1.json": '{"passed":true}\n{"passed":true}\n' },
-    { ...good, "stable-branch-x86_64-linux-b.json": "", "stable-branch-x86_64-linux-a.json": '{"branch":[]}\n{"branch":[]}\n' }, { ...good, "branch-aarch64-linux-desktop.json": { passed: false, failed: ["t3"] } }])
+    { ...good, "stable-branch-x86_64-linux-b.json": "", "stable-branch-x86_64-linux-a.json": '{"branch":[],"behind":false}\n{"branch":[],"behind":false}\n' },
+    { ...good, "branch-aarch64-linux-desktop.json": { passed: false, failed: ["t3"] } }])
     assert.deepEqual(posted({}, files), { code: 1, state: "failure" }, Object.keys(files).join(" "));
+  // When behind, every stable-next part file is required, non-empty, passing and behind: true.
+  for (const files of [
+    without(goodBehind, "stable-branch-aarch64-linux-b-next.json"),
+    { ...goodBehind, "stable-branch-x86_64-linux-a-next.json": { branch: ["stable-next-t3"], behind: true } },
+    { ...goodBehind, "stable-branch-x86_64-linux-b-next.json": { branch: [], behind: false } },
+    { ...goodBehind, "stable-branch-x86_64-linux-b-next.json": "" },
+  ])
+    assert.deepEqual(posted({ BEHIND: "true", STABLE_NEXT: "success" }, files), { code: 1, state: "failure" }, Object.keys(files).join(" "));
 });
 
 test("workflow: update runs test and final in parts, merged for every job that reads the results; no store cache", async () => {

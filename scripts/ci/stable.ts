@@ -9,12 +9,14 @@
 //
 // With --part, only that part's checks (scripts/lib/parts.ts: a, with the
 // runner smokes, or b) are built, and its result is
-// OUT_DIR/stable-SET-SYSTEM-PART.json. Branch CI builds both groups in a
-// part (part a also checks the default checks against a moved snapshot);
-// `branch` then covers that part's checks. The update runs build one group
-// per job (--group=stable, or --group=next into
-// OUT_DIR/stable-SET-SYSTEM-PART-next.json, where part a also runs the
-// equivalence step); merge-parts.ts writes the whole file from them.
+// OUT_DIR/stable-SET-SYSTEM-PART.json. With --group=stable or --group=next
+// (into OUT_DIR/stable-SET-SYSTEM-PART-next.json), one group runs per job
+// so the two build side by side: in the update runs (where part a's
+// stable-next job also runs the equivalence step, and merge-parts.ts writes
+// the whole file from them), and in branch CI (where `stable` runs
+// --group=stable and `stable-next` runs --group=next only when the snapshot
+// is behind; when current, `stable` part a still checks stable vs
+// stable-next equivalence). Without --group, both groups run in one process.
 // The tested tree is HASH (the update workflow's candidate tree, exactly what
 // publish would commit), or else HEAD plus the working tree's changes.
 //
@@ -206,9 +208,9 @@ export function evaluate(src: string, attr: string): { drvs: Drvs; failed: strin
 const groupAttr = (system: string, prefix: Prefix) => `legacyPackages.${system}.${prefix === "stable-" ? "stableChecks" : "stableNextChecks"}`;
 
 /** Evaluate, build (failures once more) and smoke-test a group. */
-export async function runGroup(src: string, system: string, prefix: Prefix, withSmokes: boolean, part?: StablePart): Promise<{ group: Group; drvs: Drvs; evalClean: boolean }> {
+export async function runGroup(src: string, system: string, prefix: Prefix, withSmokes: boolean, part?: StablePart): Promise<{ group: Group; drvs: Drvs; evalClean: boolean; evalComplete: boolean; evalFailed: string[] }> {
   const e = evaluate(src, groupAttr(system, prefix));
-  if (!e.complete) return { group: { complete: false, failed: [] }, drvs: {}, evalClean: false };
+  if (!e.complete) return { group: { complete: false, failed: [] }, drvs: {}, evalClean: false, evalComplete: false, evalFailed: [] };
   const evalClean = e.failed.length === 0;
   // A part builds its own checks (all of them evaluated: `drvs` stays whole);
   // the smokes are part a's.
@@ -217,17 +219,17 @@ export async function runGroup(src: string, system: string, prefix: Prefix, with
   // Failures once more; what's still missing must be a proven failure, or
   // the group has no complete result (nothing held, no evidence).
   const second = nix.build(e.drvs, nix.build(e.drvs, names).missing);
-  if (!second.proven) return { group: { complete: false, failed: [] }, drvs: e.drvs, evalClean };
+  if (!second.proven) return { group: { complete: false, failed: [] }, drvs: e.drvs, evalClean, evalComplete: true, evalFailed: e.failed };
   const failed = [...e.failed.filter((n) => part === undefined || stablePart(n) === part), ...second.missing];
   if (withSmokes) {
     const s = await smokeFailures(src, system, prefix, e.drvs, smokes);
-    if (s === null) return { group: { complete: false, failed: [] }, drvs: e.drvs, evalClean };
+    if (s === null) return { group: { complete: false, failed: [] }, drvs: e.drvs, evalClean, evalComplete: true, evalFailed: e.failed };
     failed.push(...s);
   }
   const all = smokesOfGroup(prefix);
   const notApplicable = Object.keys(e.drvs).filter((n) => e.drvs[n].na && (part === undefined || stablePart(n) === part))
     .flatMap((n) => [n, ...Object.keys(all).filter((sm) => all[sm].pkg === n)]).sort();
-  return { group: { complete: true, failed: [...new Set(failed)].sort(), ...(notApplicable.length ? { notApplicable } : {}) }, drvs: e.drvs, evalClean };
+  return { group: { complete: true, failed: [...new Set(failed)].sort(), ...(notApplicable.length ? { notApplicable } : {}) }, drvs: e.drvs, evalClean, evalComplete: true, evalFailed: e.failed };
 }
 
 /** The runner smokes that fail: the desktop smoke on <prefix>t3code (and
@@ -356,15 +358,30 @@ export function parentOutcomes(parentSrc: string, system: string, prefix: Prefix
   };
 }
 
-/** `--group=stable|next` (update runs, with --part and --next): one of the
- * two groups per job, so they build side by side. Without it, both in one. */
+/** Disagreements between two evaluated stable groups (stable- and
+ * stable-next-): any check whose derivations differ, that exists in only one
+ * group, or that fails to evaluate in only one group. Shared evaluation
+ * failures (absent from both `drvs` and present in both `failed`) match. */
+export function evalMismatches(
+  s: { complete: boolean; drvs: Drvs; failed: string[] },
+  n: { complete: boolean; drvs: Drvs; failed: string[] },
+): string[] {
+  if (!n.complete) return ["(stable-next checks don't evaluate)"];
+  if (!s.complete) return [];
+  const sFail = new Set(s.failed.map((k) => k.slice("stable-".length)));
+  const nFail = new Set(n.failed.map((k) => k.slice("stable-next-".length)));
+  const failDiff = [...sFail, ...nFail].filter((k) => sFail.has(k) !== nFail.has(k));
+  return [...new Set([...pairMismatches(s.drvs, n.drvs), ...failDiff])].sort();
+}
+
+/** `--group=stable|next` (with --part and --next): one of the two groups per
+ * job, so they build side by side. Without it, both in one. */
 export function groupArg(argv: string[]): "stable" | "next" | undefined {
   const args = argv.filter((a) => a === "--group" || a.startsWith("--group="));
   if (args.length === 0) return undefined;
   const g = args.length === 1 ? args[0].slice("--group=".length) : "";
   if (g !== "stable" && g !== "next") throw new Error("--group must be given once, as stable or next");
   if (!argv.some((a) => a.startsWith("--part=")) || !argv.includes("--next")) throw new Error(`--group=${g} needs --part and --next`);
-  if (argv.includes("--branch")) throw new Error("--group is for the update runs, not --branch");
   return g;
 }
 
@@ -402,7 +419,7 @@ export async function main(argv: string[]): Promise<void> {
         rmSync(base, { recursive: true, force: true });
       }
     }
-    let next: { group: Group; drvs: Drvs; evalClean: boolean } | null = null;
+    let next: { group: Group; drvs: Drvs; evalClean: boolean; evalComplete: boolean; evalFailed: string[] } | null = null;
     const behind = !current(tested);
     result.behind = behind;
     if (argv.includes("--next") && only !== "stable") {
@@ -420,13 +437,19 @@ export async function main(argv: string[]): Promise<void> {
       }
     }
     if (argv.includes("--branch")) {
-      const parentSrc = unpack(run("git", ["rev-parse", `${argv.find((a) => a.startsWith("--parent="))?.slice(9) || "HEAD~1"}^{tree}`]));
+      const needStableParent = !!stable && stable.group.complete && stable.group.failed.length > 0;
+      const needNextParent = !!next && next.group.complete && next.group.failed.length > 0;
+      const parentSrc = needStableParent || needNextParent
+        ? unpack(run("git", ["rev-parse", `${argv.find((a) => a.startsWith("--parent="))?.slice(9) || "HEAD~1"}^{tree}`]))
+        : null;
       try {
         // One check at a time where the whole group doesn't evaluate, as for
         // the branch: one check main can't evaluate mustn't count every
-        // failure as the branch's.
-        const pe = evaluate(parentSrc, groupAttr(system, "stable-")), pne = evaluate(parentSrc, groupAttr(system, "stable-next-"));
-        const ps = pe.complete ? pe.drvs : null, pn = pne.complete ? pne.drvs : null;
+        // failure as the branch's. Evaluated lazily only when a group has
+        // failures (passing runs never unpack or evaluate the parent).
+        const pe = needStableParent ? evaluate(parentSrc!, groupAttr(system, "stable-")) : null;
+        const pne = needNextParent ? evaluate(parentSrc!, groupAttr(system, "stable-next-")) : null;
+        const ps = pe?.complete ? pe.drvs : null, pn = pne?.complete ? pne.drvs : null;
         // A default check that reads the snapshot, or a stable check that
         // disagrees with stable-next once moved, shows up here, whatever
         // stable-next's result (the move's own step only runs after a pass).
@@ -434,26 +457,37 @@ export async function main(argv: string[]): Promise<void> {
         let mismatched: string[] = [];
         if (part !== "b") {
           if (behind) {
-            const m = unpack(moved(tested));
-            try {
-              changed = defaultsChanged(src, m, system);
-              if (next?.evalClean) {
-                const moved_ = nix.drvs(m, groupAttr(system, "stable-"));
-                mismatched = moved_ ? pairMismatches(moved_, next.drvs) : ["(the moved tree's stable checks don't evaluate)"];
-              }
-            } finally { rmSync(m, { recursive: true, force: true }); }
+            if (only !== "stable") {
+              const m = unpack(moved(tested));
+              try {
+                changed = defaultsChanged(src, m, system);
+                if (next?.evalClean) {
+                  const moved_ = nix.drvs(m, groupAttr(system, "stable-"));
+                  mismatched = moved_ ? pairMismatches(moved_, next.drvs) : ["(the moved tree's stable checks don't evaluate)"];
+                }
+              } finally { rmSync(m, { recursive: true, force: true }); }
+            }
+          } else if (only === "stable") {
+            const ne = evaluate(src, groupAttr(system, "stable-next-"));
+            mismatched = evalMismatches({ complete: stable!.evalComplete, drvs: stable!.drvs, failed: stable!.evalFailed }, ne);
+          } else if (only === "next") {
+            const se = evaluate(src, groupAttr(system, "stable-"));
+            mismatched = se.complete
+              ? evalMismatches(se, { complete: next!.evalComplete, drvs: next!.drvs, failed: next!.evalFailed })
+              : ["(stable checks don't evaluate)"];
           } else if (stable!.evalClean && next?.evalClean) {
             mismatched = pairMismatches(stable!.drvs, next.drvs);
           }
         }
+        const noParent = async (): Promise<Outcome> => { throw new Error("unexpected parent lookup"); };
         result.branch = [
-          ...await branchFailures(stable!.group, stable!.drvs, ps, parentOutcomes(parentSrc, system, "stable-", ps, smokesOf, pe.failed)),
-          ...(next ? await branchFailures(next.group, next.drvs, pn, parentOutcomes(parentSrc, system, "stable-next-", pn, smokesOf, pne.failed)) : []),
+          ...(stable ? await branchFailures(stable.group, stable.drvs, ps, needStableParent ? parentOutcomes(parentSrc!, system, "stable-", ps, smokesOf, pe!.failed) : noParent) : []),
+          ...(next ? await branchFailures(next.group, next.drvs, pn, needNextParent ? parentOutcomes(parentSrc!, system, "stable-next-", pn, smokesOf, pne!.failed) : noParent) : []),
           ...(changed.length ? [`equivalence (moving the snapshot changes ${changed.join(", ")})`] : []),
           ...(mismatched.length ? [`equivalence (stable checks of the moved tree don't match stable-next: ${mismatched.join(", ")})`] : []),
         ];
       } finally {
-        rmSync(parentSrc, { recursive: true, force: true });
+        if (parentSrc) rmSync(parentSrc, { recursive: true, force: true });
       }
     }
   } finally {

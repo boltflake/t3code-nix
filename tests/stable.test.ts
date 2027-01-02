@@ -816,13 +816,14 @@ test("groupArg: one group per job, with --part and --next; given once", () => {
   assert.equal(stable.groupArg(["--next", "--part=a"]), undefined);
   assert.equal(stable.groupArg(["--next", "--part=a", "--group=stable"]), "stable");
   assert.equal(stable.groupArg(["--next", "--part=b", "--group=next"]), "next");
+  assert.equal(stable.groupArg(["--next", "--part=a", "--group=stable", "--branch"]), "stable");
+  assert.equal(stable.groupArg(["--next", "--part=a", "--group=next", "--branch"]), "next");
   assert.throws(() => stable.groupArg(["--next", "--group=next"]), /needs --part and --next/);
   assert.throws(() => stable.groupArg(["--part=a", "--group=stable"]), /needs --part and --next/);
   assert.throws(() => stable.groupArg(["--next", "--part=a", "--group=both"]), /stable or next/);
   assert.throws(() => stable.groupArg(["--next", "--part=a", "--group=equivalence"]), /stable or next/);
   assert.throws(() => stable.groupArg(["--next", "--part=a", "--group=stable", "--group=next"]), /once/);
   assert.throws(() => stable.groupArg(["--next", "--part=a", "--group"]), /once/);
-  assert.throws(() => stable.groupArg(["--next", "--part=a", "--group=next", "--branch"]), /not --branch/);
 });
 
 test("main --group: a part's stable group, or its stable-next, alone; part a's stable-next runs the equivalence step", async () => {
@@ -878,4 +879,129 @@ test("main --group: a part's stable group, or its stable-next, alone; part a's s
   const na = await run(["--part=a", "--group=next"], "stable-candidate-x86_64-linux-a-next.json");
   assert.deepEqual([na.behind, na.move, na.stable], [false, undefined, undefined]);
   assert.deepEqual(na.stableNext, { complete: true, failed: [] });
+});
+
+test("snapshot.ts behind: prints whether the snapshot differs from versions/", () => {
+  const script = join(import.meta.dirname, "..", "scripts", "lib", "snapshot.ts");
+  commit(base);
+  assert.equal(execFileSync(process.execPath, [script, "behind"], { encoding: "utf8" }).trim(), "false");
+  commit({ "versions/codex.json": pin("codex", "2.0.1") });
+  assert.equal(execFileSync(process.execPath, [script, "behind"], { encoding: "utf8" }).trim(), "true");
+});
+
+test("branch CI --group: passing runs never evaluate the parent, current part b skips stable-next, and current part a checks equivalence across all checks", async () => {
+  commit({ ...base, "flake.nix": "# parent\n" });
+  commit({ "flake.nix": "# branch\n" }); // current (!behind)
+  fakeNix();
+  const realDrvs = stable.nix.drvs;
+  const evals: { isParent: boolean; attr: string }[] = [];
+  stable.nix.drvs = (src, attr) => {
+    const isParent = readFileSync(join(src, "flake.nix"), "utf8") === "# parent\n";
+    evals.push({ isParent, attr });
+    return realDrvs(src, attr);
+  };
+  const built: string[][] = [];
+  const realBuild = stable.nix.build;
+  stable.nix.build = (checks, names) => (built.push(names), realBuild(checks, names));
+  stable.smokes.desktop = async () => true;
+  const run = async (args: string[], file: string) => {
+    rmSync("out", { recursive: true, force: true });
+    evals.length = 0; built.length = 0;
+    await stable.main(["branch", "x86_64-linux", "out", "--next", "--branch", "--parent=HEAD~1", ...args]);
+    return JSON.parse(readFileSync(`out/${file}`, "utf8"));
+  };
+  // Current part b (--group=stable): never evaluates stableNextChecks or parent.
+  const sb = await run(["--part=b", "--group=stable"], "stable-branch-x86_64-linux-b.json");
+  assert.deepEqual([sb.behind, sb.branch], [false, []]);
+  assert.equal(sb.stableNext, undefined);
+  assert.ok(!evals.some((e) => e.isParent), "passing run never evaluates parent");
+  assert.ok(!evals.some((e) => e.attr.endsWith("stableNextChecks")), "current part b skips stableNextChecks");
+  // Current part a (--group=stable): evaluates stableNextChecks for equivalence
+  // without building stable-next, and never evaluates parent when passing.
+  const sa = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual([sa.behind, sa.branch], [false, []]);
+  assert.ok(!evals.some((e) => e.isParent), "passing run never evaluates parent");
+  assert.ok(evals.some((e) => e.attr.endsWith("stableNextChecks")), "current part a evaluates stableNextChecks");
+  assert.ok(built.flat().every((n) => n.startsWith("stable-") && !n.startsWith("stable-next-")), "no stable-next builds");
+  // Current part a catches a part b mismatch in stable-next (even though part b skipped it).
+  stable.nix.drvs = (src, attr) => {
+    const d = realDrvs(src, attr);
+    if (!d || !attr.endsWith("stableNextChecks")) return d;
+    return { ...d, "stable-next-codex": { out: "/out/codex-other", drv: "/drv/codex-other.drv" } };
+  };
+  const mis = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual(mis.branch, ["equivalence (stable checks of the moved tree don't match stable-next: codex)"]);
+  // Current part a catches a part b check failing to evaluate only in stable-next.
+  fakeNix();
+  const realOne = stable.nix.one;
+  const realDrvs2 = stable.nix.drvs;
+  stable.nix.drvs = (src, attr) => (attr.endsWith("stableNextChecks") ? null : realDrvs2(src, attr));
+  stable.nix.one = (src, attr) => (attr.endsWith(".stable-next-codex") ? null : realOne(src, attr));
+  const evalFail = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual(evalFail.branch, ["equivalence (stable checks of the moved tree don't match stable-next: codex)"]);
+  // Current part a does not falsely fail when both stable and stable-next share the exact same eval failure.
+  fakeNix(new Set(), new Set(["stable-codex", "stable-next-codex"]));
+  const sharedFail = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual(sharedFail.branch, []);
+  // Current part a catches when only stable fails to evaluate a check while stable-next evaluates (or omits) it.
+  fakeNix(new Set(), new Set(["stable-codex"]));
+  const stableOnlyFail = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual(stableOnlyFail.branch, ["equivalence (stable checks of the moved tree don't match stable-next: codex)"]);
+  assert.deepEqual(
+    stable.evalMismatches(
+      { complete: true, drvs: { "stable-t3code": { out: "/o", drv: "/d.drv" } }, failed: ["stable-codex"] },
+      { complete: true, drvs: { "stable-next-t3code": { out: "/o", drv: "/d.drv" } }, failed: [] },
+    ),
+    ["codex"],
+  );
+  // Current part a catches stableNextChecks failing to evaluate completely.
+  fakeNix();
+  stable.nix.drvs = (src, attr) => (attr.endsWith("stableNextChecks") ? null : realDrvs2(src, attr));
+  const realNames = stable.nix.names;
+  stable.nix.names = (src, attr) => (attr.endsWith("stableNextChecks") ? null : realNames(src, attr));
+  const noNext = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+  assert.deepEqual(noNext.branch, ["equivalence (stable checks of the moved tree don't match stable-next: (stable-next checks don't evaluate))"]);
+});
+
+test("branch CI --group when behind: stable and stable-next split cleanly and blame accurately", async () => {
+  commit({ ...base, "flake.nix": "# parent\n" });
+  commit({ "versions/codex.json": pin("codex", "2.0.1"), "flake.nix": "# branch\n" }); // behind
+  fakeNix();
+  const realDrvs = stable.nix.drvs;
+  const evals: { isParent: boolean; attr: string }[] = [];
+  stable.nix.drvs = (src, attr) => {
+    const isParent = readFileSync(join(src, "flake.nix"), "utf8") === "# parent\n";
+    evals.push({ isParent, attr });
+    return realDrvs(src, attr);
+  };
+  let smoked = 0;
+  stable.smokes.desktop = async () => (smoked++, true);
+  const run = async (args: string[], file: string) => {
+    rmSync("out", { recursive: true, force: true });
+    evals.length = 0; smoked = 0;
+    await stable.main(["branch", "x86_64-linux", "out", "--next", "--branch", "--parent=HEAD~1", ...args]);
+    return JSON.parse(readFileSync(`out/${file}`, "utf8"));
+  };
+  // Leaky default check is caught by stable-next part a, not stable part a or stable-next part b.
+  leaky = true;
+  try {
+    const sa = await run(["--part=a", "--group=stable"], "stable-branch-x86_64-linux-a.json");
+    assert.deepEqual([sa.behind, sa.branch], [true, []]);
+    assert.ok(!evals.some((e) => e.isParent), "passing stable does not evaluate parent");
+    assert.ok(smoked > 0);
+    const na = await run(["--part=a", "--group=next"], "stable-branch-x86_64-linux-a-next.json");
+    assert.equal(na.behind, true);
+    assert.deepEqual(na.branch, ["equivalence (moving the snapshot changes codex, t3code, unit)"]);
+    assert.ok(!evals.some((e) => e.isParent), "passing stable-next does not evaluate parent");
+    assert.ok(smoked > 0);
+    const nb = await run(["--part=b", "--group=next"], "stable-branch-x86_64-linux-b-next.json");
+    assert.deepEqual([nb.behind, nb.branch], [true, []]);
+    assert.equal(smoked, 0);
+  } finally { leaky = false; }
+  // A branch-introduced failure in stable-next part b consults parent and blames the branch.
+  fakeNix();
+  const branchDrvs = stable.evaluate(tmp, "legacyPackages.x86_64-linux.stableNextChecks").drvs;
+  fakeNix(new Set([branchDrvs["stable-next-codex"].drv]));
+  const failedNb = await run(["--part=b", "--group=next"], "stable-branch-x86_64-linux-b-next.json");
+  assert.deepEqual(failedNb.branch, ["stable-next-codex"]);
 });

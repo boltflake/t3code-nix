@@ -135,10 +135,11 @@ export function checkout(tested: string, published: string): void {
 }
 
 if (import.meta.main) {
-  const [cmd, tested, published] = process.argv.slice(2);
-  if (cmd === "checkout" && tested && published) checkout(tested, published);
+  const [cmd, a, b] = process.argv.slice(2);
+  if (cmd === "checkout" && a && b) checkout(a, b);
+  else if (cmd === "behind") console.log(String(!current(a || "HEAD^{tree}")));
   else {
-    console.error("usage: snapshot.ts checkout TESTED_TREE PUBLISHED_TREE");
+    console.error("usage: snapshot.ts checkout TESTED_TREE PUBLISHED_TREE | behind [TREE]");
     process.exit(2);
   }
 }
