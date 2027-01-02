@@ -14,6 +14,7 @@
   gnugrep,
   gnused,
   gawk,
+  jq,
   procps,
   versions,
   t3code,
@@ -209,6 +210,7 @@ let
       gnugrep
       gnused
       gawk
+      jq
       # ps, to check a codex daemon record from before 0.156 as codex does
       procps
     ];
@@ -229,7 +231,15 @@ doctor.overrideAttrs (old: {
     #!${runtimeShell}
     case "\''${1:-}" in
       doctor) shift; exec $out/bin/t3code-nix-doctor "\$@" ;;
-      *) echo "usage: t3code-nix doctor" >&2; exit 2 ;;
+      -h | --help)
+        if [ "\$#" -eq 1 ]; then
+          echo "usage: t3code-nix doctor [--json]"
+          exit 0
+        fi
+        echo "usage: t3code-nix doctor [--json]" >&2
+        exit 2
+        ;;
+      *) echo "usage: t3code-nix doctor [--json]" >&2; exit 2 ;;
     esac
     SH
     chmod +x $out/bin/t3code-nix

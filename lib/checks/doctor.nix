@@ -275,6 +275,7 @@
     ) "pkgs/doctor: every driver in providers.nix needs its command";
     runCommand "doctor-scenarios"
       {
+        nativeBuildInputs = [ pkgs.jq ];
         # Installed, as the app's providers are.
         providers = [
           codex
@@ -1845,6 +1846,257 @@
         if grep -v "^nix --extra-experimental-features nix-command config show \|^nix --extra-experimental-features nix-command store info --json$\|^systemctl --user show t3code-server.service \|^systemctl --user show -p MainPID --value t3code-server.service$\|^systemctl --user show t3code.service \|^systemctl --user show -p UnitPath --value$" $work/calls; then
           echo "a call that isn't a read"; exit 1
         fi
+
+        # --json output mode, CLI flags, escaping, and secret safety.
+        run_json() { # doctor, name, expected exit status, [args...]
+          local doc=$1 name=$2 want=$3
+          shift 3
+          chmod -R u+w $work/home 2>/dev/null || true
+          rm -rf "''${work:?}"/home && mkdir -p $work/home && cp -r $work/scenario/home/. $work/home/
+          chmod -R a-w $work/home
+          before=$(cd $work/home && find . -exec stat -c '%n %s %Y' {} + | sort)
+          p=$work/scenario/path:$work/bin
+          [ -e $work/scenario/minimal-path ] || p=$p:$PATH
+          set +e
+          if [ -e $work/scenario/no-home ]; then
+            env -u HOME -u XDG_CONFIG_HOME T3CODE_DOCTOR_ROOT=$work/scenario/root PATH="$p" \
+              $doc/bin/t3code-nix doctor "$@" > $work/out 2> $work/err
+          else
+            T3CODE_DOCTOR_USER=$(cat $work/scenario/user 2>/dev/null || echo alice) T3CODE_DOCTOR_UID=$(cat $work/scenario/uid 2>/dev/null || echo 1000) \
+              T3CODE_HOME=$(cat $work/scenario/t3home 2>/dev/null) HOME=$work/home T3CODE_DOCTOR_ROOT=$work/scenario/root \
+              PATH="$p" $doc/bin/t3code-nix doctor "$@" > $work/out 2> $work/err
+          fi
+          got=$?
+          set -e
+          echo "== $name (exit $got)"
+          [ "$got" = "$want" ] || { cat $work/out; cat $work/err >&2; echo "$name: exit $got, expected $want"; exit 1; }
+          after=$(cd $work/home && find . -exec stat -c '%n %s %Y' {} + | sort)
+          [ "$before" = "$after" ] || { echo "$name: the home folder changed"; exit 1; }
+        }
+        jcheck() { # jq filter that must evaluate truthy on $work/out
+          jq -e "$1" < $work/out > /dev/null || { echo "jq failed: $1"; cat $work/out; exit 1; }
+        }
+
+        # Clean NixOS system via `t3code-nix doctor --json`.
+        scenario
+        run_json ${doctor} json-good 0 --json
+        [ ! -s $work/err ] || { echo "json-good: unexpected stderr:"; cat $work/err; exit 1; }
+        jcheck '
+          (keys | sort) == ["channel","checks","electron","module","nixpkgs","notes","ok","schemaVersion","summary","version"]
+          and .schemaVersion == 1
+          and .version == "0.1.9"
+          and .channel == "latest"
+          and .nixpkgs == "unstable"
+          and .module == null
+          and .electron == null
+          and .ok == true
+          and .summary.problem == 0
+          and .summary.warn == 0
+          and .summary.ok == (.checks | length)
+          and (.checks | all(
+            (keys | sort) == ["fix","message","section","status"]
+            and (.section | IN("providers","system","usage_data","preview_browser"))
+            and .status == "OK"
+            and (.message | type == "string")
+            and (.fix == null or (.fix | type == "string"))
+          ))
+          and ([.checks[].section] | unique | sort) == ["preview_browser","providers","system","usage_data"]
+          and (.checks | any(.section == "providers" and .message == "codex 1.0 (bundled)" and .fix == null))
+          and (.checks | any(.section == "system" and .message == "binary cache: ${cacheUrl} is set up"))
+          and (.checks | any(.section == "system" and .message == "server: t3code-server is running"))
+          and (.notes | length == 1)
+          and (.notes[0].section == "providers")
+          and (.notes[0].message | contains("binary path set in T3 Code"))
+        '
+        # Read-only calls check under --json too.
+        if grep -v "^nix --extra-experimental-features nix-command config show \|^nix --extra-experimental-features nix-command store info --json$\|^systemctl --user show t3code-server.service \|^systemctl --user show -p MainPID --value t3code-server.service$\|^systemctl --user show t3code.service \|^systemctl --user show -p UnitPath --value$" $work/calls; then
+          echo "json-good: a call that isn't a read"; exit 1
+        fi
+
+        # Repeated --json is idempotent, and direct `t3code-nix-doctor --json` matches.
+        run_json ${doctor} json-good-repeat 0 --json --json
+        [ ! -s $work/err ] || { echo "json-good-repeat: unexpected stderr"; cat $work/err; exit 1; }
+        cp $work/out $work/out-via-wrapper
+        got=0
+        T3CODE_DOCTOR_USER=alice T3CODE_DOCTOR_UID=1000 HOME=$work/home T3CODE_DOCTOR_ROOT=$work/scenario/root \
+          PATH="$work/scenario/path:$work/bin:$PATH" ${doctor}/bin/t3code-nix-doctor --json > $work/out-direct 2> $work/err || got=$?
+        [ "$got" = 0 ] || { echo "json-direct: exit $got"; exit 1; }
+        [ ! -s $work/err ] || { echo "json-direct: unexpected stderr"; cat $work/err; exit 1; }
+        diff -u $work/out-via-wrapper $work/out-direct
+
+        # Module, electron, nixpkgs=stable, and Codex download note fields.
+        scenario
+        mkdir -p $work/scenario/home/.t3/tools/codex
+        touch $work/scenario/home/.t3/tools/codex/active.json
+        run_json ${nixosOn} json-nixos-notes 0 --json
+        jcheck '
+          .module == "nixos"
+          and (.notes | length == 2)
+          and (.notes | any(.section == "providers" and (.message | contains("/tools/codex"))))
+        '
+        run_json ${hmOn} json-hm 0 --json
+        jcheck '.module == "home-manager"'
+        run_json ${electronNixpkgs} json-electron 0 --json
+        jcheck '.electron == "Electron 44.10.2 from nixpkgs (bundled: 44.10.1; auto: nixpkgs 44.10.2 >= bundled 44.10.1)"'
+        run_json ${onStable} json-stable 0 --json
+        jcheck '.nixpkgs == "stable" and .ok == true'
+
+        # Broken system: PROBLEM + WARN + OK, exit 1, ok=false, fix populated.
+        scenario
+        cmd claude
+        echo "https://cache.nixos.org/" > $work/scenario/system-substituters
+        upstream
+        noloader
+        printf 'loaded\nfailed\n' > $work/scenario/unit
+        run_json ${doctor} json-broken 1 --json
+        [ ! -s $work/err ] || { echo "json-broken: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '
+          .ok == false
+          and .summary.problem == ([.checks[] | select(.status == "PROBLEM")] | length)
+          and .summary.warn == ([.checks[] | select(.status == "WARN")] | length)
+          and .summary.ok == ([.checks[] | select(.status == "OK")] | length)
+          and .summary.problem == 3
+          and .summary.warn >= 1
+          and (.checks | any(.section == "system" and .status == "PROBLEM" and (.message | contains("binary cache: not set up")) and (.fix | type == "string" and length > 0)))
+          and (.checks | any(.section == "system" and .status == "PROBLEM" and (.message | contains("t3code-server has failed")) and (.fix | type == "string" and length > 0)))
+          and (.checks | any(.section == "providers" and .status == "WARN" and (.message | contains("claude-code: T3 Code uses your claude")) and (.fix | type == "string" and length > 0)))
+          and (.checks | any(.status == "OK" and .fix == null))
+        '
+
+        # Escaping edge cases: quotes, backslashes, &, ANSI escape codes, tabs, invalid UTF-8, newlines in env.
+        scenario
+        mkdir -p "$work/weird\"dir\\path&1/tools/codex"
+        touch "$work/weird\"dir\\path&1/tools/codex/active.json"
+        printf '%s' "$work/weird\"dir\\path&1" > $work/scenario/t3home
+        printf '\033[31mError: /etc/claude-code "bad\\policy"\t\xffline\033[0m\n' > $work/scenario/root/claude-doctor
+        echo 1 > $work/scenario/root/claude-doctor-rc
+        export T3CODE_TELEMETRY_ENABLED=$'x\nWARN forged'
+        run_json ${doctor} json-escaping 1 --json
+        unset T3CODE_TELEMETRY_ENABLED
+        [ ! -s $work/err ] || { echo "json-escaping: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '
+          .ok == false
+          and .summary.problem == 1
+          and (.checks | any(.section == "providers" and .status == "PROBLEM" and (.message | contains("/etc/claude-code")) and (.message | contains("\"bad\\policy\""))))
+          and (.checks | any(.section == "usage_data" and .status == "WARN" and (.message | contains("rejected"))))
+          and (.notes | any(.message | contains("weird\"dir\\path&1/tools/codex")))
+        '
+        ! grep -qF "forged" $work/out || { echo "json-escaping: raw telemetry value leaked"; cat $work/out; exit 1; }
+        rm -rf "$work/weird\"dir\\path&1"
+
+        # PTY stdout stays pure monochrome JSON (no ANSI color escapes from jq).
+        scenario
+        ${pkgs.python3}/bin/python3 -I -c '
+        import json, os, pty, select, subprocess, sys
+        master, slave = pty.openpty()
+        env = dict(os.environ)
+        env["T3CODE_DOCTOR_USER"] = "alice"
+        env["T3CODE_DOCTOR_UID"] = "1000"
+        env["HOME"] = sys.argv[2]
+        env["T3CODE_DOCTOR_ROOT"] = sys.argv[3]
+        env["PATH"] = sys.argv[4]
+        p = subprocess.Popen([sys.argv[1], "doctor", "--json"], stdout=slave, stderr=subprocess.PIPE, env=env, close_fds=True)
+        os.close(slave)
+        chunks = []
+        while True:
+            r, _, _ = select.select([master], [], [], 10)
+            if not r:
+                break
+            try:
+                data = os.read(master, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+        os.close(master)
+        _, err = p.communicate(timeout=10)
+        raw = b"".join(chunks)
+        assert p.returncode == 0, f"pty exit {p.returncode}: {err!r}"
+        assert err == b"", f"pty stderr: {err!r}"
+        assert b"\x1b" not in raw, f"ANSI escape in PTY JSON output: {raw[:120]!r}"
+        doc = json.loads(raw.decode("utf-8"))
+        assert doc["schemaVersion"] == 1 and doc["ok"] is True
+        ' "${doctor}/bin/t3code-nix" "$work/scenario/home" "$work/scenario/root" "$work/scenario/path:$work/bin:$PATH"
+
+        # no-home and minimal-path under --json.
+        scenario
+        touch $work/scenario/no-home
+        run_json ${doctor} json-no-home 0 --json
+        [ ! -s $work/err ] || { echo "json-no-home: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '.schemaVersion == 1 and .ok == true'
+        scenario
+        touch $work/scenario/minimal-path
+        run_json ${doctor} json-minimal-path 0 --json
+        [ ! -s $work/err ] || { echo "json-minimal-path: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '.schemaVersion == 1 and .ok == true'
+
+        # Secret safety under `bash -x ... --json`: stdout is valid JSON, neither stream leaks sentinels.
+        scenario
+        ourunit $sysu
+        printf 'loaded\nactive\n/etc/systemd/user/t3code-server.service\n' > $work/scenario/unit
+        echo 4242 > $work/scenario/mainpid
+        mkdir -p $work/scenario/root/proc/4242
+        printf 'API_KEY=sentinel-secret\0DO_NOT_TRACK=sentinel-dnt\0T3CODE_TELEMETRY_ENABLED=sentinel-tel\0' > $work/scenario/root/proc/4242/environ
+        rc=0
+        T3CODE_DOCTOR_USER=alice T3CODE_DOCTOR_UID=1000 HOME=$work/home T3CODE_DOCTOR_ROOT=$work/scenario/root \
+          T3CODE_TELEMETRY_ENABLED=sentinel-shell-tel DO_NOT_TRACK=sentinel-shell-dnt \
+          PATH="$work/scenario/path:$work/bin:$PATH" bash -x ${telemetryOff}/bin/t3code-nix-doctor --json > $work/traced-json 2> $work/trace-json || rc=$?
+        [ "$rc" = 0 ] || { echo "json-traced: exit $rc"; tail -5 $work/trace-json; exit 1; }
+        jq -e '
+          .schemaVersion == 1
+          and .ok == true
+          and (.checks | any(.section == "usage_data" and (.message | contains("server: started with T3CODE_TELEMETRY_ENABLED rejected, DO_NOT_TRACK set, but not to an opt-out"))))
+          and (.checks | any(.section == "usage_data" and (.message | contains("this shell: T3CODE_TELEMETRY_ENABLED rejected, DO_NOT_TRACK set, but not to an opt-out"))))
+        ' < $work/traced-json > /dev/null || { echo "json-traced: invalid JSON or missing checks"; cat $work/traced-json; exit 1; }
+        ! grep -q sentinel $work/trace-json $work/traced-json || { echo "json-traced: secret leaked"; grep sentinel $work/trace-json $work/traced-json | head -3; exit 1; }
+
+        # Help and unknown flag handling (both entrypoints, zero side-effect calls).
+        scenario
+        for flag in -h --help; do
+          rm -f $work/calls
+          run_json ${doctor} "help-$flag" 0 "$flag"
+          grep -qF "usage: t3code-nix doctor [--json]" $work/out || { echo "help-$flag: missing usage"; cat $work/out; exit 1; }
+          [ ! -s $work/err ] || { echo "help-$flag: unexpected stderr"; cat $work/err; exit 1; }
+          [ ! -e $work/calls ] || { echo "help-$flag: made probe calls"; cat $work/calls; exit 1; }
+        done
+        rm -f $work/calls
+        run_json ${doctor} help-with-json 0 --json --help
+        grep -qF "usage: t3code-nix doctor [--json]" $work/out || { echo "help-with-json: missing usage"; exit 1; }
+        [ ! -s $work/err ] || { echo "help-with-json: unexpected stderr"; exit 1; }
+        [ ! -e $work/calls ] || { echo "help-with-json: made probe calls"; exit 1; }
+
+        for bad in --bogus -j extra -- --help:--bogus; do
+          rm -f $work/calls
+          IFS=: read -ra badargs <<< "$bad"
+          run_json ${doctor} "bad-$bad" 2 "''${badargs[@]}"
+          [ ! -s $work/out ] || { echo "bad-$bad: unexpected stdout"; cat $work/out; exit 1; }
+          grep -qF "unknown argument" $work/err || { echo "bad-$bad: missing error on stderr"; cat $work/err; exit 1; }
+          grep -qF "usage: t3code-nix doctor [--json]" $work/err || { echo "bad-$bad: missing usage on stderr"; cat $work/err; exit 1; }
+          [ ! -e $work/calls ] || { echo "bad-$bad: made probe calls"; cat $work/calls; exit 1; }
+        done
+        # Direct wrapper `t3code-nix` help, no args, extra args, and bad subcommand.
+        got=0
+        ${doctor}/bin/t3code-nix --help > $work/out 2> $work/err || got=$?
+        [ "$got" = 0 ] && grep -qF "usage: t3code-nix doctor [--json]" $work/out && [ ! -s $work/err ] \
+          || { echo "t3code-nix --help failed ($got)"; exit 1; }
+        got=0
+        ${doctor}/bin/t3code-nix > $work/out 2> $work/err || got=$?
+        [ "$got" = 2 ] && [ ! -s $work/out ] && grep -qF "usage: t3code-nix doctor [--json]" $work/err \
+          || { echo "t3code-nix no-args failed ($got)"; exit 1; }
+        got=0
+        ${doctor}/bin/t3code-nix --help extra > $work/out 2> $work/err || got=$?
+        [ "$got" = 2 ] && [ ! -s $work/out ] && grep -qF "usage: t3code-nix doctor [--json]" $work/err \
+          || { echo "t3code-nix --help extra failed ($got)"; exit 1; }
+        got=0
+        ${doctor}/bin/t3code-nix bogus > $work/out 2> $work/err || got=$?
+        [ "$got" = 2 ] && [ ! -s $work/out ] && grep -qF "usage: t3code-nix doctor [--json]" $work/err \
+          || { echo "t3code-nix bogus failed ($got)"; exit 1; }
+        got=0
+        ${doctor}/bin/t3code-nix-doctor --bogus > $work/out 2> $work/err || got=$?
+        [ "$got" = 2 ] && [ ! -s $work/out ] && grep -qF "unknown argument" $work/err \
+          || { echo "t3code-nix-doctor --bogus failed ($got)"; exit 1; }
+
         touch $out
       '';
 }
