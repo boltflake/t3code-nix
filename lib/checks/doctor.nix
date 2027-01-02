@@ -216,6 +216,7 @@
           cliUnwrapped = "/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.13";
         };
       telemetryOn = telemetryWith "nixos" true true;
+      telemetryOnHm = telemetryWith "home-manager" true true;
       # The app given as a store path string.
       appStringDoctor = (doctorWith [ codex ] "on").override {
         t3code = "${pkgs.hello}";
@@ -2096,6 +2097,178 @@
         ${doctor}/bin/t3code-nix-doctor --bogus > $work/out 2> $work/err || got=$?
         [ "$got" = 2 ] && [ ! -s $work/out ] && grep -qF "unknown argument" $work/err \
           || { echo "t3code-nix-doctor --bogus failed ($got)"; exit 1; }
+
+        # Stale running t3code-server detection (human and --json).
+        scenario
+        ourunit $sysu
+        printf 'loaded\nactive\n/etc/systemd/user/t3code-server.service\n' > $work/scenario/unit
+        echo 4242 > $work/scenario/mainpid
+        mkdir -p $work/scenario/root/proc/4242
+        printf 'T3CODE_TELEMETRY_ENABLED=false\0' > $work/scenario/root/proc/4242/environ
+        # Same build -> OK, no warnings.
+        printf '%s/libexec/t3/t3\0serve\0' ${telemetryOn.cliUnwrappedPath} > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-current 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        run_json ${telemetryOn} json-stale-server-current 0 --json
+        [ ! -s $work/err ] || { echo "json-stale-server-current: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '
+          .schemaVersion == 1
+          and .ok == true
+          and .summary.problem == 0
+          and .summary.warn == 0
+          and (.checks | any(.section == "system" and .status == "OK" and .message == "server: t3code-server is running" and .fix == null))
+        '
+        # Older / different version on NixOS -> WARN, exit 0, human + --json.
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.11/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-nixos 0
+        has "WARN     server: t3code-server is running t3-unwrapped-0.1.11, not this build's t3-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        has '→ `systemctl --user daemon-reload`, then `systemctl --user restart t3code-server`'
+        hasnt "PROBLEM"
+        hasnt "OK       server: t3code-server is running"
+        rm -f $work/calls
+        run_json ${telemetryOn} json-stale-server-nixos 0 --json
+        [ ! -s $work/err ] || { echo "json-stale-server-nixos: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '
+          .schemaVersion == 1
+          and .ok == true
+          and .summary.problem == 0
+          and .summary.warn == 1
+          and (.checks | any(
+            .section == "system"
+            and .status == "WARN"
+            and .message == "server: t3code-server is running t3-unwrapped-0.1.11, not this build\u0027s t3-unwrapped-0.1.13 (a rebuild doesn\u0027t restart it)"
+            and .fix == "`systemctl --user daemon-reload`, then `systemctl --user restart t3code-server`"
+          ))
+        '
+        if grep -v "^nix --extra-experimental-features nix-command config show \|^nix --extra-experimental-features nix-command store info --json$\|^systemctl --user show t3code-server.service \|^systemctl --user show -p MainPID --value t3code-server.service$\|^systemctl --user show t3code.service \|^systemctl --user show -p UnitPath --value$" $work/calls; then
+          echo "json-stale-server-nixos: a call that isn't a read"; exit 1
+        fi
+        # Same version, different store hash -> WARN naming "another build of ...".
+        printf '/nix/store/11111111111111111111111111111111-t3-unwrapped-0.1.13/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-same-version 0
+        has "WARN     server: t3code-server is running another build of t3-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        has '→ `systemctl --user daemon-reload`, then `systemctl --user restart t3code-server`'
+        # Nightly vs latest channel switch -> WARN naming both store names.
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-nightly-0.1.14-nightly.1/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-channel 0
+        has "WARN     server: t3code-server is running t3-unwrapped-nightly-0.1.14-nightly.1, not this build's t3-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        # A mutable symlink outside /nix/store in arg0 is never dereferenced
+        # (so retargeting it can't disguise an older server as current for DO_NOT_TRACK).
+        ln -sfn ${telemetryOff.cliUnwrappedPath}/libexec/t3/t3 $work/stale-link
+        printf '%s\0serve\0' $work/stale-link > $work/scenario/root/proc/4242/cmdline
+        printf 'DO_NOT_TRACK=1\0' > $work/scenario/root/proc/4242/environ
+        run ${telemetryOff} stale-server-mutable-symlink-dnt 0
+        has "OK       server: t3code-server is running"
+        has "WARN     server: started with T3CODE_TELEMETRY_ENABLED absent, DO_NOT_TRACK set, but this build turns usage data off: it started from an older build"
+        rm -f $work/stale-link
+        printf 'T3CODE_TELEMETRY_ENABLED=false\0' > $work/scenario/root/proc/4242/environ
+        # cmdline readable (stale) while environ is missing or unreadable: stale WARN still fires.
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.11/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        rm -f $work/scenario/root/proc/4242/environ
+        run ${telemetryOn} stale-server-no-environ 0
+        has "WARN     server: t3code-server is running t3-unwrapped-0.1.11, not this build's t3-unwrapped-0.1.13"
+        has "OK       server: its usage data setting is unknown"
+        printf 'A=1\0' > $work/scenario/root/proc/4242/environ
+        chmod 000 $work/scenario/root/proc/4242/environ
+        run ${telemetryOn} stale-server-unreadable-environ 0
+        has "WARN     server: t3code-server is running t3-unwrapped-0.1.11, not this build's t3-unwrapped-0.1.13"
+        has "OK       server: its usage data setting is unknown"
+        chmod 644 $work/scenario/root/proc/4242/environ
+        # Secret safety under `bash -x ... --json` with stale cmdline AND secret environ.
+        printf 'API_KEY=sentinel-secret\0DO_NOT_TRACK=sentinel-dnt\0T3CODE_TELEMETRY_ENABLED=sentinel-tel\0' > $work/scenario/root/proc/4242/environ
+        rc=0
+        T3CODE_DOCTOR_USER=alice T3CODE_DOCTOR_UID=1000 HOME=$work/home T3CODE_DOCTOR_ROOT=$work/scenario/root \
+          PATH="$work/scenario/path:$work/bin:$PATH" bash -x ${telemetryOff}/bin/t3code-nix-doctor --json > $work/traced-stale-json 2> $work/trace-stale-json || rc=$?
+        [ "$rc" = 0 ] || { echo "json-stale-traced: exit $rc"; tail -5 $work/trace-stale-json; exit 1; }
+        jq -e '
+          .schemaVersion == 1
+          and .ok == true
+          and (.checks | any(.section == "system" and .status == "WARN" and (.message | contains("t3-unwrapped-0.1.11"))))
+          and (.checks | any(.section == "usage_data" and (.message | contains("server: started with T3CODE_TELEMETRY_ENABLED rejected"))))
+        ' < $work/traced-stale-json > /dev/null || { echo "json-stale-traced: missing checks"; cat $work/traced-stale-json; exit 1; }
+        ! grep -q sentinel $work/trace-stale-json $work/traced-stale-json || { echo "json-stale-traced: secret leaked"; exit 1; }
+        printf 'T3CODE_TELEMETRY_ENABLED=false\0' > $work/scenario/root/proc/4242/environ
+        # Scoping: standalone doctor, other module, server off, excluded user, empty CLI_UNWRAPPED.
+        run ${telemetryStandalone} stale-server-standalone 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        run ${telemetryOnHm} stale-server-other-module 0
+        has "WARN     server: systemd loaded the NixOS module's t3code-server unit"
+        hasnt "not this build's"
+        run ${telemetryServerOff} stale-server-off 0
+        has "WARN     server: programs.t3code.server is off, but t3code-server is still running from before"
+        hasnt "not this build's"
+        run ${telemetryServerExcluded} stale-server-excluded 0
+        has "WARN     server: t3code-server is still running for you (alice), from before"
+        hasnt "not this build's"
+        run ${telemetryOn.override { cliUnwrapped = null; }} stale-server-no-cli-unwrapped 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        # Edge cases that must not false-warn: wrapper bash/sh, unreadable/empty/missing cmdline,
+        # MainPID=0, PID changed mid-probe, non-store arg0, control chars in store name.
+        printf '/nix/store/00000000000000000000000000000000-bash-5.3/bin/bash\0/nix/store/x-t3/bin/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-wrapper-bash 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        printf '/bin/sh\0/nix/store/x-t3/bin/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-wrapper-sh 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.11/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        chmod 000 $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-unreadable-cmdline 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        chmod 644 $work/scenario/root/proc/4242/cmdline
+        : > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-empty-cmdline 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        rm -f $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-missing-cmdline 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        printf 't3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-non-store 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        printf '/nix/store/00000000000000000000000000000000-t3\nforged/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOn} stale-server-cntrl 0
+        has "OK       server: t3code-server is running"
+        hasnt "forged"
+        hasnt "WARN"
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.11/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        echo 0 > $work/scenario/mainpid
+        run ${telemetryOn} stale-server-pid-zero 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        echo 4242 > $work/scenario/mainpid
+        echo 4343 > $work/scenario/mainpid-next
+        run ${telemetryOn} stale-server-pid-changed 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        rm -f $work/scenario/mainpid-next
+        # Home Manager stale server: switch wording in both human and --json.
+        scenario
+        ourunit $ownu
+        printf 'loaded\nactive\n%s\n' $work/home/.config/systemd/user/t3code-server.service > $work/scenario/unit
+        echo 4242 > $work/scenario/mainpid
+        mkdir -p $work/scenario/root/proc/4242
+        printf 'T3CODE_TELEMETRY_ENABLED=false\0' > $work/scenario/root/proc/4242/environ
+        printf '/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.11/libexec/t3/t3\0serve\0' > $work/scenario/root/proc/4242/cmdline
+        run ${telemetryOnHm} stale-server-hm 0
+        has "WARN     server: t3code-server is running t3-unwrapped-0.1.11, not this build's t3-unwrapped-0.1.13 (a switch doesn't restart it)"
+        has '→ `systemctl --user daemon-reload`, then `systemctl --user restart t3code-server`'
+        run_json ${telemetryOnHm} json-stale-server-hm 0 --json
+        [ ! -s $work/err ] || { echo "json-stale-server-hm: unexpected stderr"; cat $work/err; exit 1; }
+        jcheck '
+          .schemaVersion == 1
+          and .module == "home-manager"
+          and .ok == true
+          and .summary.warn == 1
+          and (.checks | any(.section == "system" and .status == "WARN" and (.message | contains("(a switch doesn\u0027t restart it)"))))
+        '
 
         touch $out
       '';

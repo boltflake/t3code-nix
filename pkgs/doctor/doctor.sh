@@ -26,9 +26,9 @@
 # module installs no app), BROWSER_APP and BROWSER_CLI (on, off or unknown:
 # whether the app's and the CLI's wrappers bundle the preview browser; the
 # app's is none when the module installs no app), and CLI_UNWRAPPED (the CLI's
-# unwrapped package:
-# a server running from it honours DO_NOT_TRACK, which T3 Code before 0.1.12
-# ignored).
+# unwrapped package: compared against a running t3code-server's binary to spot
+# a server left on an earlier build, and to check whether it honours
+# DO_NOT_TRACK, which T3 Code before 0.1.12 ignored).
 # T3CODE_DOCTOR_ROOT (tests only) is prefixed to the system paths it reads;
 # T3CODE_DOCTOR_USER and T3CODE_DOCTOR_UID (tests only) stand for `id -un`
 # and `id -u`.
@@ -78,9 +78,11 @@ AS_NIXOS_MODULE=${AS_NIXOS_MODULE:-no}
 if [ "$MODULE" = home-manager ]; then
   ns=programs.t3code-nix
   switched="a switch didn't stop it"
+  norestart="a switch doesn't restart it"
 else
   ns=programs.t3code
   switched="a rebuild doesn't stop it"
+  norestart="a rebuild doesn't restart it"
 fi
 # This system is NixOS (its marker file).
 nixos=''
@@ -878,6 +880,71 @@ else
   case "$uid" in '' | *[!0-9]*) ;; *) [ "$uid" -ge 1000 ] || notyours=1 ;; esac
 fi
 [ -n "$me" ] || notyours=
+# Inspect a running t3code-server once (when it is this flake's unit): its live
+# binary (cmdline arg0) and starting telemetry environment (only those two
+# variables; nothing else is read out or printed, and its environmentFile never
+# is), verified against a second MainPID read so a restarted process isn't
+# misattributed. Its environment may hold secrets, so all reads and state
+# classification stay out of a trace (bash -x).
+serverours=''
+case $loadedby in nixos | home-manager) serverours=1 ;; esac
+server_mine=''
+if [ -n "$serverours" ] && [ -n "$MODULE" ] && [ "$loadedby" = "$MODULE" ] && [ "$SERVER" = on ] && [ -z "$notyours" ]; then
+  server_mine=1
+fi
+sread='' sstate='' sdntstate='' server_arg0=''
+xtrace=''
+case $- in *x*) xtrace=1; set +x ;; esac
+if [ -n "$running" ] && [ -n "$serverours" ]; then
+  pid=$(systemctl --user show -p MainPID --value t3code-server.service 2>/dev/null || true)
+  senv='' sdnt='' shas=''
+  case $pid in
+    '' | 0 | *[!0-9]*) ;;
+    *)
+      # Read once, whole or not at all (an unreadable one is unknown). A
+      # process that is still the wrapper's shell, before its exec, hasn't
+      # the server's environment or live binary yet: unknown too.
+      environ=$root/proc/$pid/environ
+      arg0=''
+      if [ -r "$root/proc/$pid/cmdline" ]; then
+        { IFS= read -r -d '' arg0 < "$root/proc/$pid/cmdline"; } 2>/dev/null || true
+      fi
+      case ${arg0##*/} in
+        bash | sh) ;;
+        *)
+          entries=()
+          if mapfile -d '' -t entries < <(cat -- "$environ" 2> /dev/null) && wait $!; then
+            sread=1
+            for entry in "${entries[@]}"; do
+              case $entry in
+                T3CODE_TELEMETRY_ENABLED=*) senv=${entry#*=} shas=1 ;;
+                DO_NOT_TRACK=*) sdnt=${entry#*=} ;;
+              esac
+            done
+            tstate "$senv" exact
+            sstate=$REPLY
+            [ -n "$shas" ] || sstate=absent
+            tstate "$sdnt" loose
+            sdntstate=$REPLY
+          fi
+          entries=() entry='' senv='' sdnt=''
+          if [ "$(systemctl --user show -p MainPID --value t3code-server.service 2>/dev/null || true)" = "$pid" ]; then
+            server_arg0=$arg0
+          else
+            sread='' sstate='' sdntstate=''
+          fi
+          ;;
+      esac
+      ;;
+  esac
+fi
+if [ -n "$xtrace" ]; then set -x; fi
+cli_unwrapped=${CLI_UNWRAPPED:-}
+cli_unwrapped=${cli_unwrapped%/}
+server_is_current() {
+  [ -n "$cli_unwrapped" ] && [ -n "$server_arg0" ] || return 1
+  case $server_arg0 in "$cli_unwrapped"/*) return 0 ;; *) return 1 ;; esac
+}
 logs="see \`journalctl --user -u t3code-server\` and \`systemctl --user status t3code-server\`"
 linger="at boot it needs users.users.<you>.linger = true"
 [ "$MODULE" != home-manager ] || linger="at boot it needs lingering: \`loginctl enable-linger\` (on NixOS, users.users.<you>.linger = true)"
@@ -976,7 +1043,46 @@ else
   esac
   case "$SERVER $state" in
     "off "*) ok "server ($ns.server): not enabled" ;;
-    *" loaded active") ok "server: t3code-server is running" ;;
+    *" loaded active")
+      stale=''
+      if [ -n "$server_mine" ] && [ -n "$cli_unwrapped" ] && [ -n "$server_arg0" ] && ! server_is_current; then
+        case $cli_unwrapped in
+          /nix/store/*)
+            case $server_arg0 in
+              /nix/store/*/*)
+                live_entry=${server_arg0#/nix/store/}
+                live_entry=${live_entry%%/*}
+                inst_entry=${cli_unwrapped#/nix/store/}
+                inst_entry=${inst_entry%%/*}
+                case $live_entry in
+                  ?*-?*)
+                    case $inst_entry in
+                      ?*-?*)
+                        running_pkg=${live_entry#*-}
+                        installed_pkg=${inst_entry#*-}
+                        case $running_pkg in '' | *[[:cntrl:]]*) running_pkg='' ;; esac
+                        case $installed_pkg in '' | *[[:cntrl:]]*) installed_pkg='' ;; esac
+                        if [ -n "$running_pkg" ] && [ -n "$installed_pkg" ]; then
+                          stale=1
+                          if [ "$running_pkg" != "$installed_pkg" ]; then
+                            warn "server: t3code-server is running $running_pkg, not this build's $installed_pkg ($norestart)" \
+                              "\`systemctl --user daemon-reload\`, then \`systemctl --user restart t3code-server\`"
+                          else
+                            warn "server: t3code-server is running another build of $installed_pkg ($norestart)" \
+                              "\`systemctl --user daemon-reload\`, then \`systemctl --user restart t3code-server\`"
+                          fi
+                        fi
+                        ;;
+                    esac
+                    ;;
+                esac
+                ;;
+            esac
+            ;;
+        esac
+      fi
+      [ -n "$stale" ] || ok "server: t3code-server is running"
+      ;;
     *" loaded failed") problem "server: t3code-server has failed" "$logs" ;;
     *" loaded activating") warn "server: t3code-server is starting or restarting (several in a row mean it keeps failing)" "$logs" ;;
     *" masked active" | *" masked activating") warn "server: t3code-server is masked, but still running" "$unmaskfix (or stop it)" ;;
@@ -1095,71 +1201,25 @@ if [ "${#turnson[@]}" -gt 0 ]; then
   warn "this shell sets T3CODE_TELEMETRY_ENABLED to true: $(names "${turnson[@]}") started from here can send usage data, though this build turns it off" \
     "unset it (look in your shell profile), or set DO_NOT_TRACK=1"
 fi
-# The running server, when it is this flake's t3code-server: its starting
-# environment (only these two variables; nothing else is read out or
-# printed, and its environmentFile never is), from a process still the same.
-serverours=''
-case $loadedby in nixos | home-manager) serverours=1 ;; esac
-# Its environment may hold an environmentFile's secrets, and the two values
-# read may be anything: none of it goes to a trace (bash -x).
-xtrace=''
-case $- in *x*) xtrace=1; set +x ;; esac
+# The running server, when it is this flake's t3code-server: report the
+# starting telemetry state read above.
 if [ -n "$running" ] && [ -n "$serverours" ]; then
-  pid=$(systemctl --user show -p MainPID --value t3code-server.service 2>/dev/null || true)
-  senv='' sdnt='' shas='' sread=''
-  case $pid in
-    '' | 0 | *[!0-9]*) ;;
-    *)
-      # Read once, whole or not at all (an unreadable one is unknown). A
-      # process that is still the wrapper's shell, before its exec, hasn't
-      # the server's environment yet: unknown too.
-      environ=$root/proc/$pid/environ
-      arg0=''
-      if [ -r "$root/proc/$pid/cmdline" ]; then
-        IFS= read -r -d '' arg0 < "$root/proc/$pid/cmdline" || true
-      fi
-      case ${arg0##*/} in
-        bash | sh) ;;
-        *)
-          entries=()
-          if mapfile -d '' -t entries < <(cat -- "$environ" 2> /dev/null) && wait $!; then
-            sread=1
-            for entry in "${entries[@]}"; do
-              case $entry in
-                T3CODE_TELEMETRY_ENABLED=*) senv=${entry#*=} shas=1 ;;
-                DO_NOT_TRACK=*) sdnt=${entry#*=} ;;
-              esac
-            done
-          fi
-          entries=() entry=''
-          [ "$(systemctl --user show -p MainPID --value t3code-server.service 2>/dev/null || true)" = "$pid" ] || sread=''
-          ;;
-      esac
-      ;;
-  esac
   # DO_NOT_TRACK keeps usage data off only for a server that honours it:
   # one running this build's t3 (T3 Code before 0.1.12 ignored it; another
   # build may be that old).
   dnthonoured() {
-    [ "$sdntstate" = true ] && [ -n "${CLI_UNWRAPPED:-}" ] || return 1
-    case ${arg0:-} in "$CLI_UNWRAPPED"/*) return 0 ;; *) return 1 ;; esac
+    [ "$sdntstate" = true ] && server_is_current
   }
   if [ -z "$sread" ]; then
     ok "server: its usage data setting is unknown (its environment couldn't be read)"
   else
-    tstate "$senv" exact
-    sstate=$REPLY
-    [ -n "$shas" ] || sstate=absent
-    tstate "$sdnt" loose
-    sdntstate=$REPLY
     dntname "$sdntstate"
     line="server: started with T3CODE_TELEMETRY_ENABLED $sstate, DO_NOT_TRACK $REPLY"
     # Only the doctor of the module that made the unit compares it with its
     # build; a standalone doctor, or the other module's, reports it.
     # Not for a server this configuration doesn't run for you (off, or not
     # in server.users): the server section above says to stop that one.
-    if [ -n "$MODULE" ] && [ "$loadedby" = "$MODULE" ] && [ "$SERVER" = on ] && [ -z "$notyours" ] \
-      && [ "${TELEMETRY_CLI:-unknown}" = off ] \
+    if [ -n "$server_mine" ] && [ "${TELEMETRY_CLI:-unknown}" = off ] \
       && [ "$sstate" != false ] && ! dnthonoured; then
       case $sstate in
         absent | unset | blank)
@@ -1174,8 +1234,6 @@ if [ -n "$running" ] && [ -n "$serverours" ]; then
     fi
   fi
 fi
-senv='' sdnt=''
-if [ -n "$xtrace" ]; then set -x; fi
 
 section=preview_browser
 if [ "$json" -eq 0 ]; then

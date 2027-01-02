@@ -85,7 +85,8 @@ Connect uses your nixpkgs' `cloudflared` (must be `2025.6.1` or newer). Use
 - **Upgrades:** a rebuild or Home Manager switch doesn't restart a running
   server, so active agent turns aren't interrupted. The new version takes
   effect on the next start (reboot, fresh user-manager login without linger,
-  or `systemctl --user restart t3code-server`).
+  or `systemctl --user restart t3code-server`). `t3code-nix doctor` warns
+  when a running `t3code-server` is still on a different build.
 
 ## Database copies
 
