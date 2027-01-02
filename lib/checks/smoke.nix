@@ -6,7 +6,7 @@
   full,
   git,
   makeFontsConf,
-  nodejs_26,
+  nodejs,
   openssh,
   packages,
   pkgs,
@@ -31,7 +31,7 @@ let
       runCommand "${t3.name}-smoke"
         {
           nativeBuildInputs = [
-            nodejs_26
+            nodejs
             git
             openssh
             fontconfig # fc-match, for `t3 browser setup`

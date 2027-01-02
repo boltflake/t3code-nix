@@ -1,7 +1,7 @@
 # Checks how the wrapper exposes runtimes for ACP registry agents.
 {
   lib,
-  nodejs_26,
+  nodejs,
   packages,
   pkgs,
   runCommand,
@@ -47,7 +47,7 @@ let
     runCommand "acp-runtimes"
       {
         nativeBuildInputs = [
-          nodejs_26
+          nodejs
           pkgs.uv
           pkgs.python3
         ];

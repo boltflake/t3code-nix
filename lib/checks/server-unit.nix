@@ -36,6 +36,7 @@
         nativeBuildInputs = [
           pkgs.sqlite
           pkgs.curl
+          pkgs.shellcheck
         ];
       }
       ''
@@ -52,6 +53,7 @@
           /*) ;;
           *) echo "server ExecStartPre must run the backup without an ignore-failure prefix: $backup"; exit 1 ;;
         esac
+        shellcheck "$backup"
         export HOME=$(mktemp -d)
         db=$HOME/.t3/userdata/statev2.sqlite
         dir=$HOME/.t3/t3code-nix-backups
