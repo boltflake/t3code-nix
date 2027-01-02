@@ -602,6 +602,7 @@
             "codex"
           ]
         && host.programs.t3code.previewBrowser.enable
+        && host.programs.t3code.cli.enable
         && !host.programs.t3code.telemetry.enable
         && host.fileSystems."/".device == "/dev/sda1";
       "the whole system evaluates" = lib.hasSuffix ".drv" host.system.build.toplevel.drvPath;

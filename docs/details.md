@@ -109,7 +109,8 @@ Without the module:
 - **The desktop app's own `t3`** (`~/.t3/bin/t3`, sometimes linked to
   `~/.local/bin`) bypasses this flake's wrapper; a `t3 serve` started via
   it won't get this setting or bundled providers (agent commands run inside
-  the app still inherit the app's environment). Use `cli.enable` instead;
+  the app still inherit the app's environment). Use the module's `t3`
+  instead (on by default with `enable`, see `cli.enable`);
   `t3code-nix doctor` warns about a non-Nix `t3` on `PATH`.
 - **Not covered:** your own OpenTelemetry export (`T3CODE_OTLP_*`), the
   mobile app, the hosted web app, remote/SSH backends using upstream's
@@ -211,9 +212,10 @@ expecting nixpkgs' layout (like Home Manager's own `programs.t3code`) work
 with it:
 
 - 100% free by default (no bundled providers, no preview browser, telemetry
-  off). Including the standalone `t3` CLI adds ~0.5 GB; it tracks the CLI
-  release independently, so it may briefly differ in version right after a
-  release.
+  off). Its `t3` is the app's own server and CLI, run on the app's Electron
+  (as Node), so it is always the app's version and adds almost nothing to the
+  download. To use the standalone CLI there instead (~0.5 GB more), pass
+  `cliUnwrapped = pkgs.t3code-nix.t3-unwrapped`.
 - Takes this flake's arguments (`providers = [ "antigravity" "claude" "codex" ]`,
   `withPreviewBrowser = true`, `telemetry = true`, etc., forwarded to the
   bundled `t3` as well), not nixpkgs' (`enableClaude`, `enableGit`, etc.,
@@ -226,8 +228,12 @@ with it:
   `pkgs.t3code.override { withCli = false; }` or adjust priorities
   (`lib.hiPrio` / `--priority`) to control which `t3` is installed.
 - `withCli = true` also works on `t3code-nightly` (no `t3code-desktop`).
-- With the NixOS module and `package = pkgs.t3code`, enabling `cli.enable`
-  or `server.enable` installs the module's own `t3` at higher priority.
+- With the NixOS module (`enable = true`) and `package = pkgs.t3code`,
+  `cli.enable` (on by default) or `server.enable` installs that app's `t3` at
+  higher priority, with the module's settings (such as
+  `cli.allowUpstreamService`, rather than the package's own
+  `allowUpstreamService`). Without `enable = true`, `server.enable` uses the
+  standalone `t3` CLI instead.
 
 The overlay builds against your own nixpkgs: your `allowUnfree` config
 applies, and the binary cache only hits if your nixpkgs revision matches
@@ -271,7 +277,9 @@ t3code-nix.packages.${system}.t3code.override { electron = "bundled"; }
   upstream `.deb` folder is kept self-contained as shipped.
 - `t3code-nix doctor` shows which Electron you're running and why. Before
   filing an upstream bug, check whether it reproduces with `"bundled"`.
-- The `t3` CLI is unaffected (its Node runtime is built in).
+- The standalone `t3` CLI (`packages.<system>.t3`, or a server without
+  `enable = true`) is unaffected (its Node runtime is built in); the desktop
+  app's own `t3` CLI and shared server follow the app's Electron.
 
 ## The preview browser
 
@@ -364,11 +372,12 @@ When a T3 Code desktop app on another machine connects to this host over
 SSH, it checks for `t3` on a login shell's `PATH`. If `t3 --version` matches
 the app's version, it runs that `t3` directly with no download. That works
 automatically when both machines run the same `t3code-nix` channel with
-matching app and `t3` versions (the CLI can briefly differ from the app
-right after a release even on the same revision) and this host has `t3`
-installed via `server.enable`, `enable` + `cli.enable`, the overlay's
-`pkgs.t3code`, or the Home Manager equivalents (`enable` alone does not
-install `t3`), and that matching flake `t3` is first on the login shell's
+matching app and `t3` versions (a headless server's `t3` can briefly differ
+from the app right after a release even on the same revision; the one beside
+the desktop app is always the app's version) and this host has `t3`
+installed via `enable` (unless `cli.enable = false`), `server.enable`, the
+overlay's `pkgs.t3code`, or the Home Manager equivalents, and that matching
+flake `t3` is first on the login shell's
 `PATH` (an earlier mismatched `t3`, such as `~/.local/bin/t3`, falls back to
 the download path).
 

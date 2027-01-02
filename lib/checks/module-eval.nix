@@ -62,6 +62,10 @@
         enable = true;
         cli.enable = true;
       };
+      realNoCli = system self.nixosModules.default {
+        enable = true;
+        cli.enable = false;
+      };
       withProviders = system self.nixosModules.default {
         enable = true;
         providers = [
@@ -100,16 +104,56 @@
       nightly = system self.nixosModules.default {
         enable = true;
         channel = "nightly";
-        cli.enable = true;
       };
-      # Its CLI bundles the app's providers: t3's own, unless the two channel
-      # pins differ in a driver gone-providers.nix lists.
+      # The CLI of a server without the app: the headless one, which bundles
+      # the app's providers (t3's own, unless the two channel pins differ in a
+      # driver gone-providers.nix lists).
       latestCli = packages.t3.override { inherit (packages.t3code) providers; };
-      nightlyCli =
-        if packages ? t3-nightly then
-          packages.t3-nightly.override { inherit (packages.t3code-nightly) providers; }
-        else
-          null;
+      # The CLI with the app: the app's own.
+      appCliOf = app: (app.mkDesktopCli { }).drvPath;
+      cliDrvs = c: map (p: p.drvPath) (installed c "t3" ++ installed c "t3-nightly");
+      # The app and the server, which share it.
+      shared = system self.nixosModules.default {
+        enable = true;
+        server.enable = true;
+        server.users = [ "u" ];
+      };
+      sharedNoCli = system self.nixosModules.default {
+        enable = true;
+        cli.enable = false;
+        server.enable = true;
+        server.users = [ "u" ];
+      };
+      sharedAllowed = system self.nixosModules.default {
+        enable = true;
+        cli.allowUpstreamService = true;
+        server.enable = true;
+        server.users = [ "u" ];
+      };
+      # A `t3` given as the package, on its own and with the server.
+      cliPackage = system self.nixosModules.default {
+        enable = true;
+        package = packages.t3;
+      };
+      cliPackageNoCli = system self.nixosModules.default {
+        enable = true;
+        package = packages.t3;
+        cli.enable = false;
+      };
+      cliPackageServer = system self.nixosModules.default {
+        enable = true;
+        package = packages.t3;
+        providers = [ "codex" ];
+        cli.allowUpstreamService = true;
+        server.enable = true;
+        server.users = [ "u" ];
+      };
+      cliPackageGuarded = system self.nixosModules.default {
+        enable = true;
+        package = packages.t3.override { allowUpstreamService = true; };
+        server.enable = true;
+        server.users = [ "u" ];
+      };
       picked = system self.nixosModules.default {
         enable = true;
         providers = [ "codex" ];
@@ -324,6 +368,7 @@
       appAlone = system self.nixosModules.default {
         enable = true;
         package = withCliApp;
+        cli.enable = false;
       };
       highPrio = p: (p.meta.priority or 5) < 5;
       doctorOf = c: builtins.head (installed c "t3code-nix-doctor");
@@ -762,7 +807,24 @@
         &&
           path == builtins.unsafeDiscardStringContext (
             toString (builtins.head (installed srvDefault "t3")).passthru.unwrapped
-          );
+          )
+        # The app's, with the app: and the program and server entry it runs,
+        # all without string context so the doctor stays lightweight.
+        && !builtins.hasContext path
+        && !builtins.hasContext (doctorOf shared).cliUnwrappedPath
+        && !builtins.hasContext (doctorOf shared).cliElectronExePath
+        && !builtins.hasContext (doctorOf shared).cliServerEntryPath
+        &&
+          (doctorOf shared).cliUnwrappedPath
+          == builtins.unsafeDiscardStringContext "${packages.t3code.unwrapped}"
+        &&
+          (doctorOf shared).cliElectronExePath
+          == builtins.unsafeDiscardStringContext (packages.t3code.mkDesktopCli { }).electronExe
+        &&
+          (doctorOf shared).cliServerEntryPath
+          == builtins.unsafeDiscardStringContext (packages.t3code.mkDesktopCli { }).serverEntry
+        && (doctorOf srvDefault).cliElectronExePath == ""
+        && (doctorOf srvDefault).cliServerEntryPath == "";
       "telemetry: a server without the app turns it off whatever the package" =
         telemetryOf telServerOther "t3" == [ false ]
         && telemetryOf telServerOlder "t3" == [ false ]
@@ -962,7 +1024,9 @@
         (doctorOf appCli).cliInstalled
         && (doctorOf appServer).cliInstalled
         && !(doctorOf appAlone).cliInstalled
-        # The app alone: its own t3 is the one, the module adds none.
+        && (doctorOf real).cliInstalled
+        # The app without cli.enable: its own t3 is the one, the module adds
+        # none.
         && installed appAlone "t3" == [ ]
         && (builtins.head (installed appAlone "t3code")).withCli
         # A server-only host never forces the app's build.
@@ -1040,9 +1104,10 @@
         && !keyed off
         && !off.programs.nix-ld.enable
         && !builtins.elem packages.t3code off.environment.systemPackages;
-      "channel = nightly installs t3code-nightly, and cli.enable t3-nightly" =
+      "channel = nightly installs t3code-nightly, and its CLI" =
         builtins.elem (packages.t3code-nightly or null) nightly.environment.systemPackages
-        && builtins.elem nightlyCli nightly.environment.systemPackages
+        && cliDrvs nightly == [ (appCliOf packages.t3code-nightly) ]
+        && names (installed nightly "t3-nightly") == [ "t3-nightly" ]
         && installed nightly "t3code" == [ ];
       "channel = \"latest\" is the default, and \"stable\" isn't a channel" =
         real.programs.t3code.channel == "latest"
@@ -1076,7 +1141,57 @@
         && packages.t3code-unwrapped.version == (pinOf "t3code").version
         && packages.t3-unwrapped.pname == "t3-unwrapped"
         && packages.t3-unwrapped.version == (pinOf "t3").version;
-      "no CLI unless cli.enable" = installed real "t3" == [ ];
+      "cli.enable follows enable: the app comes with its CLI, unless it's false" =
+        real.programs.t3code.cli.enable
+        && cliDrvs real == [ (appCliOf packages.t3code) ]
+        && cliDrvs realCli == cliDrvs real
+        && !realNoCli.programs.t3code.cli.enable
+        && cliDrvs realNoCli == [ ]
+        && !(doctorOf realNoCli).cliInstalled
+        && installed realNoCli "t3code" != [ ]
+        && !off.programs.t3code.cli.enable
+        && cliDrvs off == [ ]
+        && !srvDefault.programs.t3code.cli.enable;
+      "cli.enable alone installs no t3" = cliDrvs cliAlone == [ ];
+      "the app and the server share one t3, the app's own, whatever cli.enable is" =
+        cliDrvs shared == [ (appCliOf packages.t3code) ]
+        && cliDrvs sharedNoCli == cliDrvs shared
+        && (doctorOf sharedNoCli).cliInstalled
+        && exec shared == "${packages.t3code.mkDesktopCli { }}/bin/t3 serve"
+        && exec sharedNoCli == exec shared
+        &&
+          cliDrvs sharedAllowed == [
+            (packages.t3code.mkDesktopCli { allowUpstreamService = true; }).drvPath
+          ]
+        && cliDrvs sharedAllowed != cliDrvs shared;
+      "the CLI runs on the electron the app runs on" =
+        cliDrvs electronSet == [ (appCliOf (packages.t3code.override { electron = "bundled"; })) ];
+      "an app from another nixpkgs brings its own CLI" =
+        cliDrvs appCli == [ (appCliOf overlayAllowed.t3code) ]
+        && cliDrvs explicitCli == [ (appCliOf otherApp) ];
+      "with a package that has no CLI to give, it's the headless one" =
+        cliDrvs otherCli == [ (packages.t3.override { providers = [ ]; }).drvPath ]
+        && map (p: p.unwrapped.drvPath) (installed telOlderUnset "t3") == [ packages.t3-unwrapped.drvPath ]
+        && map (p: p.unwrapped.drvPath) (installed unwrapped "t3") == [ packages.t3-unwrapped.drvPath ];
+      "a t3 as the package is the CLI, installed once, and the server's" =
+        cliDrvs cliPackage == [ packages.t3.drvPath ]
+        && (doctorOf cliPackage).cliInstalled
+        && cliDrvs cliPackageNoCli == [ packages.t3.drvPath ]
+        &&
+          cliDrvs cliPackageServer == [
+            (packages.t3.override {
+              providers = [ "codex" ];
+              allowUpstreamService = true;
+            }).drvPath
+          ]
+        && lib.hasPrefix "${builtins.head (installed cliPackageServer "t3")}/bin/t3 " (
+          exec cliPackageServer
+        )
+        && cliDrvs cliPackageGuarded == [ packages.t3.drvPath ]
+        && lib.hasPrefix "${packages.t3}/bin/t3 " (exec cliPackageGuarded)
+        && !failedAssertion cliPackage
+        && !failedAssertion cliPackageServer
+        && !failedAssertion cliPackageGuarded;
       # The doctor's providers are what the build's T3 Code supports: the
       # app's when it's installed, else the CLI's (they differ while a
       # channel's two pins differ in a driver gone-providers.nix lists).
@@ -1097,8 +1212,6 @@
             && names nightlyServer == builtins.attrNames packages.t3-nightly.availableProviders
           )
         );
-      "cli.enable installs the CLI package, with its completions" =
-        map (p: p.drvPath) (installed nightly "t3-nightly") == [ nightlyCli.drvPath or null ];
       "providers picks the app's and the CLI's providers" =
         providersOf picked "t3code" == [ [ "codex" ] ] && providersOf picked "t3" == [ [ "codex" ] ];
       "they override whatever package is" =

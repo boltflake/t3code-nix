@@ -27,6 +27,19 @@
           printf '#!/bin/sh\nexec /nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.9/bin/t3 "$@"\n' > $out/bin/t3
           chmod +x $out/bin/t3
         '';
+      # Like a desktop app's own CLI (mkDesktopCli, withCli): a script that runs
+      # an Electron on the server entry in the app's app.asar.
+      fakeDesktopCli =
+        name: app:
+        runCommand name { } ''
+          mkdir -p $out/bin
+          printf '#!/bin/sh\nexec "/nix/store/00000000000000000000000000000000-t3code-electron-44.13.3/libexec/electron/t3code" /nix/store/00000000000000000000000000000000-${app}/libexec/t3code/resources/app.asar/apps/server/dist/bin.mjs "$@"\n' > $out/bin/t3
+          chmod +x $out/bin/t3
+        '';
+      desktopCli = fakeDesktopCli "t3-0.1.9" "t3code-unwrapped-0.1.9";
+      appWithDesktopCli = fakeDesktopCli "t3code-0.1.9" "t3code-unwrapped-0.1.9";
+      # Another packager's Electron app with a t3.
+      foreignDesktopCli = fakeDesktopCli "t3code-0.1.8" "t3code-0.1.8";
       cli = fakeCli "t3-0.1.9";
       otherCli = fakeCli "t3-0.1.10";
       foreignCli = fake "t3code-0.1.8" [ "t3" ];
@@ -135,6 +148,11 @@
         printf '#!/bin/sh\nexec %s "$@"\n' ${appWithCli}/bin/t3 > $out/bin/t3
         chmod +x $out/bin/t3
       '';
+      glDesktopApp = runCommand "t3code-0.1.9" { } ''
+        mkdir -p $out/bin
+        printf '#!/bin/sh\nexec %s "$@"\n' ${appWithDesktopCli}/bin/t3 > $out/bin/t3
+        chmod +x $out/bin/t3
+      '';
       # claude bundled but not on this machine (another build's doctor).
       goneClaude = doctorWith [
         codex
@@ -215,6 +233,22 @@
           # The CLI's unwrapped package, as a running server's path shows it.
           cliUnwrapped = "/nix/store/00000000000000000000000000000000-t3-unwrapped-0.1.13";
         };
+      # With a desktop app's CLI: on an Electron of its own store path, and on
+      # the one in the app.
+      desktopApp = "/nix/store/00000000000000000000000000000000-t3code-unwrapped-0.1.13";
+      desktopEntry = "${desktopApp}/libexec/t3code/resources/app.asar/apps/server/dist/bin.mjs";
+      swappedElectron = "/nix/store/00000000000000000000000000000000-t3code-electron-44.13.3/libexec/electron/t3code";
+      bundledElectron = "${desktopApp}/libexec/t3code/t3code";
+      desktopServerWith =
+        electron: telemetry:
+        (telemetryWith "nixos" telemetry telemetry).override {
+          cliUnwrapped = desktopApp;
+          cliElectronExe = electron;
+          cliServerEntry = desktopEntry;
+        };
+      desktopSwapped = desktopServerWith swappedElectron true;
+      desktopSwappedOff = desktopServerWith swappedElectron false;
+      desktopBundled = desktopServerWith bundledElectron true;
       telemetryOn = telemetryWith "nixos" true true;
       telemetryOnHm = telemetryWith "home-manager" true true;
       # The app given as a store path string.
@@ -996,6 +1030,27 @@
         ln -sf ${glApp}/bin/t3 $work/scenario/path/t3
         run ${appCliWith false} app-own-t3-nixgl 0
         has "OK       t3: the app's own ($work/scenario/path/t3, withCli)"
+
+        # The same of a t3 that runs on the app's Electron: the app's own,
+        # behind nixGL too; the module's, this build's or another; and
+        # another packager's, which isn't ours.
+        for app in ${appWithDesktopCli} ${glDesktopApp}; do
+          scenario
+          ln -sf $app/bin/t3 $work/scenario/path/t3
+          run ${appCliWith false} app-own-desktop-t3 0
+          has "OK       t3: the app's own ($work/scenario/path/t3, withCli)"
+          run ${appCliWith true} app-desktop-t3-shadows 0
+          has "WARN     t3: $work/scenario/path/t3 is the app's own t3 (withCli, t3code-0.1.9), ahead of the t3 this configuration installs"
+        done
+        scenario
+        ln -sf ${desktopCli}/bin/t3 $work/scenario/path/t3
+        run ${(appCliWith true).override { t3 = desktopCli; }} desktop-t3 0
+        has "OK       t3: this build's ($work/scenario/path/t3)"
+        run ${appCliWith true} desktop-t3-other-build 0
+        has "WARN     t3: $work/scenario/path/t3 is t3code-nix's, but another build (t3-0.1.9)"
+        ln -sf ${foreignDesktopCli}/bin/t3 $work/scenario/path/t3
+        run ${appCliWith true} foreign-desktop-t3 0
+        has "WARN     t3: $work/scenario/path/t3 comes from another Nix package (t3code-0.1.8), not t3code-nix"
 
         # Home Manager's doctor: its options' names, lingering, and no
         # ConditionUser (a UID below 1000 runs it too).
@@ -2249,6 +2304,113 @@
         has "OK       server: t3code-server is running"
         hasnt "WARN"
         rm -f $work/scenario/mainpid-next
+        # A desktop app's server: an Electron and the server entry it runs,
+        # each a store path that can be another build's.
+        echo 4242 > $work/scenario/mainpid
+        runs() { printf '%s\0' "$@" > $work/scenario/root/proc/4242/cmdline; }
+        restart='→ `systemctl --user daemon-reload`, then `systemctl --user restart t3code-server`'
+        swapped=${swappedElectron}
+        entry=${desktopEntry}
+        older=''${entry/unwrapped-0.1.13/unwrapped-0.1.11}
+        other=''${entry/00000000000000000000000000000000/11111111111111111111111111111111}
+        for field in "CLI_ELECTRON=$swapped" "CLI_ENTRY=$entry"; do
+          data=$(sed -n 's|^\. \(/nix/store/[^ ]*-t3code-nix-doctor-data\)$|\1|p' ${desktopSwapped}/bin/t3code-nix-doctor)
+          grep -qxF "$field" "$data" || { echo "the doctor's data has no $field"; exit 1; }
+        done
+        runs $swapped $entry serve
+        run ${desktopSwapped} stale-desktop-current 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        runs ${bundledElectron} $entry serve
+        run ${desktopBundled} stale-desktop-current-bundled 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        # Another T3 Code on the same Electron: older, and another build.
+        runs $swapped $older serve
+        run ${desktopSwapped} stale-desktop-entry 0
+        has "WARN     server: t3code-server is running t3code-unwrapped-0.1.11, not this build's t3code-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        has "$restart"
+        hasnt "OK       server: t3code-server is running"
+        runs $swapped $other serve
+        run ${desktopSwapped} stale-desktop-entry-same-version 0
+        has "WARN     server: t3code-server is running another build of t3code-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        # The same T3 Code on another Electron: older, another build, and
+        # from one kind to the other.
+        runs ''${swapped/44.13.3/44.13.2} $entry serve
+        run ${desktopSwapped} stale-desktop-electron 0
+        has "WARN     server: t3code-server is running t3code-unwrapped-0.1.13 on t3code-electron-44.13.2, not this build's t3code-electron-44.13.3 (a rebuild doesn't restart it)"
+        has "$restart"
+        run_json ${desktopSwapped} json-stale-desktop-electron 0 --json
+        jcheck '
+          .summary.warn == 1
+          and (.checks | any(.section == "system" and .status == "WARN" and (.message | contains("on t3code-electron-44.13.2, not this build"))))
+        '
+        runs ''${swapped/00000000000000000000000000000000/11111111111111111111111111111111} $entry serve
+        run ${desktopSwapped} stale-desktop-electron-same-version 0
+        has "WARN     server: t3code-server is running t3code-unwrapped-0.1.13 on another build of t3code-electron-44.13.3 (a rebuild doesn't restart it)"
+        runs $swapped $entry serve
+        run ${desktopBundled} stale-desktop-to-bundled 0
+        has "WARN     server: t3code-server is running t3code-unwrapped-0.1.13 on t3code-electron-44.13.3, not this build's t3code-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        # Between the headless CLI's server and the app's.
+        runs ${telemetryOn.cliUnwrappedPath}/libexec/t3/t3 serve
+        run ${desktopSwapped} stale-desktop-from-headless 0
+        has "WARN     server: t3code-server is running t3-unwrapped-0.1.13, not this build's t3code-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        runs $swapped $entry serve
+        run ${telemetryOn} stale-desktop-to-headless 0
+        has "WARN     server: t3code-server is running t3code-unwrapped-0.1.13, not this build's t3-unwrapped-0.1.13 (a rebuild doesn't restart it)"
+        # Not known, so no warning: an Electron with something else (never
+        # printed) or nothing after it, including an unrelated store-shaped
+        # path with the same ASAR suffix, and a server that went meanwhile.
+        for second in \
+          "" \
+          --token=sentinel-argument \
+          $work/app.asar/apps/server/dist/bin.mjs \
+          /nix/store/xx-sentinel-argument/libexec/other/resources/app.asar/apps/server/dist/bin.mjs \
+          /nix/store/00000000000000000000000000000000-sentinel-argument/libexec/other/resources/app.asar/apps/server/dist/bin.mjs \
+          '/nix/store/00000000000000000000000000000000-t3code-unwrapped-bad?token=sentinel-argument/libexec/t3code/resources/app.asar/apps/server/dist/bin.mjs' \
+          '/nix/store/00000000000000000000000000000000-t3code-unwrapped-0.1.18?token=sentinel-argument/libexec/t3code/resources/app.asar/apps/server/dist/bin.mjs'; do
+          runs $swapped "$second" sentinel-argument
+          run ${desktopSwapped} stale-desktop-no-entry 0
+          has "OK       server: t3code-server is running"
+          hasnt "WARN"
+          hasnt "sentinel"
+        done
+        printf '%s\0' $swapped > $work/scenario/root/proc/4242/cmdline
+        run ${desktopSwapped} stale-desktop-electron-alone 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        runs $swapped $older serve
+        chmod 000 $work/scenario/root/proc/4242/cmdline
+        run ${desktopSwapped} stale-desktop-unreadable 0
+        hasnt "WARN"
+        chmod 644 $work/scenario/root/proc/4242/cmdline
+        echo 4343 > $work/scenario/mainpid-next
+        run ${desktopSwapped} stale-desktop-pid-changed 0
+        has "OK       server: t3code-server is running"
+        hasnt "WARN"
+        rm -f $work/scenario/mainpid-next; echo 4242 > $work/scenario/mainpid
+        # DO_NOT_TRACK keeps a server of this build's off, not another's.
+        printf 'DO_NOT_TRACK=1\0' > $work/scenario/root/proc/4242/environ
+        run ${desktopSwappedOff} stale-desktop-dnt-older 0
+        has "but this build turns usage data off: it started from an older build"
+        runs $swapped $entry serve
+        run ${desktopSwappedOff} stale-desktop-dnt 0
+        has "OK       server: started with T3CODE_TELEMETRY_ENABLED absent, DO_NOT_TRACK set"
+        hasnt "WARN"
+        # Traced, none of its arguments past the two it knows is shown,
+        # including an unrelated store-shaped path with the matching ASAR suffix.
+        for second in \
+          --token=sentinel-argument \
+          /nix/store/xx-sentinel-argument/libexec/other/resources/app.asar/apps/server/dist/bin.mjs \
+          '/nix/store/00000000000000000000000000000000-t3code-unwrapped-bad?token=sentinel-argument/libexec/t3code/resources/app.asar/apps/server/dist/bin.mjs'; do
+          runs $swapped "$second" sentinel-argument
+          rc=0
+          T3CODE_DOCTOR_USER=alice T3CODE_DOCTOR_UID=1000 HOME=$work/home T3CODE_DOCTOR_ROOT=$work/scenario/root \
+            PATH="$work/scenario/path:$work/bin:$PATH" bash -x ${desktopSwapped}/bin/t3code-nix-doctor > $work/traced-out 2> $work/trace || rc=$?
+          [ "$rc" = 0 ] || { echo "stale-desktop-traced: exit $rc"; tail -5 $work/trace; exit 1; }
+          grep -q "server: t3code-server is running" $work/traced-out || { echo "stale-desktop-traced: didn't reach the server"; exit 1; }
+          ! grep -q sentinel $work/trace $work/traced-out || { echo "stale-desktop-traced: an argument leaked"; exit 1; }
+        done
         # Home Manager stale server: switch wording in both human and --json.
         scenario
         ourunit $ownu

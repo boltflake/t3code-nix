@@ -86,6 +86,18 @@
 #
 #   t3code.override { withCli = true; }
 #
+# That `t3` is the app's own server and CLI on the app's own Electron
+# (desktop-cli.nix), so it adds no second runtime. Without the app's
+# programs, as a package of its own (what the modules install beside the app
+# and run as the server):
+#
+#   t3code.mkDesktopCli { }                              # bin/t3 and its completions
+#   t3code.mkDesktopCli { allowUpstreamService = true; }
+#
+# Both take the standalone CLI instead when given one:
+#
+#   t3code.override { withCli = true; cliUnwrapped = t3-unwrapped; }
+#
 # Arguments nixpkgs' t3code takes (enableClaude, …) fail with a message
 # naming `providers`; any other unknown argument fails too.
 let
@@ -146,13 +158,14 @@ let
       telemetry ? false,
       # The desktop app's port (T3CODE_PORT), or null for upstream's scan.
       port ? null,
-      # The CLI inside the desktop app (withCli): the same channel's unwrapped
-      # CLI and its own pin's preview browser.
+      # The CLI inside the desktop app. cliUnwrapped: a standalone CLI to run
+      # instead of the app's own; cliPreviewBrowser: null for the app's.
       withCli ? false,
       cliUnwrapped ? null,
       cliPreviewBrowser ? null,
     }:
     let
+      appAllowsUpstreamService = allowUpstreamService;
       # The unwrapped app, with the Electron asked for (desktop only).
       app =
         if electron == null then
@@ -266,16 +279,73 @@ let
           ''case "''${T3CODE_PORT-}" in *[![:space:]]*) ;; *) export T3CODE_PORT=${toString port} ;; esac'';
       portFlags = lib.optionalString (portRun != null) " --run ${lib.escapeShellArg portRun}";
 
-      # The CLI inside the desktop app.
-      innerCli =
-        if !withCli then
-          null
-        else if cli == "1" then
+      # The desktop app's CLI: what it runs, and its program and completions,
+      # for an app with `withCli` and for mkDesktopCli alike. No portFlags:
+      # `t3 serve` would take the app's port as its own.
+      desktopCli = import ./desktop-cli.nix { inherit app cliUnwrapped; };
+      effectiveCliPreviewBrowser =
+        if cliPreviewBrowser != null then cliPreviewBrowser else previewBrowser;
+      installDesktopCli =
+        if cli == "1" then
           throw "t3code: withCli applies to the desktop app only, not ${app.name}"
-        else if cliUnwrapped == null || (withPreviewBrowser && cliPreviewBrowser == null) then
-          throw "t3code: withCli needs cliUnwrapped, and cliPreviewBrowser unless withPreviewBrowser is false"
         else
-          cliUnwrapped;
+          allowed:
+          ''
+            makeWrapper ${desktopCli.program} "$out/bin/t3" \
+              ${lib.concatStringsSep " " (lib.optional (!allowed) guard.refuseT3)} \
+              --prefix PATH : ${pathFlag} \
+              ${lib.escapeShellArgs runtimeFlags} \
+              --run ${lib.escapeShellArg cloudflaredRun}${telemetryFlags} \
+              ${lib.escapeShellArgs (browserFlagsFor "1" effectiveCliPreviewBrowser ++ desktopCli.flags)}
+          ''
+          + completions desktopCli.command;
+      mkDesktopCli =
+        {
+          allowUpstreamService ? appAllowsUpstreamService,
+        }:
+        let
+          pname = "t3${lib.removePrefix "t3code" app.meta.mainProgram}";
+          version = lib.getVersion desktopCli.unwrapped;
+        in
+        runCommand "${pname}-${version}"
+          {
+            inherit pname version;
+            allowSubstitutes = true;
+            preferLocalBuild = false;
+            nativeBuildInputs = [
+              makeWrapper
+              installShellFiles
+            ];
+            passthru = {
+              inherit (desktopCli)
+                unwrapped
+                electronExe
+                serverEntry
+                resourceMonitorRun
+                ;
+              providers = selected;
+              inherit availableProviders;
+              acpRuntimes = runtimeNames;
+              previewBrowser = if withPreviewBrowser then effectiveCliPreviewBrowser else null;
+              inherit telemetry telemetryRun linkPreviewBrowser;
+              # The CLI takes T3CODE_PORT or --port itself.
+              port = null;
+            };
+            meta = {
+              inherit (app.meta)
+                homepage
+                license
+                sourceProvenance
+                platforms
+                ;
+              description = "T3 Code's headless CLI and server (t3), on the desktop app's runtime";
+              mainProgram = "t3";
+            };
+          }
+          ''
+            mkdir -p $out/bin
+            ${installDesktopCli allowUpstreamService}
+          '';
       completions = bin: ''
         export HOME=$(mktemp -d)
         export T3CODE_HOME=$HOME/.t3
@@ -288,7 +358,7 @@ let
     in
     symlinkJoin {
       name = lib.replaceStrings [ "-unwrapped" ] [ "" ] app.name;
-      paths = [ app ] ++ lib.optional withCli innerCli;
+      paths = [ app ] ++ lib.optional (withCli && cliUnwrapped != null) cliUnwrapped;
       # symlinkJoin defaults to allowSubstitutes = false, which would force Nix
       # to fetch build tools and rebuild the cached default wrappers locally.
       allowSubstitutes = true;
@@ -316,15 +386,9 @@ let
       # The CLI inside the desktop app, wrapped as the CLI is.
       + lib.optionalString withCli (
         ''
-          rm "$out/bin/t3"
-          makeWrapper ${innerCli}/bin/t3 "$out/bin/t3" \
-            ${lib.concatStringsSep " " (lib.optional (!allowUpstreamService) guard.refuseT3)} \
-            --prefix PATH : ${pathFlag} \
-            ${lib.escapeShellArgs runtimeFlags} \
-            --run ${lib.escapeShellArg cloudflaredRun}${telemetryFlags} \
-            ${lib.escapeShellArgs (browserFlagsFor "1" cliPreviewBrowser)}
+          rm -f "$out/bin/t3"
         ''
-        + completions "${innerCli}/bin/t3"
+        + installDesktopCli allowUpstreamService
         # nixpkgs' name for the desktop app, on the channel nixpkgs has.
         + lib.optionalString (app.meta.mainProgram or null == "t3code") ''
           ln -s t3code $out/bin/t3code-desktop
@@ -340,7 +404,7 @@ let
         inherit availableProviders;
         acpRuntimes = runtimeNames;
         previewBrowser = if withPreviewBrowser then previewBrowser else null;
-        cliPreviewBrowser = if withCli && withPreviewBrowser then cliPreviewBrowser else null;
+        cliPreviewBrowser = if withCli && withPreviewBrowser then effectiveCliPreviewBrowser else null;
         inherit withCli unknownArgMessage;
         # Whether usage data is left on (false: turned off), and the line that
         # turns it off (for the telemetry-wrapper check).
@@ -350,6 +414,11 @@ let
         inherit port portRun;
         # For the preview-browser-link check.
         inherit linkPreviewBrowser;
+      }
+      # The desktop app's CLI as a package of its own, built when asked for;
+      # the CLI wrapper has none.
+      // lib.optionalAttrs (cli == "0") {
+        inherit mkDesktopCli;
       };
 
       meta =
