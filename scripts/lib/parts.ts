@@ -13,9 +13,10 @@
 //   rest2 by a hash of its name, so adding a check moves no other.
 // - NixOS stable (stable.ts) in two: `a` (the checks the runner smoke needs,
 //   the desktop app, and the smoke itself; in branch CI also the check that
-//   moving the snapshot leaves the default checks alone) and `b` (every other
-//   check), for both the stable and the stable-next group (in the update
-//   runs, each group a job of its own).
+//   moving the snapshot leaves the default checks alone and that stable and
+//   stable-next agree) and `b` (every other check), with the stable and
+//   stable-next groups in jobs of their own (in branch CI, stable-next runs
+//   only when the snapshot is behind).
 import { createHash } from "node:crypto";
 
 export const TEST_PARTS = ["desktop", "rest1", "rest2"] as const;

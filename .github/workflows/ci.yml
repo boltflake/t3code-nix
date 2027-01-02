@@ -6,9 +6,11 @@
 # A branch more than one commit ahead of main is refused, so no untested
 # commit in the middle reaches main. The default suite runs in three parts
 # and NixOS stable in two, each on a runner of its own (scripts/lib/parts.ts),
-# so a push waits for the slowest part, not the whole. The update bot
-# publishes through update.yml instead (its pushes start no workflows),
-# which runs each suite whole.
+# so a push waits for the slowest part, not the whole; when the snapshot is
+# behind, `stable-next` runs beside `stable` instead of sequentially after it.
+# The update bot publishes through update.yml instead (its pushes start no
+# workflows), which also runs its test and final suites in parts (narrowing
+# runs whole-suite).
 name: ci
 
 on:
@@ -26,6 +28,8 @@ jobs:
   one-commit:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    outputs:
+      behind: ${{ steps.snapshot.outputs.behind }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +52,15 @@ jobs:
           [ -n "$want" ] || { echo "couldn't read node-version from .github/actions/setup/action.yml"; exit 1; }
           got=$(node -p 'process.versions.node.split(".")[0]')
           [ "$got" = "$want" ] || { echo "expected Node $want from setup-node, got $got"; exit 1; }
+      # Whether versions/stable/ differs from versions/: gates `stable-next`.
+      # `stable` independently writes `behind` to its results and `tested`
+      # requires both to agree.
+      - name: Check whether the NixOS-stable snapshot is behind
+        id: snapshot
+        run: |
+          behind=$(node scripts/lib/snapshot.ts behind)
+          [ "$behind" = true ] || [ "$behind" = false ] || { echo "unexpected behind output: $behind"; exit 1; }
+          echo "behind=$behind" >> "$GITHUB_OUTPUT"
 
   test:
     needs: one-commit
@@ -71,23 +84,19 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # Where the job's time goes: the runner's CPU model and image, and
-      # /proc's CPU counters and network bytes once a second until the job
-      # ends, into the uploaded results. Before setup, whose own Nix build
-      # counts too. Nothing in CI reads them.
-      - name: The runner, and a sampler for the job's length
-        run: scripts/ci/sample.sh "results/sampler-$GITHUB_JOB-${{ matrix.system }}-${{ matrix.part }}.txt"
       - uses: ./.github/actions/setup
         with:
           userns: true
-          desktop-tools: true
-      # The desktop smoke's tools (setup's desktop-tools) for this step only.
-      - run: |
-          PATH="$DESKTOP_TOOLS_PATH:$PATH" node scripts/ci/test.ts branch ${{ matrix.system }} results --desktop --part=${{ matrix.part }}
+          desktop-tools: ${{ matrix.part == 'desktop' }}
+      # The desktop smoke's tools (setup's desktop-tools), in the desktop part.
+      - env:
+          DESKTOP: ${{ matrix.part == 'desktop' && '--desktop' || '' }}
+        run: |
+          PATH="${DESKTOP_TOOLS_PATH:+$DESKTOP_TOOLS_PATH:}$PATH" \
+            node scripts/ci/test.ts branch ${{ matrix.system }} results ${DESKTOP:+"$DESKTOP"} --part=${{ matrix.part }}
       # A job that succeeds has written its own result, so an earlier
       # attempt's artifact (the newest by this name otherwise) can't stand
-      # in for it (the upload alone wouldn't notice: the sampler's file is
-      # always there).
+      # in for it.
       - name: The result was written
         run: test -s results/branch-${{ matrix.system }}-${{ matrix.part }}.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,9 +107,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # NixOS stable, in parts beside the default suite's: both stable groups
-  # and, when the snapshot is behind, a check that moving it leaves the
-  # default checks alone. A stable failure fails the branch only when the
+  # NixOS stable, in parts beside the default suite's: the `stable` group
+  # here (part a also verifies stable vs stable-next equivalence when the
+  # snapshot is current), and `stable-next` in its own parallel job when the
+  # snapshot is behind. A stable failure fails the branch only when the
   # branch made it fail (its derivation differs from main's, and main's
   # passes or has no result); an incomplete result fails it, so does a
   # default check that moving the snapshot would change, and so does a step
@@ -113,8 +123,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both groups in two parts (scripts/lib/parts.ts): a with the runner
-          # smokes and the check on the default checks, b the other checks.
+          # The stable group in two parts (scripts/lib/parts.ts): a with the
+          # runner smokes (and equivalence when current), b the other checks.
           - { system: x86_64-linux, runner: ubuntu-26.04, part: a }
           - { system: x86_64-linux, runner: ubuntu-26.04, part: b }
           - { system: aarch64-linux, runner: ubuntu-26.04-arm, part: a }
@@ -127,19 +137,13 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      # Where the job's time goes: the runner's CPU model and image, and
-      # /proc's CPU counters and network bytes once a second until the job
-      # ends, into the uploaded results. Before setup, whose own Nix build
-      # counts too. Nothing in CI reads them.
-      - name: The runner, and a sampler for the job's length
-        run: scripts/ci/sample.sh "results/sampler-$GITHUB_JOB-${{ matrix.system }}-${{ matrix.part }}.txt"
       - uses: ./.github/actions/setup
         with:
           userns: true
       - name: NixOS stable
         timeout-minutes: 45
         run: |
-          node scripts/ci/stable.ts branch ${{ matrix.system }} results --next --branch --parent=HEAD~1 --part=${{ matrix.part }}
+          node scripts/ci/stable.ts branch ${{ matrix.system }} results --next --branch --parent=HEAD~1 --part=${{ matrix.part }} --group=stable
       # A job that succeeds has written its own result (as in `test`).
       - name: The result was written
         run: test -s results/stable-branch-${{ matrix.system }}-${{ matrix.part }}.json
@@ -151,13 +155,56 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Only when the snapshot is behind (versions/stable/ differs from versions/):
+  # runs stable-next in parallel with `stable` (part a also checks that moving
+  # the snapshot leaves the default checks alone and matches stable-next).
+  # When current, `stable` part a already checks stable vs stable-next
+  # equivalence across every check, so all stable-next derivations equal
+  # stable's.
+  stable-next:
+    needs: one-commit
+    if: needs.one-commit.outputs.behind == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, runner: ubuntu-26.04, part: a }
+          - { system: x86_64-linux, runner: ubuntu-26.04, part: b }
+          - { system: aarch64-linux, runner: ubuntu-26.04-arm, part: a }
+          - { system: aarch64-linux, runner: ubuntu-26.04-arm, part: b }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 65
+    steps:
+      # Two commits: the branch's one and main under it (--parent=HEAD~1).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          userns: true
+      - name: NixOS stable-next
+        timeout-minutes: 45
+        run: |
+          node scripts/ci/stable.ts branch ${{ matrix.system }} results --next --branch --parent=HEAD~1 --part=${{ matrix.part }} --group=next
+      # A job that succeeds has written its own result (as in `test`).
+      - name: The result was written
+        run: test -s results/stable-branch-${{ matrix.system }}-${{ matrix.part }}-next.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.system }}-stable-${{ matrix.part }}-next
+          path: results
+          if-no-files-found: error
+          retention-days: 7
+
   # Runs whatever happened before, so a failure leaves a `failure` status
   # (and replaces an earlier success on the same commit); on a cancelled run
-  # it's best effort (a run replaced while pending posts nothing). Both jobs'
-  # own success is needed as well as their files: a re-run that failed or
+  # it's best effort (a run replaced while pending posts nothing). Every job's
+  # own success is needed as well as its files: a re-run that failed or
   # ran out of time can't pass on an earlier attempt's artifact.
   tested:
-    needs: [one-commit, test, stable]
+    needs: [one-commit, test, stable, stable-next]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -177,8 +224,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
           ONE_COMMIT: ${{ needs.one-commit.result }}
+          BEHIND: ${{ needs.one-commit.outputs.behind }}
           TEST: ${{ needs.test.result }}
           STABLE: ${{ needs.stable.result }}
+          STABLE_NEXT: ${{ needs.stable-next.result }}
           DOWNLOAD: ${{ steps.download.outcome }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -187,11 +236,25 @@ jobs:
           files=() stable=()
           for system in x86_64-linux aarch64-linux; do
             for part in desktop rest1 rest2; do files+=("results/branch-$system-$part.json"); done
-            for part in a b; do stable+=("results/stable-branch-$system-$part.json"); done
+            for part in a b; do
+              stable+=("results/stable-branch-$system-$part.json")
+              if [ "$BEHIND" = true ]; then
+                stable+=("results/stable-branch-$system-$part-next.json")
+              fi
+            done
           done
           ok=true
+          case "$BEHIND" in
+            true) [ "$STABLE_NEXT" = success ] || ok=false ;;
+            false) [ "$STABLE_NEXT" = skipped ] || ok=false ;;
+            *) ok=false ;;
+          esac
           for f in "${files[@]}"; do jq -se 'length == 1 and .[0].passed == true' "$f" >/dev/null || ok=false; done
-          for f in "${stable[@]}"; do jq -se 'length == 1 and .[0].branch == []' "$f" >/dev/null || ok=false; done
+          for f in "${stable[@]}"; do
+            jq -se --arg behind "$BEHIND" \
+              'length == 1 and .[0].branch == [] and (.[0].behind | type) == "boolean" and (.[0].behind | tostring) == $behind' \
+              "$f" >/dev/null || ok=false
+          done
           if [ "$ok" = true ] && [ "$ONE_COMMIT" = success ] && [ "$TEST" = success ] && [ "$STABLE" = success ] && [ "$DOWNLOAD" = success ]; then
             state=success; desc="full suite passed on x86_64-linux and aarch64-linux"
           else
