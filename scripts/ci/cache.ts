@@ -2,6 +2,7 @@
 // what the tests built (the cache job).
 //
 //   node cache.ts MANIFEST_JSON SYSTEM
+//   node cache.ts needed NAMES [--electron=CHANNELS] [--retry]
 //
 // Runs in a checkout of the published tree, with Cachix configured. For
 // every package in ci/cache-allowlist.json it builds the package (vendor
@@ -25,9 +26,27 @@
 // `update-failed`, which stays open until its next `cache-ok`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseChannels } from "../lib/electron-fallback.ts";
 import { sleepSync } from "../lib/proc.ts";
 import { narHashes, readJson, ROOT, run } from "../lib/util.ts";
 import { obs, type Observation } from "../update.ts";
+
+/** Input names (pin names in versions/ or "nixpkgs") that can change any
+ * package in `allowlist` (ci/cache-allowlist.json), including a desktop app's
+ * split `electronRuntime` and `-unwrapped` twins. */
+export function cacheInputs(allowlist: readonly string[]): Set<string> {
+  return new Set(["nixpkgs", ...allowlist.map((p) => p.replace(/-unwrapped(?=-|$)/, ""))]);
+}
+
+/** Whether the cache job needs to run for a publish of `names` (with Electron
+ * fallback `electron`): when `retry` is true (an open per-system cache issue
+ * waits to close) or any published input / newly activated fallback channel
+ * affects a package in `allowlist`. */
+export function cacheNeeded(names: readonly string[], electron: readonly string[], allowlist: readonly string[], retry = false): boolean {
+  if (retry) return true;
+  const inputs = cacheInputs(allowlist);
+  return [...names, ...electron].some((n) => inputs.has(n));
+}
 
 /** The names in pkgs/unfree.nix (a plain list of strings), read without
  * another nix call. */
@@ -116,23 +135,32 @@ export function plan(manifest: Record<string, { path: string; narHash: string }>
 }
 
 if (import.meta.main) {
-  const [manifestFile, system] = process.argv.slice(2);
-  if (!manifestFile || !system) {
-    console.error("usage: cache.ts MANIFEST_JSON SYSTEM");
-    process.exit(2);
-  }
-  const manifest = readJson<Record<string, { path: string; narHash: string }>>(manifestFile);
-  const allowlist = readJson<string[]>(join(ROOT, "ci", "cache-allowlist.json"));
-  const unfree = unfreeNames(readFileSync(join(ROOT, "pkgs", "unfree.nix"), "utf8"));
-  const { paths, observations } = plan(manifest, allowlist, unfree, system);
-  let dryRun: unknown = null;
-  if (observations.length === 0) {
-    if (process.env.DRY_RUN === "true") {
-      dryRun = [{ action: "cachix_push", paths }];
-    } else {
-      if (paths.length) run("cachix", ["push", process.env.CACHIX_CACHE!, ...paths], { stdio: ["ignore", "inherit", "inherit"] });
-      observations.push(obs("cache-ok", null, null, `pushed ${paths.length} paths`, system));
+  const args = process.argv.slice(2);
+  if (args[0] === "needed") {
+    const names = (args.slice(1).find((a) => !a.startsWith("--")) ?? "").split(",").filter(Boolean);
+    const electron = parseChannels(args.find((a) => a.startsWith("--electron="))?.slice(11));
+    const retry = args.includes("--retry");
+    const allowlist = readJson<string[]>(join(ROOT, "ci", "cache-allowlist.json"));
+    console.log(String(cacheNeeded(names, electron, allowlist, retry)));
+  } else {
+    const [manifestFile, system] = args;
+    if (!manifestFile || !system) {
+      console.error("usage: cache.ts MANIFEST_JSON SYSTEM | needed NAMES [--electron=CHANNELS] [--retry]");
+      process.exit(2);
     }
+    const manifest = readJson<Record<string, { path: string; narHash: string }>>(manifestFile);
+    const allowlist = readJson<string[]>(join(ROOT, "ci", "cache-allowlist.json"));
+    const unfree = unfreeNames(readFileSync(join(ROOT, "pkgs", "unfree.nix"), "utf8"));
+    const { paths, observations } = plan(manifest, allowlist, unfree, system);
+    let dryRun: unknown = null;
+    if (observations.length === 0) {
+      if (process.env.DRY_RUN === "true") {
+        dryRun = [{ action: "cachix_push", paths }];
+      } else {
+        if (paths.length) run("cachix", ["push", process.env.CACHIX_CACHE!, ...paths], { stdio: ["ignore", "inherit", "inherit"] });
+        observations.push(obs("cache-ok", null, null, `pushed ${paths.length} paths`, system));
+      }
+    }
+    console.log(JSON.stringify({ observations, dryRun }, null, 2));
   }
-  console.log(JSON.stringify({ observations, dryRun }, null, 2));
 }

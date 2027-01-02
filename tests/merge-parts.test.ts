@@ -228,3 +228,54 @@ test("end to end: the merged parts of both systems pass narrowing's plan and the
   assert.notEqual(plan(inputs, load(dir), loadStable(dir)), null);
   assert.equal(verdict(inputs, dir, "candidate", ["codex"]).ok, false);
 });
+
+test("end to end: stable-only and stable-next-only merges work through narrow.plan, verdict and moveOf", async () => {
+  const { plan, verdict, moveOf, stableEvidence } = await import("../scripts/ci/narrow.ts");
+  const movedTree = "c".repeat(40);
+  // Case 1: stable skipped, stable-next ran (e.g. non-nightly pin update when stable-broken isn't open).
+  for (const system of ["x86_64-linux", "aarch64-linux"]) {
+    for (const p of TEST_PARTS) {
+      put(`candidate-${system}-${p}.json`, { set: "candidate", system, passed: true, failed: [] });
+      writeFileSync(join(dir, `tree-part-candidate-${system}-${p}.txt`), `${TREE}\n`);
+    }
+    for (const p of STABLE_PARTS) {
+      put(`stable-candidate-${system}-${p}-next.json`, {
+        set: "candidate", system, tree: TREE, behind: true,
+        stableNext: { complete: true, failed: [] },
+        ...(p === "a" ? { move: { ok: true, tree: movedTree, reason: "" } } : {}),
+      });
+    }
+  }
+  const logged: string[] = [];
+  merge(dir, (m) => logged.push(m));
+  assert.deepEqual(logged, [], "no spurious warning when stable parts were skipped intentionally");
+  const codex = [{ name: "codex", files: ["versions/codex.json"], from: "1", to: "2" }];
+  assert.equal(plan(codex, load(dir), loadStable(dir)), null);
+  assert.deepEqual(stableEvidence(loadStable(dir), "candidate"), [], "no false stable-broken or stable-ok");
+  assert.deepEqual(moveOf(loadStable(dir), "candidate"), { behind: true, tree: movedTree, reason: "" });
+  const v1 = verdict(codex, dir, "candidate", ["codex"]);
+  assert.equal(v1.ok, true);
+  assert.equal(v1.move?.tree, movedTree);
+
+  // Case 2: stable ran, stable-next skipped (e.g. nixpkgs-stable bump on a current snapshot).
+  fresh();
+  for (const system of ["x86_64-linux", "aarch64-linux"]) {
+    for (const p of TEST_PARTS) {
+      put(`candidate-${system}-${p}.json`, { set: "candidate", system, passed: true, failed: [] });
+      writeFileSync(join(dir, `tree-part-candidate-${system}-${p}.txt`), `${TREE}\n`);
+    }
+    for (const p of STABLE_PARTS) {
+      put(`stable-candidate-${system}-${p}.json`, {
+        set: "candidate", system, tree: TREE, drvs: "d", base: "b", behind: false,
+        stable: { complete: true, failed: [] },
+      });
+    }
+  }
+  merge(dir, quiet);
+  const stableBump = [{ name: "nixpkgs-stable", files: ["versions/nixpkgs-stable.json"], from: "r1", to: "r2" }];
+  assert.equal(plan(stableBump, load(dir), loadStable(dir)), null);
+  assert.deepEqual(moveOf(loadStable(dir), "candidate"), { behind: false, tree: null, reason: "" });
+  const v2 = verdict(stableBump, dir, "candidate", ["nixpkgs-stable"]);
+  assert.equal(v2.ok, true);
+  assert.deepEqual(v2.move, { behind: false, tree: null, reason: "" });
+});

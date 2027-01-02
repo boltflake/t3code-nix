@@ -32,6 +32,7 @@
 // failure (update-failed), which is about that run, not about upstream: it
 // always counts, so it can't vanish behind a later-reading run's success.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { SYSTEMS } from "../lib/util.ts";
 import { ALL, compareVersions, type Observation } from "../update.ts";
 import { client, type Client, type Issue } from "./gh.ts";
 import { inline, shown } from "./markdown.ts";
@@ -157,6 +158,27 @@ export function heldVersions(issues: Issue[]): { package: string; version: strin
     if (HOLD_KINDS.has(kind) && pkg !== "-") held.push({ package: pkg, version: meta.version });
   }
   return held;
+}
+
+const CACHE_ISSUE_KINDS = (CLOSES["cache-ok"] as Rule).kinds;
+
+/** Open-issue flags `resolve` reads alongside holds: whether main's
+ * NixOS-stable set has an open `stable-broken` issue (so the stable legs run
+ * to verify recovery) and whether any system has an open cache failure
+ * (`update-failed` or `nondeterministic` on a system channel, so the cache
+ * job runs on the next publish even when no allowlisted package changed). */
+export function openFlags(issues: Issue[]): { stableBroken: boolean; cacheRetry: boolean } {
+  let stableBroken = false;
+  let cacheRetry = false;
+  for (const issue of issues) {
+    if (issue.state !== "open") continue;
+    const meta = metaOf(issue);
+    if (!meta) continue;
+    const [kind, , channel] = meta.key.split("/");
+    if (kind === "stable-broken") stableBroken = true;
+    if (CACHE_ISSUE_KINDS.has(kind) && (SYSTEMS as readonly string[]).includes(channel)) cacheRetry = true;
+  }
+  return { stableBroken, cacheRetry };
 }
 
 export const keyOf = (o: Observation) => `${o.kind}/${o.package ?? "-"}/${o.channel ?? "-"}`;

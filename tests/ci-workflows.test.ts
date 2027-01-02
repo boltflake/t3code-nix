@@ -617,23 +617,40 @@ test("workflow: update runs test and final in parts, merged for every job that r
   const { TEST_PARTS, STABLE_PARTS } = await import("../scripts/lib/parts.ts");
   const wf = readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "update.yml"), "utf8");
   const job = (name: string) => wf.slice(wf.indexOf(`\n  ${name}:\n`) + 1).split(/\n  [a-z-]+:\n/)[0];
-  const legsOf = (body: string) => [...body.matchAll(/^ {10}- \{ (system: .*) \}$/gm)].map((m) => m[1]).sort();
-  const expected = [["x86_64-linux", "ubuntu-26.04"], ["aarch64-linux", "ubuntu-26.04-arm"]].flatMap(([s, r]) => [
-    ...TEST_PARTS.map((p) => `system: ${s}, runner: ${r}, leg: ${p}, kind: test, part: ${p}`),
-    ...STABLE_PARTS.flatMap((p) => [`system: ${s}, runner: ${r}, leg: ${p}, kind: stable, part: ${p}, group: stable`,
-      `system: ${s}, runner: ${r}, leg: ${p}-next, kind: stable, part: ${p}, group: next`]),
-  ]).sort();
-  for (const [name, set] of [["test", "candidate"], ["final", "final"]]) {
+  const parsed = workflow("update.yml").jobs;
+  // resolve exposes open-issue flags and candidate legs; decide recomputes legs for final.
+  assert.equal(parsed.resolve.outputs.legs, "${{ steps.candidate.outputs.legs || '[]' }}");
+  assert.equal(parsed.resolve.outputs["stable-broken"], "${{ steps.held.outputs.stable-broken || 'false' }}");
+  assert.equal(parsed.resolve.outputs["cache-retry"], "${{ steps.held.outputs.cache-retry || 'false' }}");
+  assert.equal(parsed.decide.outputs.legs, "${{ steps.decide.outputs.legs || '[]' }}");
+  assert.equal(parsed.publish.outputs.cache, "${{ steps.verdict.outputs.cache }}");
+  assert.match(job("resolve"), /node scripts\/ci\/held\.ts "\$RUNNER_TEMP\/held\.json" "\$GITHUB_OUTPUT"/);
+  assert.match(job("resolve"), /node scripts\/ci\/candidate\.ts legs "\$RUNNER_TEMP\/candidate"/);
+  assert.match(job("decide"), /node scripts\/ci\/candidate\.ts legs "\$RUNNER_TEMP\/candidate" "\$final"/);
+  assert.match(job("publish"), /node scripts\/ci\/cache\.ts needed "\$names"/);
+  assert.ok(parsed.cache.if.includes("needs.publish.outputs.cache == 'true'"), "cache job is gated on publish.outputs.cache");
+
+  const testExpr = TEST_PARTS.map((p) => `matrix.leg == '${p}'`).join(" || ");
+  const stableExpr = [...STABLE_PARTS, ...STABLE_PARTS.map((p) => `${p}-next`)].map((p) => `matrix.leg == '${p}'`).join(" || ");
+  for (const [name, set, legsOut] of [["test", "candidate", "needs.resolve.outputs.legs"], ["final", "final", "needs.decide.outputs.legs"]] as const) {
     const body = job(name);
-    assert.deepEqual(legsOf(body), expected, name);
-    assert.match(body, /\n      fail-fast: false\n/);
-    assert.match(body, /node scripts\/ci\/test\.ts \S+ \$\{\{ matrix\.system \}\} .* --part=\$\{\{ matrix\.part \}\}\n/);
-    assert.match(body, /- name: Test the (final )?candidate\n(?:\s+#.*\n)*\s+timeout-minutes: \d+\n\s+if: matrix\.kind == 'test'\n/);
-    assert.match(body, /if: \$\{\{ !cancelled\(\) && matrix\.kind == 'stable' \}\}/);
-    assert.match(body, /\n {10}tree=\$\(node scripts\/ci\/candidate\.ts tree "\$C"[^\n]*\)\n {10}node scripts\/ci\/stable\.ts \S+ \$\{\{ matrix\.system \}\} "\$R" --next --tree="\$tree" \\\n\s+--part=\$\{\{ matrix\.part \}\} --group=\$\{\{ matrix\.group \}\}\n/);
-    assert.match(body, /- name: Apply the (final )?candidate\n\s+if: matrix\.kind == 'test'\n/);
+    const j = parsed[name];
+    assert.deepEqual(j.strategy.matrix.system, ["x86_64-linux", "aarch64-linux"], name);
+    assert.equal(j.strategy.matrix.leg, `\${{ fromJSON(${legsOut}) }}`, name);
+    assert.equal(j["runs-on"], "${{ matrix.system == 'aarch64-linux' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}", name);
+    assert.equal(j.strategy["fail-fast"], false, name);
+    const applyStep = j.steps.find((s: any) => s.name === (set === "final" ? "Apply the final candidate" : "Apply the candidate"));
+    const testStep = j.steps.find((s: any) => s.name === (set === "final" ? "Test the final candidate" : "Test the candidate"));
+    const stableStep = j.steps.find((s: any) => s.name === "NixOS stable");
+    assert.equal(applyStep.if, testExpr, name);
+    assert.equal(testStep.if, testExpr, name);
+    assert.equal(testStep.env.PART, "${{ matrix.leg }}", name);
+    assert.equal(stableStep.if, `\${{ !cancelled() && (${stableExpr}) }}`, name);
+    assert.equal(stableStep.env.LEG, "${{ matrix.leg }}", name);
+    assert.match(testStep.run, /node scripts\/ci\/test\.ts \S+ \$\{\{ matrix\.system \}\} .* --part="\$PART"\n/);
+    assert.match(stableStep.run, /tree=\$\(node scripts\/ci\/candidate\.ts tree "\$C"[^\n]*\)\nnode scripts\/ci\/stable\.ts \S+ \$\{\{ matrix\.system \}\} "\$R" --next --tree="\$tree" \\\n\s+--part="\$part" --group="\$group"\n/);
     // The tree before the tests: a step that ends after them still leaves it.
-    assert.ok(body.indexOf(`> "$R/tree-part-${set}-`) > 0 && body.indexOf(`> "$R/tree-part-${set}-`) < body.indexOf("node scripts/ci/test.ts "), name);
+    assert.ok(testStep.run.indexOf(`> "$R/tree-part-${set}-`) > 0 && testStep.run.indexOf(`> "$R/tree-part-${set}-`) < testStep.run.indexOf("node scripts/ci/test.ts "), name);
     assert.match(body, new RegExp(`name: results-${set}-\\$\\{\\{ matrix\\.system \\}\\}-\\$\\{\\{ matrix\\.leg \\}\\}\\n`));
     assert.match(body, /desktop-tools: \$\{\{ needs\.resolve\.outputs\.desktop != '' && matrix\.leg == 'desktop' \}\}/);
   }

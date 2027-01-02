@@ -69,6 +69,9 @@ jobs:
       head: ${{ steps.gate.outputs.head }}
       inputs: ${{ steps.candidate.outputs.inputs }}
       desktop: ${{ steps.candidate.outputs.desktop }}
+      legs: ${{ steps.candidate.outputs.legs || '[]' }}
+      stable-broken: ${{ steps.held.outputs.stable-broken || 'false' }}
+      cache-retry: ${{ steps.held.outputs.cache-retry || 'false' }}
       # The candidate and the observations are read back by ID, never by
       # name: a job running vendor code holds the run's artifact token, and
       # could replace an artifact of the same name (see the issues job).
@@ -109,7 +112,7 @@ jobs:
         if: steps.gate.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/held.ts "$RUNNER_TEMP/held.json"
+        run: node scripts/ci/held.ts "$RUNNER_TEMP/held.json" "$GITHUB_OUTPUT"
       # For the nixpkgs bump, which update.ts decides after its first pass
       # (with each new T3 Code on the latest channel, and at least weekly): `nix flake
       # update` and the cache check's evaluation. Sandbox settings aren't
@@ -139,9 +142,17 @@ jobs:
         if: steps.gate.outputs.current == 'true'
         env:
           HELD_JSON: ${{ runner.temp }}/held.json
+          STABLE_BROKEN: ${{ steps.held.outputs.stable-broken }}
         run: |
           inputs=$(node scripts/ci/candidate.ts make "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/obs/observations-candidate.json")
           echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          if [ -n "$inputs" ]; then
+            legs_args=()
+            [ "$STABLE_BROKEN" != true ] || legs_args+=(--stable-broken)
+            legs=$(node scripts/ci/candidate.ts legs "$RUNNER_TEMP/candidate" "${legs_args[@]}")
+            echo "legs=$legs" >> "$GITHUB_OUTPUT"
+            echo "legs: $legs" >> "$GITHUB_STEP_SUMMARY"
+          fi
           # What this run tests (held inputs left out aren't listed).
           jq -r --slurpfile r "$RUNNER_TEMP/obs/observations-resolve.json" '.inputs[] | . as $i
             | "\(.name): \(.from) -> \(.to)" + ([$r[0].changed[] | select(.name == $i.name) | " (\(.why))"][0] // "")' \
@@ -204,25 +215,14 @@ jobs:
       fail-fast: false
       matrix:
         # In parts, each on a runner of its own: the default suite's
-        # (scripts/lib/parts.ts, as in branch CI), and NixOS stable's, with
-        # each stable part's stable and stable-next groups apart. merge-parts.ts
-        # writes the whole-suite results the later jobs read.
-        include:
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: desktop, kind: test, part: desktop }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: rest1, kind: test, part: rest1 }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: rest2, kind: test, part: rest2 }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: a, kind: stable, part: a, group: stable }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: a-next, kind: stable, part: a, group: next }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: b, kind: stable, part: b, group: stable }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: b-next, kind: stable, part: b, group: next }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: desktop, kind: test, part: desktop }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: rest1, kind: test, part: rest1 }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: rest2, kind: test, part: rest2 }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: a, kind: stable, part: a, group: stable }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: a-next, kind: stable, part: a, group: next }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: b, kind: stable, part: b, group: stable }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: b-next, kind: stable, part: b, group: next }
-    runs-on: ${{ matrix.runner }}
+        # (scripts/lib/parts.ts, as in branch CI), plus NixOS stable's `a`/`b`
+        # (only when `nixpkgs-stable` is in the candidate or `stable-broken`
+        # is open) and `a-next`/`b-next` (only when the NixOS-stable snapshot
+        # is behind the candidate's pins). merge-parts.ts writes the
+        # whole-suite results the later jobs read.
+        system: [x86_64-linux, aarch64-linux]
+        leg: ${{ fromJSON(needs.resolve.outputs.legs) }}
+    runs-on: ${{ matrix.system == 'aarch64-linux' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -246,38 +246,44 @@ jobs:
       # The default suite tests the working tree; stable.ts unpacks the tree
       # it's given (candidate.ts tree writes its objects).
       - name: Apply the candidate
-        if: matrix.kind == 'test'
+        if: matrix.leg == 'desktop' || matrix.leg == 'rest1' || matrix.leg == 'rest2'
         run: node scripts/ci/candidate.ts apply "$RUNNER_TEMP/candidate"
       - name: Test the candidate
         # A hang fails the step (the job's own limit would cancel it, and
         # narrowing skips a cancelled test job): below the job's limit.
         timeout-minutes: 80
-        if: matrix.kind == 'test'
+        if: matrix.leg == 'desktop' || matrix.leg == 'rest1' || matrix.leg == 'rest2'
         env:
           DESKTOP: ${{ needs.resolve.outputs.desktop }}
+          PART: ${{ matrix.leg }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
           # The tree first: it doesn't depend on the tests, and a step that
           # ends after them still leaves it beside their result.
           mkdir -p "$R"
-          node scripts/ci/candidate.ts tree "$C" > "$R/tree-part-candidate-${{ matrix.system }}-${{ matrix.part }}.txt"
+          node scripts/ci/candidate.ts tree "$C" > "$R/tree-part-candidate-${{ matrix.system }}-$PART.txt"
           # The desktop smoke's tools (setup's desktop-tools), in the desktop leg.
           PATH="${DESKTOP_TOOLS_PATH:+$DESKTOP_TOOLS_PATH:}$PATH" \
-            node scripts/ci/test.ts candidate ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part=${{ matrix.part }}
+            node scripts/ci/test.ts candidate ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part="$PART"
       # NixOS stable's legs (stable.ts): a part's stable or stable-next
       # group (part a's with the equivalence step, since the candidate can
       # publish). Running out of time leaves no result file: stable
       # incomplete. Its smokes' tools come from nixpkgs-stable (stable.ts
       # builds them).
       - name: NixOS stable
-        if: ${{ !cancelled() && matrix.kind == 'stable' }}
+        if: ${{ !cancelled() && (matrix.leg == 'a' || matrix.leg == 'b' || matrix.leg == 'a-next' || matrix.leg == 'b-next') }}
         timeout-minutes: 45
+        env:
+          LEG: ${{ matrix.leg }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
+          part=${LEG%-next}
+          group=stable
+          [ "$part" = "$LEG" ] || group=next
           # Its own assignment, so a failed lookup stops the step.
           tree=$(node scripts/ci/candidate.ts tree "$C")
           node scripts/ci/stable.ts candidate ${{ matrix.system }} "$R" --next --tree="$tree" \
-            --part=${{ matrix.part }} --group=${{ matrix.group }}
+            --part="$part" --group="$group"
       # Also when the step failed or ran out of time (a part's missing file
       # leaves its suite incomplete).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -425,6 +431,7 @@ jobs:
     outputs:
       final: ${{ steps.decide.outputs.final }}
       electron: ${{ steps.decide.outputs.electron }}
+      legs: ${{ steps.decide.outputs.legs || '[]' }}
       obs-artifact: ${{ steps.obs-artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -448,14 +455,25 @@ jobs:
       - name: The parts' results, merged
         run: node scripts/ci/merge-parts.ts "$RUNNER_TEMP/results"
       - id: decide
+        env:
+          STABLE_BROKEN: ${{ needs.resolve.outputs.stable-broken }}
         run: |
           mkdir -p "$RUNNER_TEMP/obs"
           out="$RUNNER_TEMP/obs/observations-decide.json"
           node scripts/ci/narrow.ts decide "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/results" > "$out"
+          final=$(jq -r '.final | join(",")' "$out")
+          electron=$(jq -r '.electron | join(",")' "$out")
+          legs='[]'
+          if [ -n "$final" ]; then
+            legs_args=()
+            [ "$STABLE_BROKEN" != true ] || legs_args+=(--stable-broken)
+            legs=$(node scripts/ci/candidate.ts legs "$RUNNER_TEMP/candidate" "$final" "${legs_args[@]}")
+          fi
           {
-            echo "final=$(jq -r '.final | join(",")' "$out")"
+            echo "final=$final"
             # The Electron fallback channels the final tree gets (candidate.ts --electron).
-            echo "electron=$(jq -r '.electron | join(",")' "$out")"
+            echo "electron=$electron"
+            echo "legs=$legs"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: obs-artifact
@@ -472,26 +490,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # In parts, each on a runner of its own: the default suite's
-        # (scripts/lib/parts.ts, as in branch CI), and NixOS stable's, with
-        # each stable part's stable and stable-next groups apart. merge-parts.ts
-        # writes the whole-suite results the later jobs read.
-        include:
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: desktop, kind: test, part: desktop }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: rest1, kind: test, part: rest1 }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: rest2, kind: test, part: rest2 }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: a, kind: stable, part: a, group: stable }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: a-next, kind: stable, part: a, group: next }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: b, kind: stable, part: b, group: stable }
-          - { system: x86_64-linux, runner: ubuntu-26.04, leg: b-next, kind: stable, part: b, group: next }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: desktop, kind: test, part: desktop }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: rest1, kind: test, part: rest1 }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: rest2, kind: test, part: rest2 }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: a, kind: stable, part: a, group: stable }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: a-next, kind: stable, part: a, group: next }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: b, kind: stable, part: b, group: stable }
-          - { system: aarch64-linux, runner: ubuntu-26.04-arm, leg: b-next, kind: stable, part: b, group: next }
-    runs-on: ${{ matrix.runner }}
+        # In parts, each on a runner of its own, recomputed for `final`
+        # (narrowing can drop `nixpkgs-stable` or flip whether the snapshot
+        # is behind). merge-parts.ts writes the whole-suite results the later
+        # jobs read.
+        system: [x86_64-linux, aarch64-linux]
+        leg: ${{ fromJSON(needs.decide.outputs.legs) }}
+    runs-on: ${{ matrix.system == 'aarch64-linux' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -517,7 +522,7 @@ jobs:
           userns: true
           desktop-tools: ${{ needs.resolve.outputs.desktop != '' && matrix.leg == 'desktop' }}
       - name: Apply the final candidate
-        if: matrix.kind == 'test'
+        if: matrix.leg == 'desktop' || matrix.leg == 'rest1' || matrix.leg == 'rest2'
         env:
           FINAL: ${{ needs.decide.outputs.final }}
           ELECTRON: ${{ needs.decide.outputs.electron }}
@@ -526,33 +531,38 @@ jobs:
         # A hang fails the step (the job's own limit would cancel it, and
         # narrowing skips a cancelled test job): below the job's limit.
         timeout-minutes: 80
-        if: matrix.kind == 'test'
+        if: matrix.leg == 'desktop' || matrix.leg == 'rest1' || matrix.leg == 'rest2'
         env:
           FINAL: ${{ needs.decide.outputs.final }}
           ELECTRON: ${{ needs.decide.outputs.electron }}
           DESKTOP: ${{ needs.resolve.outputs.desktop }}
+          PART: ${{ matrix.leg }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
           # The tree first: it doesn't depend on the tests, and a step that
           # ends after them still leaves it beside their result.
           mkdir -p "$R"
-          node scripts/ci/candidate.ts tree "$C" "$FINAL" --electron="$ELECTRON" > "$R/tree-part-final-${{ matrix.system }}-${{ matrix.part }}.txt"
+          node scripts/ci/candidate.ts tree "$C" "$FINAL" --electron="$ELECTRON" > "$R/tree-part-final-${{ matrix.system }}-$PART.txt"
           # The desktop smoke's tools (setup's desktop-tools), in the desktop leg.
           PATH="${DESKTOP_TOOLS_PATH:+$DESKTOP_TOOLS_PATH:}$PATH" \
-            node scripts/ci/test.ts final ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part=${{ matrix.part }}
+            node scripts/ci/test.ts final ${{ matrix.system }} "$R" ${DESKTOP:+"$DESKTOP"} --part="$PART"
       # NixOS stable's legs, as in the test job: the final can publish.
       - name: NixOS stable
-        if: ${{ !cancelled() && matrix.kind == 'stable' }}
+        if: ${{ !cancelled() && (matrix.leg == 'a' || matrix.leg == 'b' || matrix.leg == 'a-next' || matrix.leg == 'b-next') }}
         timeout-minutes: 45
         env:
           FINAL: ${{ needs.decide.outputs.final }}
           ELECTRON: ${{ needs.decide.outputs.electron }}
+          LEG: ${{ matrix.leg }}
         run: |
           C="$RUNNER_TEMP/candidate" R="$RUNNER_TEMP/results"
+          part=${LEG%-next}
+          group=stable
+          [ "$part" = "$LEG" ] || group=next
           # Its own assignment, so a failed lookup stops the step.
           tree=$(node scripts/ci/candidate.ts tree "$C" "$FINAL" --electron="$ELECTRON")
           node scripts/ci/stable.ts final ${{ matrix.system }} "$R" --next --tree="$tree" \
-            --part=${{ matrix.part }} --group=${{ matrix.group }}
+            --part="$part" --group="$group"
       # Also when the step failed or ran out of time (a part's missing file
       # leaves its suite incomplete).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -582,6 +592,7 @@ jobs:
       set: ${{ steps.verdict.outputs.set }}
       names: ${{ steps.verdict.outputs.names }}
       electron: ${{ steps.verdict.outputs.electron }}
+      cache: ${{ steps.verdict.outputs.cache }}
       published: ${{ steps.publish.outputs.published }}
       published-tree: ${{ steps.publish.outputs.published-tree }}
       obs-artifact: ${{ steps.obs-artifact.outputs.artifact-id }}
@@ -619,6 +630,7 @@ jobs:
           SET: ${{ needs.narrow-plan.outputs.failed == 'true' && 'final' || 'candidate' }}
           FINAL: ${{ needs.decide.outputs.final }}
           ELECTRON: ${{ needs.decide.outputs.electron }}
+          CACHE_RETRY: ${{ needs.resolve.outputs.cache-retry }}
         run: |
           C="$RUNNER_TEMP/candidate"
           mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/obs"
@@ -629,6 +641,10 @@ jobs:
           electron=
           if [ "$SET" = final ]; then electron=$ELECTRON; fi
           node scripts/ci/narrow.ts verdict "$C" "$RUNNER_TEMP/results" "$SET" "$names" --electron="$electron" > "$out"
+          cache_args=()
+          [ -z "$electron" ] || cache_args+=(--electron="$electron")
+          [ "$CACHE_RETRY" != true ] || cache_args+=(--retry)
+          cache=$(node scripts/ci/cache.ts needed "$names" "${cache_args[@]}")
           {
             echo "ok=$(jq -r .ok "$out")"
             echo "tree=$(jq -r '.tree // ""' "$out")"
@@ -637,6 +653,7 @@ jobs:
             echo "names=$names"
             # The final's Electron fallback channels (none on the fast path).
             echo "electron=$electron"
+            echo "cache=$cache"
           } >> "$GITHUB_OUTPUT"
       - id: publish
         if: steps.verdict.outputs.ok == 'true'
@@ -678,6 +695,7 @@ jobs:
     needs: [resolve, publish]
     if: >-
       always() && vars.CACHIX_CACHE != '' && needs.publish.outputs.ok == 'true'
+      && needs.publish.outputs.cache == 'true'
       && (needs.publish.outputs.published != '' || inputs.dry_run)
     strategy:
       fail-fast: false

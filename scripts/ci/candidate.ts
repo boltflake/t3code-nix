@@ -19,6 +19,9 @@
 // (scripts/lib/electron-fallback.ts), the same bytes in every job; without
 // it the base's file is left as it is.
 //   node candidate.ts names DIR          the input names, comma-separated
+//   node candidate.ts legs DIR [NAMES] [--stable-broken]
+//                                         JSON array of test/final matrix legs
+//                                         needed for the base plus those inputs
 //   node candidate.ts checkout DIR NAMES TARGET
 //                                         the base tree plus exactly those
 //                                         inputs' files ("": none), unpacked into TARGET
@@ -38,6 +41,8 @@ import { basename, dirname, join } from "node:path";
 import { detailsOnly, Failed, git, nixpkgsRev, readJson, run, tryRun, writeJson } from "../lib/util.ts";
 import type { Observation } from "../update.ts";
 import { FALLBACK_FILE, generated, parseChannels, RUNTIME_FILE, runtimeRecord, validRows, type Channel, type Reader } from "../lib/electron-fallback.ts";
+import { testLegs } from "../lib/parts.ts";
+import { current } from "../lib/snapshot.ts";
 
 export const TABLE_FILE = "electron-runtime-table.json";
 
@@ -250,19 +255,33 @@ export function checkout(dir: string, names: string[], target: string): void {
   }
 }
 
+/** The test/final matrix legs needed for the base plus the named inputs (all
+ * inputs when omitted): always TEST_PARTS, `stable` when `nixpkgs-stable` is
+ * among the inputs or `stableBroken` is true, and `stable-next` when the
+ * resulting tree's NixOS-stable snapshot is behind its pins. */
+export function legs(dir: string, names?: string | null, stableBroken = false): string[] {
+  const c = load(dir);
+  const inputs = chosen(c, names);
+  const stable = stableBroken || inputs.some((i) => i.name === "nixpkgs-stable");
+  const stableNext = !current(treeOf(dir, c, inputs, [], true));
+  return testLegs({ stable, stableNext });
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const [cmd, dir, arg] = args.filter((a) => !a.startsWith("--"));
   const electron = parseChannels(args.find((a) => a.startsWith("--electron="))?.slice(11));
+  const stableBroken = args.includes("--stable-broken");
   try {
     if (cmd === "make" && dir) console.log(make(dir, arg).join(","));
     else if (cmd === "apply" && dir) apply(dir, arg, electron);
     else if (cmd === "tree" && dir) console.log(tree(dir, arg, electron));
     else if (cmd === "names" && dir) console.log(load(dir).inputs.map((i) => i.name).join(","));
+    else if (cmd === "legs" && dir) console.log(JSON.stringify(legs(dir, arg, stableBroken)));
     else if (cmd === "checkout" && dir && args.filter((a) => !a.startsWith("--")).length === 4) {
       checkout(dir, arg.split(",").filter(Boolean), args.filter((a) => !a.startsWith("--"))[3]);
     }
-    else throw new Failed("usage: candidate.ts make DIR [OBS] | apply|tree DIR [NAMES] [--electron=CHANNELS] | names DIR | checkout DIR NAMES TARGET");
+    else throw new Failed("usage: candidate.ts make DIR [OBS] | apply|tree DIR [NAMES] [--electron=CHANNELS] | names DIR | legs DIR [NAMES] [--stable-broken] | checkout DIR NAMES TARGET");
   } catch (e: any) {
     console.error(`candidate: ${e.message}`);
     process.exit(1);

@@ -125,7 +125,7 @@ export function merge(dir: string, log = console.error): string[] {
     const stableJobs = STABLE_PARTS.map((p) => parts.get(p)).filter(Boolean);
     const agreed = stableJobs.length === STABLE_PARTS.length && typeof stableJobs[0].drvs === "string" && stableJobs[0].drvs !== ""
       && same("drvs", stableJobs) && same("base", stableJobs);
-    if (!agreed) log(`${name}: no agreed evaluation from every stable part, so nothing about main`);
+    if (!agreed && stableJobs.length) log(`${name}: no agreed evaluation from every stable part, so nothing about main`);
     const drvs = agreed ? stableJobs[0].drvs : "";
     const base = agreed ? stableJobs[0].base : null;
     // The equivalence step for a move ran in part a's stable-next job, after
