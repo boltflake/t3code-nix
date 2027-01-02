@@ -1,12 +1,12 @@
 {
   "name": "nixpkgs-stable",
-  "version": "a70507a5bf7d2cf17e49402ec3da4471a4d2867d",
+  "version": "32495c760d5d963a175b0048d9447612acc3574f",
   "assets": {},
   "channel": "nixos-26.11",
-  "rev": "a70507a5bf7d2cf17e49402ec3da4471a4d2867d",
-  "narHash": "sha256-87L3IbZXHiTMm++tTFFuX8MmiGxnsxYRj16TOZ4z6iw=",
+  "rev": "32495c760d5d963a175b0048d9447612acc3574f",
+  "narHash": "sha256-nQAwnpTmcUIDa69zhFZA75nCjxIBDa08l4Eq1ZQAhQ0=",
   "released": {
-    "at": "2026-12-26T01:15:40.572Z",
+    "at": "2027-01-02T02:04:28.398Z",
     "kind": "seen"
   }
 }
