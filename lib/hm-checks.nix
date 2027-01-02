@@ -160,6 +160,16 @@ let
     enable = true;
     cli.enable = true;
   };
+  appNoCli = ours {
+    enable = true;
+    cli.enable = false;
+  };
+  # The app and the server, which share the app's own CLI.
+  appAndServer = ours {
+    enable = true;
+    server.enable = true;
+  };
+  desktopCli = packages.t3code.mkDesktopCli { };
   withCodex = ours {
     enable = true;
     providers = [ "codex" ];
@@ -234,7 +244,6 @@ let
   nightly = ours {
     enable = true;
     channel = "nightly";
-    cli.enable = true;
   };
   cliAlone = ours { cli.enable = true; };
   # Usage data (telemetry.enable) and preview browser (previewBrowser.enable).
@@ -435,7 +444,6 @@ let
     # An app with its own t3, and the module's CLI.
     appWithCli = ours {
       enable = true;
-      cli.enable = true;
       package = flakeAppWithCli;
     };
     # A CLI as the package, with the server: one t3, the server's.
@@ -631,28 +639,60 @@ in
         "default.nix exports the same module" = has (homeWith {
           module = (import ../default.nix { inherit system; }).homeModules.default;
         } [ { programs.t3code-nix.enable = true; } ]) packages.t3code;
-        "enable installs the flake's t3code and the doctor, and no t3 or providers by default" =
+        "enable installs the flake's t3code, its t3 and the doctor, and no providers by default" =
           has app packages.t3code
           && installed app "t3code-nix-doctor" != [ ]
-          && installed app "t3" == [ ]
+          && (cfgOf app).programs.t3code-nix.cli.enable
+          && drvs (installed app "t3") == [ desktopCli.drvPath ]
+          && map (p: p.meta.priority or 5) (installed app "t3") == [ (-10) ]
+          && drvs (installed appWithCliDefault "t3") == drvs (installed app "t3")
           && installed app "codex" == [ ]
           && (first (installed app "t3code")).providers == [ ];
+        "cli.enable = false leaves the t3 out, unless the server needs it" =
+          has appNoCli packages.t3code
+          && installed appNoCli "t3" == [ ]
+          && !(first (installed appNoCli "t3code-nix-doctor")).cliInstalled
+          && !(cfgOf serverOnly).programs.t3code-nix.cli.enable
+          &&
+            drvs (
+              installed (ours {
+                enable = true;
+                cli.enable = false;
+                server.enable = true;
+              }) "t3"
+            ) == [ desktopCli.drvPath ];
+        "the app and the server share one t3, the app's own" =
+          drvs (installed appAndServer "t3") == [ desktopCli.drvPath ]
+          && (unitOf appAndServer).Service.ExecStart == [ "${desktopCli}/bin/t3 serve" ]
+          && !builtins.hasContext (first (installed appAndServer "t3code-nix-doctor")).cliElectronExePath
+          &&
+            (first (installed appAndServer "t3code-nix-doctor")).cliElectronExePath
+            == builtins.unsafeDiscardStringContext desktopCli.electronExe;
         "the bundled providers go on PATH at low priority" =
           has withCodex packages.codex
           && builtins.all (p: p.meta.priority or 5 == 10) (installed withCodex "codex");
         "providers applies to the app" = map providersOf (installed picked "t3code") == [ [ "codex" ] ];
         "the nightly channel installs t3code-nightly and t3-nightly" =
           !(packages ? t3code-nightly)
-          || (has nightly packages.t3code-nightly && installed nightly "t3-nightly" != [ ]);
+          || (
+            has nightly packages.t3code-nightly
+            && drvs (installed nightly "t3-nightly") == [ (packages.t3code-nightly.mkDesktopCli { }).drvPath ]
+          );
         "nixpkgs = \"stable\" takes the stable set's defaults" =
           (cfgOf onStable).programs.t3code-nix.package.drvPath == distinctApp.drvPath;
         "NixOS stable with the nightly channel fails, naming the fix" =
           failsWith onStableNightly "programs.t3code-nix: NixOS stable (nixpkgs = \"stable\") has T3 Code's latest channel only";
-        "another package is installed as it is" = has cliServer packages.t3 && noneFailed cliServer;
+        "another package is installed as it is" = has (ours {
+          enable = true;
+          package = pkgs.hello;
+        }) pkgs.hello;
+        "a t3 as the package is the CLI and the server's, installed once" =
+          drvs (installed cliServer "t3") == [ packages.t3.drvPath ] && noneFailed cliServer;
         "cli.enable alone warns, naming programs.t3code-nix" =
           warnsWith cliAlone "programs.t3code-nix.cli.enable installs the t3 CLI alongside the app";
         "the server alone installs its t3 at high priority, and no app" =
           map (p: p.meta.priority or 5) (installed serverOnly "t3") == [ (-10) ]
+          && map (p: p.unwrapped.drvPath) (installed serverOnly "t3") == [ packages.t3-unwrapped.drvPath ]
           && installed serverOnly "t3code" == [ ];
         "a server-only user gets the selected Codex provider on PATH" = has serverCodex packages.codex;
         "the overlay's t3code: the app with its CLI, and the module's t3 at high priority" =
@@ -794,6 +834,15 @@ in
           # Wrapped, not dropped: a hello there, and not the unwrapped one.
           && installed other "hello" != [ ]
           && !(has other pkgs.hello);
+        "with nixGL the app's t3 isn't wrapped: as Node, it needs no GPU" =
+          let
+            gl = withGL {
+              enable = true;
+              server.enable = true;
+            };
+          in
+          drvs (installed gl "t3") == [ desktopCli.drvPath ]
+          && (unitOf gl).Service.ExecStart == [ "${desktopCli}/bin/t3 serve" ];
         "with nixGL a store path given as a string is installed as it is, app or server-only" =
           let
             str = "${pkgs.hello}";

@@ -55,12 +55,14 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
       dejavu_fonts
       fontconfig
       git
+      lib
       makeFontsConf
       nodejs
       openssh
       packages
       pkgs
       runCommand
+      writeClosure
       ;
     inherit (common) expected full;
   })
@@ -143,7 +145,6 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
   (import ./t3code-wrappers.nix {
     inherit
       lib
-      overlayAllowed
       packages
       pkgs
       runCommand

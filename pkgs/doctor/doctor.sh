@@ -28,7 +28,10 @@
 # app's is none when the module installs no app), and CLI_UNWRAPPED (the CLI's
 # unwrapped package: compared against a running t3code-server's binary to spot
 # a server left on an earlier build, and to check whether it honours
-# DO_NOT_TRACK, which T3 Code before 0.1.12 ignored).
+# DO_NOT_TRACK, which T3 Code before 0.1.12 ignored), and CLI_ELECTRON and
+# CLI_ENTRY (for a desktop app's CLI, the Electron and the server entry in
+# CLI_UNWRAPPED's app.asar that it runs, so the two are compared apart; empty
+# for the headless CLI).
 # T3CODE_DOCTOR_ROOT (tests only) is prefixed to the system paths it reads;
 # T3CODE_DOCTOR_USER and T3CODE_DOCTOR_UID (tests only) stand for `id -un`
 # and `id -u`.
@@ -881,10 +884,11 @@ else
 fi
 [ -n "$me" ] || notyours=
 # Inspect a running t3code-server once (when it is this flake's unit): its live
-# binary (cmdline arg0) and starting telemetry environment (only those two
-# variables; nothing else is read out or printed, and its environmentFile never
-# is), verified against a second MainPID read so a restarted process isn't
-# misattributed. Its environment may hold secrets, so all reads and state
+# binary (cmdline's first argument, and its second, the server entry when the
+# binary is an app's Electron) and starting telemetry environment (only those
+# two variables; nothing else is read out or printed, and its environmentFile
+# never is), verified against a second MainPID read so a restarted process
+# isn't misattributed. Its environment may hold secrets, so all reads and state
 # classification stay out of a trace (bash -x).
 serverours=''
 case $loadedby in nixos | home-manager) serverours=1 ;; esac
@@ -892,7 +896,7 @@ server_mine=''
 if [ -n "$serverours" ] && [ -n "$MODULE" ] && [ "$loadedby" = "$MODULE" ] && [ "$SERVER" = on ] && [ -z "$notyours" ]; then
   server_mine=1
 fi
-sread='' sstate='' sdntstate='' server_arg0=''
+sread='' sstate='' sdntstate='' server_arg0='' server_arg1=''
 xtrace=''
 case $- in *x*) xtrace=1; set +x ;; esac
 if [ -n "$running" ] && [ -n "$serverours" ]; then
@@ -905,9 +909,14 @@ if [ -n "$running" ] && [ -n "$serverours" ]; then
       # process that is still the wrapper's shell, before its exec, hasn't
       # the server's environment or live binary yet: unknown too.
       environ=$root/proc/$pid/environ
-      arg0=''
+      args=()
       if [ -r "$root/proc/$pid/cmdline" ]; then
-        { IFS= read -r -d '' arg0 < "$root/proc/$pid/cmdline"; } 2>/dev/null || true
+        { mapfile -d '' -n 2 -t args < "$root/proc/$pid/cmdline"; } 2>/dev/null || true
+      fi
+      arg0=${args[0]-} arg1=${args[1]-} args=()
+      # Only a t3code-unwrapped app's server entry; any other argument is dropped here.
+      if [[ ! $arg1 =~ ^/nix/store/[0-9a-df-np-sv-z]{32}-t3code-unwrapped(-[0-9]+(\.[0-9]+)+([.-][0-9A-Za-z]+)*/libexec/t3code|-nightly-[0-9]+(\.[0-9]+)+([.-][0-9A-Za-z]+)*/libexec/t3code-nightly)/resources/app\.asar/apps/server/dist/bin\.mjs$ ]]; then
+        arg1=''
       fi
       case ${arg0##*/} in
         bash | sh) ;;
@@ -929,12 +938,13 @@ if [ -n "$running" ] && [ -n "$serverours" ]; then
           fi
           entries=() entry='' senv='' sdnt=''
           if [ "$(systemctl --user show -p MainPID --value t3code-server.service 2>/dev/null || true)" = "$pid" ]; then
-            server_arg0=$arg0
+            server_arg0=$arg0 server_arg1=$arg1
           else
             sread='' sstate='' sdntstate=''
           fi
           ;;
       esac
+      arg0='' arg1=''
       ;;
   esac
 fi
@@ -943,7 +953,51 @@ cli_unwrapped=${CLI_UNWRAPPED:-}
 cli_unwrapped=${cli_unwrapped%/}
 server_is_current() {
   [ -n "$cli_unwrapped" ] && [ -n "$server_arg0" ] || return 1
+  if [ -n "${CLI_ELECTRON:-}" ]; then
+    [ "$server_arg0" = "$CLI_ELECTRON" ] && [ "$server_arg1" = "${CLI_ENTRY:-}" ]
+    return
+  fi
   case $server_arg0 in "$cli_unwrapped"/*) return 0 ;; *) return 1 ;; esac
+}
+# The package a path is in, "name-1.2.3" without its hash, into REPLY: empty
+# (and false) for one not in the store, or with a name not fit to print.
+store_pkg() {
+  REPLY=''
+  case $1 in /nix/store/?*-?*/*) ;; *) return 1 ;; esac
+  REPLY=${1#/nix/store/}
+  REPLY=${REPLY%%/*}
+  case $REPLY in ?*-?*) REPLY=${REPLY#*-} ;; *) REPLY='' ;; esac
+  case $REPLY in '' | *[[:cntrl:]]*) REPLY=''; return 1 ;; esac
+}
+# Whether the running server is another build than this one, and what it runs
+# instead, for the line, into REPLY. False when that can't be told. A desktop
+# app's is an Electron running the server entry of an app.asar, each a store
+# path of its own: the app's package says which T3 Code it is, and with the
+# same one, the Electron alone may differ.
+server_stale() {
+  local running installed
+  REPLY=''
+  [ -n "$server_arg0" ] && ! server_is_current || return 1
+  store_pkg "$cli_unwrapped/" || return 1
+  installed=$REPLY
+  # An Electron without that entry: not known what it runs.
+  case $server_arg1:${server_arg0##*/} in :t3code) return 1 ;; esac
+  store_pkg "${server_arg1:-$server_arg0}" || return 1
+  running=$REPLY
+  if [ "$running" != "$installed" ]; then
+    REPLY="$running, not this build's $installed"
+  elif [ -n "$server_arg1" ] && [ "$server_arg1" = "${CLI_ENTRY:-}" ]; then
+    store_pkg "$server_arg0" || return 1
+    running=$REPLY
+    store_pkg "${CLI_ELECTRON:-}" || return 1
+    if [ "$running" != "$REPLY" ]; then
+      REPLY="$installed on $running, not this build's $REPLY"
+    else
+      REPLY="$installed on another build of $running"
+    fi
+  else
+    REPLY="another build of $installed"
+  fi
 }
 logs="see \`journalctl --user -u t3code-server\` and \`systemctl --user status t3code-server\`"
 linger="at boot it needs users.users.<you>.linger = true"
@@ -1045,41 +1099,10 @@ else
     "off "*) ok "server ($ns.server): not enabled" ;;
     *" loaded active")
       stale=''
-      if [ -n "$server_mine" ] && [ -n "$cli_unwrapped" ] && [ -n "$server_arg0" ] && ! server_is_current; then
-        case $cli_unwrapped in
-          /nix/store/*)
-            case $server_arg0 in
-              /nix/store/*/*)
-                live_entry=${server_arg0#/nix/store/}
-                live_entry=${live_entry%%/*}
-                inst_entry=${cli_unwrapped#/nix/store/}
-                inst_entry=${inst_entry%%/*}
-                case $live_entry in
-                  ?*-?*)
-                    case $inst_entry in
-                      ?*-?*)
-                        running_pkg=${live_entry#*-}
-                        installed_pkg=${inst_entry#*-}
-                        case $running_pkg in '' | *[[:cntrl:]]*) running_pkg='' ;; esac
-                        case $installed_pkg in '' | *[[:cntrl:]]*) installed_pkg='' ;; esac
-                        if [ -n "$running_pkg" ] && [ -n "$installed_pkg" ]; then
-                          stale=1
-                          if [ "$running_pkg" != "$installed_pkg" ]; then
-                            warn "server: t3code-server is running $running_pkg, not this build's $installed_pkg ($norestart)" \
-                              "\`systemctl --user daemon-reload\`, then \`systemctl --user restart t3code-server\`"
-                          else
-                            warn "server: t3code-server is running another build of $installed_pkg ($norestart)" \
-                              "\`systemctl --user daemon-reload\`, then \`systemctl --user restart t3code-server\`"
-                          fi
-                        fi
-                        ;;
-                    esac
-                    ;;
-                esac
-                ;;
-            esac
-            ;;
-        esac
+      if [ -n "$server_mine" ] && server_stale; then
+        stale=1
+        warn "server: t3code-server is running $REPLY ($norestart)" \
+          "\`systemctl --user daemon-reload\`, then \`systemctl --user restart t3code-server\`"
       fi
       [ -n "$stale" ] || ok "server: t3code-server is running"
       ;;
@@ -1094,14 +1117,15 @@ else
   esac
 fi
 
-# Is `t3` on PATH ours? t3code-nix's wraps a t3-unwrapped build, itself or
-# through one more wrapper (nixGL's, Home Manager) that runs another store
-# build's bin/t3.
+# Is `t3` on PATH ours? t3code-nix's wraps a t3-unwrapped build, or runs the
+# server entry in a t3code-unwrapped build's app.asar (a desktop app's CLI),
+# itself or through one more wrapper (nixGL's, Home Manager) that runs another
+# store build's bin/t3.
 runs_unwrapped() {
-  local inner
-  grep -qs -- "-t3-unwrapped" "$1" && return 0
+  local inner mine='-t3-unwrapped|-t3code-unwrapped-[^/" ]+/libexec/[^/" ]+/resources/app\.asar/apps/server/dist/bin\.mjs'
+  grep -qsE -- "$mine" "$1" && return 0
   inner=$(grep -aoE '/nix/store/[^/" ]+/bin/t3' "$1" 2>/dev/null | grep -vF "${1%/bin/t3}/" | head -1)
-  [ -n "$inner" ] && grep -qs -- "-t3-unwrapped" "$inner"
+  [ -n "$inner" ] && grep -qsE -- "$mine" "$inner"
 }
 if ! t3=$(command -v t3 2>/dev/null); then
   ok "t3: not on PATH ($ns.cli.enable or server.enable installs it)"
@@ -1110,8 +1134,7 @@ else
   if [ "${real%/bin/t3}" = "$CLI" ]; then
     ok "t3: this build's ($t3)"
   # A t3code-nix desktop app with its own t3 (withCli: the overlay's
-  # pkgs.t3code), known by its shape: a t3code build whose t3 runs a
-  # t3-unwrapped one.
+  # pkgs.t3code), known by its shape: a t3code build whose t3 is one of ours.
   elif app_t3=$(store_name "$real") && case $app_t3 in t3code-*) true ;; *) false ;; esac \
     && runs_unwrapped "$real"; then
     if [ "$CLI_INSTALLED" = yes ]; then

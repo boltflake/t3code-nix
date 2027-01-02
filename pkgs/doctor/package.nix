@@ -73,10 +73,17 @@
   # The CLI's unwrapped package, which a running server of this build runs
   # (only its path is compared, so it's not part of the doctor's closure).
   cliUnwrapped ? t3.passthru.unwrapped or null,
+  # For a desktop app's CLI (mkDesktopCli, pkgs/t3code/wrap.nix), the Electron
+  # and the server entry in app.asar that it runs; null for the headless CLI.
+  cliElectronExe ? t3.passthru.electronExe or null,
+  cliServerEntry ? t3.passthru.serverEntry or null,
 }:
 let
-  cliUnwrappedPath =
-    if cliUnwrapped == null then "" else builtins.unsafeDiscardStringContext (toString cliUnwrapped);
+  # A path as text, or "" for none.
+  pathText = p: if p == null then "" else builtins.unsafeDiscardStringContext (toString p);
+  cliUnwrappedPath = pathText cliUnwrapped;
+  cliElectronExePath = pathText cliElectronExe;
+  cliServerEntryPath = pathText cliServerEntry;
   checked = (versions.channel "t3code-nix doctor" channel).name;
   # The command T3 Code looks for on PATH, by driver: upstream's binaryPath
   # defaults, and for antigravity the name the wrapper's shim provides.
@@ -202,6 +209,8 @@ let
     BROWSER_APP=${lib.escapeShellArg (onOff appBrowser)}
     BROWSER_CLI=${lib.escapeShellArg (onOff cliBrowser)}
     CLI_UNWRAPPED=${lib.escapeShellArg cliUnwrappedPath}
+    CLI_ELECTRON=${lib.escapeShellArg cliElectronExePath}
+    CLI_ENTRY=${lib.escapeShellArg cliServerEntryPath}
   '';
   doctor = writeShellApplication {
     name = "t3code-nix-doctor";
@@ -257,6 +266,8 @@ doctor.overrideAttrs (old: {
       cliBrowser
       appInner
       cliUnwrappedPath
+      cliElectronExePath
+      cliServerEntryPath
       userUnits
       unitDescription
       ;

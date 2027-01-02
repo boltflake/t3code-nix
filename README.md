@@ -76,7 +76,7 @@ Add `t3code-nix` and its NixOS module:
             # telemetry.enable = true;                        # send T3 Code's usage data (off by default)
             # channel = "nightly";                            # T3 Code nightly (default: latest)
             # nixpkgs = "stable";                             # NixOS stable's libraries (default: unstable)
-            # cli.enable = true;                              # install the `t3` CLI on PATH for terminal use and T3 Code over SSH (included automatically with `server.enable`)
+            # cli.enable = false;                             # leave the app's `t3` CLI off PATH (it's for terminal use and T3 Code over SSH; `server.enable` always includes it)
             # openFirewall = true;                            # pins the desktop app to `port` (default 3773) and opens that TCP port in the firewall for Network access
             # port = 3780;                                    # desktop app port with `openFirewall` (must differ from `server.port` when running both)
             # server.enable = true;                           # keep T3 Code running in the background for your phone, laptop or browser
@@ -139,7 +139,7 @@ Then pair your devices with `t3 pair` (see [Running the server](#running-the-ser
 
             # Optional: uncomment what you need
             # telemetry.enable = true;                        # send T3 Code's usage data (off by default)
-            # cli.enable = true;                              # install the `t3` CLI on PATH for terminal use and T3 Code over SSH (included automatically with `server.enable`)
+            # cli.enable = false;                             # leave the app's `t3` CLI off PATH (it's for terminal use and T3 Code over SSH; `server.enable` always includes it)
             # server.enable = true;                           # keep T3 Code running in the background, as your systemd user service
             # server.home = "%h/.t3-server";                  # its own T3 home, beside the app's ~/.t3
           };
@@ -283,7 +283,7 @@ with Home Manager):
 | `acpRuntimes` | `null` (none) | runtimes for [ACP registry agents](docs/details.md#acp-registry-agents): `"nodejs"`, `"uv"` |
 | `previewBrowser.enable` | `false` | bundles pinned headless Chrome for HTML previews, screenshots, and recordings—recommended for all users; unfree (~290 MB for app, ~400 MB for `t3`; [The preview browser](docs/details.md#the-preview-browser)) |
 | `telemetry.enable` | `false` | whether T3 Code sends usage data ([Usage data](docs/details.md#usage-data)) |
-| `cli.enable` | `false` | installs the headless `t3` CLI (with shell completions) alongside `enable = true`, bundling what the app bundles (warns and installs nothing on its own; `server.enable` already includes `t3`) |
+| `cli.enable` | the value of `enable` | installs the app's own `t3` CLI (with shell completions) alongside it, on the app's Electron and with the providers and settings the app has; `false` leaves it out (warns and installs nothing on its own; `server.enable` always includes `t3`) |
 | `cli.allowUpstreamService` | `false` | lets `t3` run [upstream's own service](docs/server.md#upstreams-own-service) commands |
 | `openFirewall` | `false` | pins the desktop app to `port` (`T3CODE_PORT`) and opens it in the firewall for Network access ([The app's Network access](docs/details.md#the-apps-network-access)) |
 | `port` | `3773` | desktop app port when `openFirewall = true` (must differ from `server.port` if the server is enabled) |
@@ -300,7 +300,6 @@ programs.t3code = {
   enable = true;
   providers = [ "antigravity" "claude" "codex" ];
   previewBrowser.enable = true;
-  cli.enable = true;
 };
 ```
 
@@ -326,7 +325,7 @@ See **[docs/home-manager.md](docs/home-manager.md)** for:
 `programs.t3code.server` (or `programs.t3code-nix.server` in Home Manager)
 runs `t3 serve` as a systemd user service (`t3code-server`), with `t3` on
 `PATH` and no `nix-ld` required. Works without `enable = true` on headless
-machines:
+machines (beside the desktop app, both run on the app's own runtime):
 
 ```nix
 programs.t3code = {
@@ -373,7 +372,8 @@ Electron.
 | `t3code-nightly` / `t3-nightly` | any selected free providers (`codex`, `fx`, `opencode`, `pi`) + the Electron runtime when shared with latest | nightly app/CLI, plus any selected unfree providers and/or preview browser |
 
 Nothing is compiled when the cache hits (an uncached OpenCode build compiles
-`wrap-buddy`, taking a few seconds).
+`wrap-buddy`, taking a few seconds). The `t3` the modules install beside the
+desktop app is a small wrapper around the app, built locally in seconds.
 
 The NixOS module configures the cache automatically (`binaryCache = true`,
 effective on the rebuild after enabling it). `nix run` offers it via

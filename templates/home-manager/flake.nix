@@ -52,7 +52,7 @@
             programs.home-manager.enable = true;
 
             programs.t3code-nix = {
-              enable = true; # the desktop app and `t3code-nix doctor`
+              enable = true; # the desktop app, its `t3` CLI and `t3code-nix doctor`
               providers = [
                 "antigravity"
                 "claude"
@@ -64,7 +64,7 @@
               # under "The Home Manager module" in t3code-nix's README.
               # telemetry.enable = true;            # send T3 Code's usage data (off by default)
               # channel = "nightly";                # T3 Code nightly (built on your machine)
-              # cli.enable = true;                  # the headless `t3` CLI too
+              # cli.enable = false;                 # leave out the app's `t3` CLI (installed by default)
               # server.enable = true;               # T3 Code in the background, as your systemd user service
               # server.home = "%h/.t3-server";      # its own T3 home, beside the app's ~/.t3
             };

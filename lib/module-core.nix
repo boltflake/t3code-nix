@@ -24,12 +24,15 @@ in
 {
   # The options both modules have, for options.programs.<ns>. `ours` is the
   # package set the defaults come from (it follows `nixpkgs` and `channel`).
+  # `cliEnableDefault`: cli.enable's default, each module's own `enable`
+  # (left out where only the option names are read).
   options =
     {
       lib,
       kind,
       ours,
       nightly,
+      cliEnableDefault ? false,
     }:
     let
       text = pick kind;
@@ -73,8 +76,8 @@ in
         description = ''
           T3 Code's release channel: `"latest"` (upstream's non-nightly
           releases) or `"nightly"` (upstream's nightly builds only). Picks the
-          default `package` and the CLI that `cli.enable` installs. Only the
-          latest channel is in the binary cache.
+          default `package`, and with it the `t3` CLI. Only the latest channel
+          is in the binary cache.
         '';
       };
 
@@ -182,10 +185,22 @@ in
         '';
       };
 
-      cli.enable = lib.mkEnableOption ''
-        the headless `t3` CLI and server too (`t3-nightly` on the nightly
-        channel), bundling what the installed app bundles: its providers and
-        its preview browser, if it has one'';
+      cli.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = cliEnableDefault;
+        defaultText = lib.literalExpression "config.programs.${text "t3code" "t3code-nix"}.enable";
+        example = false;
+        description = ''
+          Whether to install the `t3` CLI beside the app, at high priority: the
+          desktop app's own server and CLI, run on its Electron, with what the
+          app bundles (its providers and its preview browser, if it has one).
+          On by default with `enable`; `false` leaves it out. With a `package`
+          that is a `t3` already, that one is it; with one of another kind, it
+          is this flake's headless `t3` (`t3-nightly` on the nightly channel).
+          `server.enable` installs the `t3` it runs either way, and on its own
+          this option does nothing.
+        '';
+      };
 
       cli.allowUpstreamService = lib.mkOption {
         type = lib.types.bool;
@@ -209,15 +224,17 @@ in
             ''
               a T3 Code server as a systemd user service, `t3code-server`, running
               this flake's `t3 serve` with the same channel and providers as
-              the app. It starts with each user's session (see `users`), or at
-              boot for users with `users.users.<name>.linger`. Also installs that
-              `t3`, for `t3 pair` and the like. Independent of `enable`, so a
-              machine can run the server without the app''
+              the app (and with `enable`, on the app's own runtime). It starts
+              with each user's session (see `users`), or at boot for users with
+              `users.users.<name>.linger`. Also installs that `t3`, for
+              `t3 pair` and the like. Independent of `enable`, so a machine can
+              run the server without the app''
             ''
               a T3 Code server as your systemd user service, `t3code-server`,
               running this flake's `t3 serve` with the same channel and
-              providers as the app. It starts with your user manager (your first
-              session), or at boot with lingering (`loginctl enable-linger`, or
+              providers as the app (and with `enable`, on the app's own
+              runtime). It starts with your user manager (your first session),
+              or at boot with lingering (`loginctl enable-linger`, or
               `users.users.<name>.linger` on NixOS). A new version starts at the
               next start, not at a switch. Also installs that `t3`, for `t3 pair`
               and the like. Independent of `enable`, so you can run the server
@@ -368,9 +385,10 @@ in
           packages). Other choices: the flake's `t3`, an `.override { … }` of
           one of them, or `pkgs.t3code` through the flake's overlay, which
           builds on ${text "this system's nixpkgs" "your Home Manager's nixpkgs"} and follows its `allowUnfree`. The overlay's
-          `pkgs.t3code` has its own `t3` (`withCli`); with `cli.enable` or the
-          server, the module's `t3` is installed at high priority over it. For
-          nightly, set `channel` instead, which also picks the CLI.${text "" " With Home Manager's nixGL set up (`targets.genericLinux.nixGL`), a desktop app is run through it."}
+          `pkgs.t3code` has its own `t3` (`withCli`); with `cli.enable` (the
+          default with `enable`) or the server, the module's `t3` is installed
+          at high priority over it. For nightly, set `channel` instead, which
+          also picks the CLI of a server without the app.${text "" " With Home Manager's nixGL set up (`targets.genericLinux.nixGL`), a desktop app is run through it."}
         '';
       };
     };
@@ -433,6 +451,9 @@ in
       canBrowser = p: canSelect p && p ? passthru.previewBrowser;
       # port needs this flake's desktop app from a t3code-nix that has it.
       canPort = p: canElectron p && p ? passthru.port;
+      # A `t3` given as the package: a CLI already, not an app to add one to.
+      isCli =
+        p: canSelect p && (p.passthru.electron or null) == null && (p.meta.mainProgram or null) == "t3";
 
       srv = cfg.server;
       # systemd expands `%` specifiers in Environment=: a value meant as it is
@@ -471,7 +492,17 @@ in
       # Wrapped (Home Manager: nixGL) only when the app is installed: the
       # doctor reads it on a server-only host too.
       installedApp = if cfg.enable then wrapApp app else app;
-      # The CLI bundles what the app bundles: its providers, its ACP runtimes
+      # Whether this configuration installs `cli`, for the terminal and as the
+      # server's.
+      cliInstalled = srv.enable || (cfg.enable && cfg.cli.enable);
+      # With the app, its own CLI (mkDesktopCli, pkgs/t3code/wrap.nix): the
+      # same providers, ACP runtimes, preview browser and usage data setting,
+      # on the runtime that is installed anyway; a `t3` given as the package
+      # is the CLI itself. Never through wrapApp: as plain Node, Electron
+      # needs no nixGL.
+      #
+      # Without the app, or with a package that can't give one, the headless
+      # `t3`. It bundles what the app bundles: its providers, its ACP runtimes
       # and, if it has one (or previewBrowser.enable is set), its preview
       # browser; and it follows telemetry.enable (or the app's own setting
       # when unset). With a package of another kind, the default CLI (no
@@ -480,7 +511,11 @@ in
         let
           base = ours.${if nightly then "t3-nightly" else "t3"};
         in
-        if canSelect app then
+        if cfg.enable && app ? passthru.mkDesktopCli then
+          app.passthru.mkDesktopCli { inherit (cfg.cli) allowUpstreamService; }
+        else if cfg.enable && isCli app then
+          app.override { inherit (cfg.cli) allowUpstreamService; }
+        else if canSelect app then
           base.override {
             inherit (app) providers;
             acpRuntimes = app.passthru.acpRuntimes or [ ];
@@ -498,12 +533,20 @@ in
             withPreviewBrowser = if previewBrowserSet then cfg.previewBrowser.enable else false;
             inherit (cfg.cli) allowUpstreamService;
           };
+      # The app and the CLI as installed. The CLI once, whatever asks for it,
+      # and at high priority: another `t3` (an app with withCli, the overlay's
+      # pkgs.t3code) must not win by list order in the system profile, which
+      # ignores collisions, nor fail Home Manager's, which doesn't; this is the
+      # one the server runs and the doctor checks. (A `t3` given as the package
+      # is the CLI: not installed twice.)
+      programs =
+        lib.optional (cfg.enable && !(cliInstalled && isCli app)) installedApp
+        ++ lib.optional cliInstalled (lib.hiPrio cli);
       # The providers bundled by what the module installs: the app, or the CLI
       # (the server's, or cli.enable's), which bundles no providers when the
       # app is a package of another kind.
       bundled = lib.unique (
-        lib.optionals cfg.enable (app.providers or [ ])
-        ++ lib.optionals (srv.enable || cfg.cli.enable) (cli.providers or [ ])
+        lib.optionals cfg.enable (app.providers or [ ]) ++ lib.optionals cliInstalled (cli.providers or [ ])
       );
       claudeBundled = builtins.any (p: lib.getName p == "claude-code") bundled;
       # Whether the machine settings apply (the NixOS module's rules): the
@@ -520,9 +563,9 @@ in
           t3 = cli;
           inherit (cfg) channel;
           server = if srv.enable then "on" else "off";
-          # Whether this configuration installs `cli` (else a `t3` from the app
-          # itself, withCli, is the expected one).
-          cliInstalled = cfg.cli.enable || srv.enable;
+          # (Without it, a `t3` from the app itself, withCli, is the expected
+          # one.)
+          inherit cliInstalled;
           serverHome = srv.home;
           inherit serverUsers;
           module = kind;

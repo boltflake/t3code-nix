@@ -54,11 +54,11 @@ let
       userUnits = "${config.xdg.configHome}/systemd/user";
     };
   };
-  inherit (d) cli;
   shared = core.options {
     inherit lib;
     kind = "home-manager";
     inherit (d) ours nightly;
+    cliEnableDefault = cfg.enable;
   };
 
   # The NixOS module's machine-wide options: here only to say where they
@@ -202,12 +202,9 @@ in
 
     {
       home.packages =
-        lib.optionals cfg.enable ([ d.installedApp ] ++ lib.optional cfg.cli.enable (lib.hiPrio cli))
-        # The CLI the server runs, for `t3 pair` and the like. At high
-        # priority: Home Manager's profile fails on two `t3` at the same
-        # priority (an app with withCli has one), and this is the one the
-        # server runs and the doctor checks.
-        ++ lib.optional srv.enable (lib.hiPrio cli)
+        # The app, and the CLI beside it or for the server (`t3 pair` and the
+        # like).
+        d.programs
         ++ lib.optional (cfg.enable || srv.enable) d.doctor
         # The bundled providers, for the terminal.
         ++ lib.optionals ((cfg.enable || srv.enable) && cfg.providersOnPath) (map lib.lowPrio d.bundled);

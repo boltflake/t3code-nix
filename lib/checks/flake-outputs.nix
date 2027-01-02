@@ -150,9 +150,11 @@
         done
       '';
 
-  # The desktop app with its own CLI (withCli, the overlay's top-level
-  # t3code): nixpkgs' layout, the CLI wrapped as the CLI, each with its own
-  # preview browser (two stand-ins, as the real pins name the same one).
+  # The desktop app with its own CLI (withCli, as the overlay's top-level
+  # t3code; the flake's own app here, whose Electron fallback counts) and that
+  # CLI on its own (mkDesktopCli): nixpkgs' layout, the CLI wrapped as the CLI
+  # and run on the app's own runtime, each with its own preview browser (two
+  # stand-ins, as the real pin names one for both).
   t3code-with-cli =
     let
       standInBrowser =
@@ -163,7 +165,7 @@
         };
       appBrowser = standInBrowser "stand-in-app-browser" "pa" "1";
       cliBrowser = standInBrowser "stand-in-cli-browser" "pc" "2";
-      w = overlayPkgs.t3code-nix.t3code.override {
+      w = packages.t3code.override {
         withCli = true;
         providers = [
           "codex"
@@ -185,12 +187,30 @@
         }).override
           { providers = [ "pi" ]; };
       noBrowser = w.override { withPreviewBrowser = false; };
-      # No browser at all: neither browser is needed.
-      bare = packages.t3code.override {
+      bare = packages.t3code.override { withCli = true; };
+      # The CLI alone, from the same app.
+      cli = w.mkDesktopCli { };
+      nightlyCli = nightly.mkDesktopCli { };
+      # A standalone CLI asked for instead of the app's own.
+      legacy = packages.t3code.override {
         withCli = true;
-        withPreviewBrowser = false;
-        cliPreviewBrowser = null;
+        cliUnwrapped = packages.t3-unwrapped;
       };
+      legacyCli = legacy.mkDesktopCli { };
+      # Apps with their CLI and CLIs alone, on the channel's Electron and on
+      # the bundled one.
+      onAppRuntime =
+        lib.concatMap
+          (p: [
+            (p.override { withCli = true; })
+            (p.mkDesktopCli { })
+          ])
+          [
+            packages.t3code
+            (packages.t3code.override { electron = "bundled"; })
+            packages.t3code-nightly
+            (packages.t3code-nightly.override { electron = "bundled"; })
+          ];
       # A standalone t3 with a different wrapper than w's bin/t3, combined in
       # both orders to test priority resolution without a profile collision.
       standaloneT3 = packages.t3.override { providers = [ "codex" ]; };
@@ -215,14 +235,53 @@
         "overrides keep withCli and the app's providers" = chained.withCli && names chained == [ "pi" ];
         "withPreviewBrowser = false drops both browsers" =
           noBrowser.previewBrowser == null && noBrowser.cliPreviewBrowser == null;
-        "the CLI's preview browser is its own pin's" =
-          packages.t3code.cliPreviewBrowser == null
-          &&
-            (packages.t3code.override {
+        "the CLI's preview browser is the app's, or the one given" =
+          let
+            p = packages.t3code.override {
               withCli = true;
               withPreviewBrowser = true;
-            }).cliPreviewBrowser.version == (packages.t3.override { withPreviewBrowser = true; })
-            .previewBrowser.version;
+            };
+          in
+          packages.t3code.cliPreviewBrowser == null
+          && p.cliPreviewBrowser.drvPath == p.previewBrowser.drvPath
+          && (p.mkDesktopCli { }).previewBrowser.drvPath == p.previewBrowser.drvPath
+          && w.cliPreviewBrowser.name == cliBrowser.name
+          && cli.previewBrowser.name == cliBrowser.name
+          && (noBrowser.mkDesktopCli { }).previewBrowser == null;
+        "the CLI alone is named and versioned as the app's release, without a priority of its own" =
+          cli.name == "t3-${lib.getVersion packages.t3code}"
+          && lib.getName cli == "t3"
+          && lib.getVersion cli == lib.getVersion packages.t3code
+          && lib.getName nightlyCli == "t3-nightly"
+          && lib.getVersion nightlyCli == lib.getVersion packages.t3code-nightly
+          && cli.meta.mainProgram == "t3"
+          && !(cli.meta ? priority)
+          && cli.allowSubstitutes
+          && !cli.preferLocalBuild;
+        "the CLI alone has the app's providers, settings and unwrapped app" =
+          names cli == names w
+          && cli.telemetry == w.telemetry
+          && (w.override { telemetry = true; }).mkDesktopCli { } != cli
+          && ((w.override { telemetry = true; }).mkDesktopCli { }).telemetry
+          && ((w.override { acpRuntimes = [ "uv" ]; }).mkDesktopCli { }).acpRuntimes == [ "uv" ]
+          && cli.unwrapped.drvPath == packages.t3code.unwrapped.drvPath
+          && cli.availableProviders == w.availableProviders;
+        "the CLI follows the app's electron, and isn't given its port" =
+          let
+            bundled = packages.t3code.override { electron = "bundled"; };
+          in
+          lib.hasPrefix "${bundled.unwrapped}/" (bundled.mkDesktopCli { }).electronExe
+          && ((w.override { port = 3780; }).mkDesktopCli { }).drvPath == cli.drvPath;
+        "allowUpstreamService follows the app's, unless given" =
+          (allowed.mkDesktopCli { }).drvPath == (w.mkDesktopCli { allowUpstreamService = true; }).drvPath
+          && (allowed.mkDesktopCli { allowUpstreamService = false; }).drvPath == cli.drvPath
+          && (allowed.mkDesktopCli { }).drvPath != cli.drvPath;
+        "cliUnwrapped is the CLI's, in the app and alone" =
+          legacyCli.unwrapped.drvPath == packages.t3-unwrapped.drvPath
+          && legacyCli.electronExe == null
+          && lib.getVersion legacyCli == packages.t3-unwrapped.version;
+        "only the desktop app gives a CLI" =
+          !(packages.t3.passthru ? mkDesktopCli) && !(packages.t3-nightly.passthru ? mkDesktopCli);
         "nixpkgs-style arguments fail, and the message names providers and the README" =
           !forced (packages.t3code.override { enableClaude = true; }).drvPath
           && !forced (packages.t3.override { enableCodex = true; }).drvPath
@@ -241,7 +300,7 @@
             packages.t3code.unknownArgMessage "t3code" [ "excludeProviders" ]
           );
         "withCli is the desktop app's only" = !forced (packages.t3.override { withCli = true; }).drvPath;
-        "without the preview browser, the CLI's isn't needed" = forced bare.drvPath;
+        "withCli needs nothing else" = forced bare.drvPath && bare.cliPreviewBrowser == null;
         "withCli sets meta.priority = 6, leaving the default app's meta untouched" =
           w.meta.priority == 6
           && !(packages.t3code.meta ? priority)
@@ -256,9 +315,23 @@
           || { echo "the nightly app with its CLI: wrong programs"; exit 1; }
         export HOME=$TMPDIR/home
         mkdir -p $HOME
-        ${w}/bin/t3 --version | grep -q '^t3 v' || { echo "t3 --version"; exit 1; }
-        for f in share/bash-completion/completions/t3 share/zsh/site-functions/_t3 share/fish/vendor_completions.d/t3.fish; do
-          [ -s ${w}/$f ] || { echo "no $f"; exit 1; }
+        for p in ${w} ${cli} ${nightlyCli} ${legacy} ${legacyCli}; do
+          $p/bin/t3 --version | grep -q '^t3 v' || { echo "$p: t3 --version"; exit 1; }
+          for f in share/bash-completion/completions/t3 share/zsh/site-functions/_t3 share/fish/vendor_completions.d/t3.fish; do
+            [ -s $p/$f ] || { echo "$p: no $f"; exit 1; }
+          done
+        done
+        # The CLI alone is the app's bin/t3, and nothing of the app's.
+        cmp ${w}/bin/t3 ${cli}/bin/t3 || { echo "the CLI alone isn't the app's t3"; exit 1; }
+        [ "$(ls ${cli}/bin)" = t3 ] && [ "$(ls ${cli}/share)" = "$(printf 'bash-completion\nfish\nzsh')" ] \
+          || { echo "the CLI alone holds more than t3 and its completions"; exit 1; }
+        # No second runtime: the headless CLI is in no closure, unless asked for.
+        unwrappedCli='^/nix/store/[0-9a-z]+-t3-unwrapped(-nightly)?-[0-9]'
+        if grep -E "$unwrappedCli" ${writeClosure onAppRuntime}; then
+          echo "the app's own CLI pulls in the headless one"; exit 1
+        fi
+        for closure in ${writeClosure [ legacy ]} ${writeClosure [ legacyCli ]}; do
+          grep -qE "$unwrappedCli" $closure || { echo "cliUnwrapped isn't used"; exit 1; }
         done
         # Each program's own browser, and its own mode.
         grep -q "t3codeLinkPreviewBrowser 1 ${cliBrowser}/" ${w}/bin/t3 && ! grep -q "${appBrowser}" ${w}/bin/t3 \

@@ -3,6 +3,8 @@
 # service. With usage data off, the server starts with
 # T3CODE_TELEMETRY_ENABLED=false; a switch that turns it back on keeps the
 # running server as it was, and a restart starts it without the variable.
+# With the desktop app installed too, the server runs on the app's own
+# runtime, in the same home, after its next restart.
 # Not among the flake's checks, which CI builds without KVM; run it with
 #
 #   nix build .#legacyPackages.x86_64-linux.vmTests.server -L
@@ -30,6 +32,8 @@ pkgs.testers.runNixOSTest {
       server.logLevel = "Debug";
       telemetry.enable = true;
     };
+    # And with the app.
+    specialisation.desktop.configuration.programs.t3code.enable = true;
   };
   testScript = ''
     # Lingering: alice's manager, and with it the server, start at boot.
@@ -74,5 +78,23 @@ pkgs.testers.runNixOSTest {
     assert telemetry(pid) == [], telemetry(pid)
     out = machine.fail("su - alice -c 't3 service install' 2>&1")
     assert "programs.t3code-nix.server" in out, out
+
+    # The app beside it: the same server and home, on the app's own Electron
+    # (as Node), once restarted.
+    def program(pid):
+        return machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/cmdline").splitlines()
+    assert not program(pid)[1].endswith("/app.asar/apps/server/dist/bin.mjs"), program(pid)
+    machine.succeed("/run/booted-system/specialisation/desktop/bin/switch-to-configuration test")
+    assert user("show -p MainPID --value t3code-server.service") == pid
+    user("restart t3code-server.service")
+    machine.wait_until_succeeds("curl -sf -o /dev/null http://127.0.0.1:3773/", timeout=120)
+    pid = user("show -p MainPID --value t3code-server.service")
+    assert program(pid)[1].endswith("/app.asar/apps/server/dist/bin.mjs"), program(pid)
+    assert program(pid)[2:] == ["serve"], program(pid)
+    machine.succeed("su - alice -c 't3 pair --ttl 1m' | grep -q '^Pairing URL: http'")
+    out = machine.fail("su - alice -c 't3 service install' 2>&1")
+    assert "programs.t3code-nix.server" in out, out
+    user("stop t3code-server.service")
+    assert user("show -p Result --value t3code-server.service") == "success"
   '';
 }

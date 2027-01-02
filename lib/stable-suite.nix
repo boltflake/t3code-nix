@@ -26,6 +26,7 @@
   # lib/checks/default.nix's checks, called with the stable set and its pins.
   twinnedChecks = [
     "t3-smoke"
+    "t3code-cli"
     "t3-speech-worker"
     "t3-speech-smoke"
     "speech-libs"
@@ -44,6 +45,7 @@
     "relay-client"
     "t3code-telemetry-wrapper"
     "t3code-port-wrapper"
+    "t3code-monitor-wrapper"
     "t3-telemetry-sends"
     "completions"
     "fx-upgrade-off"
@@ -62,6 +64,7 @@
     "t3-unwrapped-nightly"
     "chrome-headless-shell-nightly"
     "t3-nightly-smoke"
+    "t3code-nightly-cli"
     "t3-nightly-speech-worker"
     "t3-nightly-speech-smoke"
     "t3code-nightly-electron-bundled"

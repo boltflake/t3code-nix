@@ -33,11 +33,11 @@ let
     telemetrySet = options.programs.t3code.telemetry.enable.highestPrio < 1500;
     previewBrowserSet = options.programs.t3code.previewBrowser.enable.highestPrio < 1500;
   };
-  inherit (d) app cli;
   shared = core.options {
     inherit lib;
     kind = "nixos";
     inherit (d) ours nightly;
+    cliEnableDefault = cfg.enable;
   };
 
   # Home Manager as a NixOS module: what each user's programs.t3code-nix
@@ -245,10 +245,6 @@ in
         }
       ];
       networking.firewall.allowedTCPPorts = lib.mkIf srv.openFirewall [ srv.port ];
-      # The CLI the server runs, for `t3 pair` and the like. At high
-      # priority: the system profile ignores collisions, and another `t3` (an
-      # app with withCli, the overlay's pkgs.t3code) must not win by list order.
-      environment.systemPackages = [ (lib.hiPrio cli) ];
 
       systemd.user.services.t3code-server = {
         inherit (d.unit)
@@ -272,7 +268,9 @@ in
 
     {
       environment.systemPackages =
-        lib.optionals cfg.enable ([ app ] ++ lib.optional cfg.cli.enable (lib.hiPrio cli))
+        # The app, and the CLI beside it or for the server (`t3 pair` and the
+        # like).
+        d.programs
         ++ lib.optional (cfg.enable || srv.enable) d.doctor
         # The bundled providers, for the terminal.
         ++ lib.optionals ((cfg.enable || srv.enable) && cfg.providersOnPath) (map lib.lowPrio d.bundled);

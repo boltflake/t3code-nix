@@ -118,29 +118,14 @@ let
     pin: callPackage ./chrome-headless-shell/package.nix { inherit ((versions.load pin)) browser; };
   wrap =
     unwrapped: pin: channel:
-    callPackage ./t3code/wrap.nix (
-      {
-        inherit unwrapped;
-        # Passed, or callPackage would fill it with nixpkgs' `electron`.
-        electron = null;
-        availableProviders = providersFor channel unwrapped.version;
-        goneProviders = goneFor channel unwrapped.version;
-        previewBrowser = previewBrowser pin;
-      }
-      // (cliFor.${pin} or { })
-    );
-  # For the desktop apps' `withCli`: the same channel's CLI, with its own
-  # pin's preview browser. Read only when `withCli` is on.
-  cliFor = {
-    t3code = {
-      cliUnwrapped = self.t3-unwrapped;
-      cliPreviewBrowser = previewBrowser "t3";
+    callPackage ./t3code/wrap.nix {
+      inherit unwrapped;
+      # Passed, or callPackage would fill it with nixpkgs' `electron`.
+      electron = null;
+      availableProviders = providersFor channel unwrapped.version;
+      goneProviders = goneFor channel unwrapped.version;
+      previewBrowser = previewBrowser pin;
     };
-    t3code-nightly = {
-      cliUnwrapped = self.t3-unwrapped-nightly;
-      cliPreviewBrowser = previewBrowser "t3-nightly";
-    };
-  };
   providers = import ./t3code/providers.nix set;
   # The drivers a channel's T3 Code at `version` no longer has, driver ->
   # why, and its providers: providers.nix's, less those.

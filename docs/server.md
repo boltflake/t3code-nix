@@ -11,6 +11,9 @@ service (see [The server under Home Manager](home-manager.md#the-server-under-ho
   true` is recommended for HTML previews and recordings), needs no `nix-ld`,
   and works without `enable = true` (so a headless machine gets the server
   and `t3` without the desktop app).
+- With `enable = true` too, the server and `t3` are the desktop app's own,
+  run on its Electron as Node (no window, display or GPU needed), so they are
+  the app's version and add almost nothing to its size.
 
 Example:
 
@@ -149,7 +152,7 @@ doesn't work on NixOS (`/etc/systemd` is read-only); configure protection
 in NixOS with `systemd.slices`, `systemd.services."user@"`, and
 `systemd.user.services.t3code-server.serviceConfig`.
 
-**Using upstream's service on purpose:** set `enable`, `cli.enable`,
+**Using upstream's service on purpose:** set `enable`,
 `cli.allowUpstreamService`, and `runtimeCompat` (without the module:
 `t3.override { allowUpstreamService = true; }` plus `programs.nix-ld` with
 the libraries listed for `runtimeCompat` in `nixos/module.nix`). Leave

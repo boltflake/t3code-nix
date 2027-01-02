@@ -1,7 +1,6 @@
 # Checks the T3 Code wrappers' relay, telemetry and port settings.
 {
   lib,
-  overlayAllowed,
   packages,
   pkgs,
   present,
@@ -151,6 +150,7 @@ let
             packages.t3
             (packages.t3-nightly or null)
             packages.t3code
+            (packages.t3code.mkDesktopCli { })
           ])
         + ''
           have=$(cloudflared --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
@@ -187,6 +187,7 @@ let
             (present [
               packages.t3
               (packages.t3-nightly or null)
+              (packages.t3code.mkDesktopCli { })
             ])
         + "touch $out"
       );
@@ -194,24 +195,22 @@ let
   # off build's wrappers run: unset, empty and blank become false, anything
   # else stays (tried under makeWrapper, as guard-environment does). Then the
   # wiring, as relay-client reads it: with the default every program has the
-  # line on its own, before its (first) exec, the overlay's t3code (withCli:
-  # its inner t3 and t3code-desktop link) too; with `telemetry = true`, no
-  # wrapper mentions the variable. The overlay is the unstable one, so the
-  # stable suites leave it out.
+  # line on its own, before its (first) exec, the app with its CLI (withCli:
+  # its t3 and t3code-desktop link) and that CLI alone (mkDesktopCli) too;
+  # with `telemetry = true`, no wrapper mentions the variable.
   t3code-telemetry-wrapper =
     let
       run = packages.t3.passthru.telemetryRun;
-      onDefault = pkgs.path == overlayAllowed.path;
-      offs = present (
-        [
-          packages.t3code
-          (packages.t3code-nightly or null)
-          packages.t3
-          (packages.t3-nightly or null)
-        ]
-        ++ lib.optional onDefault overlayAllowed.t3code
-      );
-      ons = map (p: p.override { telemetry = true; }) offs;
+      wrappers = present [
+        packages.t3code
+        (packages.t3code-nightly or null)
+        packages.t3
+        (packages.t3-nightly or null)
+        (packages.t3code.override { withCli = true; })
+      ];
+      withClis = ps: ps ++ map (p: p.mkDesktopCli { }) (builtins.filter (p: p ? mkDesktopCli) ps);
+      offs = withClis wrappers;
+      ons = withClis (map (p: p.override { telemetry = true; }) wrappers);
       # The programs each must have: its own, and with withCli its t3 and, on
       # the latest channel, t3code-desktop.
       expected =
@@ -296,18 +295,15 @@ let
   # the default no wrapper mentions T3CODE_PORT (nothing changes for anyone
   # who doesn't pin it); pinned, the app's programs (and its t3code-desktop
   # link) have the line on its own, before their exec, with telemetry off
-  # too, and the CLI inside the app (withCli) never mentions it, since `t3
-  # serve` would take it as its own port. The overlay is the unstable one,
-  # so the stable suites leave it out.
+  # too, and the app's CLI (withCli, mkDesktopCli) never mentions it, since
+  # `t3 serve` would take it as its own port.
   t3code-port-wrapper =
     let
-      apps = present (
-        [
-          packages.t3code
-          (packages.t3code-nightly or null)
-        ]
-        ++ lib.optional (pkgs.path == overlayAllowed.path) overlayAllowed.t3code
-      );
+      apps = present [
+        packages.t3code
+        (packages.t3code-nightly or null)
+        (packages.t3code.override { withCli = true; })
+      ];
       clis = present [
         packages.t3
         (packages.t3-nightly or null)
@@ -387,6 +383,10 @@ let
             rc=0; grep -q T3CODE_PORT "$(readlink -f ${pkg}/bin/t3)" || rc=$?
             [ "$rc" = 1 ] || { echo "${pkg.name} bin/t3 (withCli, port = 3780) mentions T3CODE_PORT, or can't be read"; exit 1; }
           ''
+          + ''
+            rc=0; grep -q T3CODE_PORT ${pkg.mkDesktopCli { }}/bin/t3 || rc=$?
+            [ "$rc" = 1 ] || { echo "${pkg.name}'s CLI alone (port = 3780) mentions T3CODE_PORT, or can't be read"; exit 1; }
+          ''
         ) pinned
         # The app still reads T3CODE_PORT as its port (DesktopConfig's
         # configuredBackendPort), in each channel's desktop main process: its
@@ -402,6 +402,54 @@ let
         '') apps
         + "touch $out"
       );
+  # The resource monitor of the app's CLI (pkgs/t3code/desktop-cli.nix). The
+  # line its wrappers run: unset, empty and blank become the app's own, a
+  # program that is there, anything else stays. Then the wiring: the app's
+  # `t3` (withCli) and its CLI alone (mkDesktopCli) have the line on its own,
+  # before their exec; the app's other programs and the headless CLI, which
+  # find theirs by themselves, never mention it.
+  t3code-monitor-wrapper =
+    let
+      apps = present [
+        packages.t3code
+        (packages.t3code-nightly or null)
+      ];
+      check =
+        app:
+        let
+          own = app.override { withCli = true; };
+          cli = app.mkDesktopCli { };
+          run = cli.resourceMonitorRun;
+        in
+        ''
+          rm -f w
+          makeWrapper ${pkgs.writeShellScript "print-monitor" ''printf '%s\n' "''${T3CODE_RESOURCE_MONITOR_PATH-<unset>}"''} w --run ${lib.escapeShellArg run}
+          monitor=$(env -u T3CODE_RESOURCE_MONITOR_PATH ./w)
+          case "$monitor" in
+            ${app.unwrapped}/*/t3-resource-monitor) [ -x "$monitor" ] || { echo "${app.name}: no $monitor"; exit 1; } ;;
+            *) echo "${app.name}: unset, the resource monitor is '$monitor'"; exit 1 ;;
+          esac
+          for value in "" "  " $'\t' /mine relative; do
+            want=$monitor
+            case "$value" in *[![:space:]]*) want=$value ;; esac
+            got=$(T3CODE_RESOURCE_MONITOR_PATH="$value" ./w)
+            [ "$got" = "$want" ] || { echo "T3CODE_RESOURCE_MONITOR_PATH='$value': got '$got', expected '$want'"; exit 1; }
+          done
+          for bin in ${own}/bin/t3 ${cli}/bin/t3; do
+            at=$(grep -nxF -- ${lib.escapeShellArg run} "$bin" | head -1 | cut -d: -f1 || true)
+            first=$(grep -n '^exec ' "$bin" | head -1 | cut -d: -f1 || true)
+            [ -n "$at" ] && [ -n "$first" ] && [ "$at" -lt "$first" ] \
+              || { echo "$bin: the line isn't before its exec"; exit 1; }
+          done
+          for bin in ${own}/bin/${app.meta.mainProgram} ${packages.t3}/bin/t3; do
+            rc=0; grep -q T3CODE_RESOURCE_MONITOR_PATH "$bin" || rc=$?
+            [ "$rc" = 1 ] || { echo "$bin mentions T3CODE_RESOURCE_MONITOR_PATH, or can't be read"; exit 1; }
+          done
+        '';
+    in
+    runCommand "t3code-monitor-wrapper" { nativeBuildInputs = [ pkgs.makeWrapper ]; } (
+      lib.concatMapStrings check apps + "touch $out"
+    );
   # What leaves the server, analytics only (relay traces need T3 Connect):
   # `t3 serve` with T3 Code's analytics host at a loopback listener. With
   # telemetry = true, something is sent (a server.boot.heartbeat batch,
@@ -418,6 +466,7 @@ in
     relay-client
     t3code-telemetry-wrapper
     t3code-port-wrapper
+    t3code-monitor-wrapper
     t3-telemetry-sends
     t3-nightly-telemetry-sends
     ;

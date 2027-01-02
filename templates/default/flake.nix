@@ -33,7 +33,7 @@
           t3code-nix.nixosModules.default
           {
             programs.t3code = {
-              enable = true; # the desktop app and `t3code-nix doctor`
+              enable = true; # the desktop app, its `t3` CLI and `t3code-nix doctor`
               providers = [
                 "antigravity"
                 "claude"
@@ -45,7 +45,7 @@
               # under "The NixOS module" in t3code-nix's README.
               # channel = "nightly";                # T3 Code nightly
               # nixpkgs = "stable";                 # Use NixOS stable's libraries (not the default unstable)
-              # cli.enable = true;                  # Include the headless `t3` CLI
+              # cli.enable = false;                 # leave out the app's `t3` CLI (installed by default)
               # server.enable = true;               # keep T3 Code running in the background for your phone, laptop or browser
               # server.home = "%h/.t3-server";      # its own T3 home, beside the desktop app's ~/.t3 (see docs/server.md)
               # server.lan = true;                  # reachable on your local network and tailnet
