@@ -431,8 +431,9 @@ Installed automatically with the module (or run
 `nix run github:boltflake/t3code-nix#doctor`), `t3code-nix doctor` inspects
 your Electron version, `PATH` shadowing from non-Nix provider installs,
 preview browser and usage-data settings, binary cache, Claude Code policy,
-and systemd units—read-only, no `sudo`, exits `1` on `PROBLEM` and prints
-`→` fix hints.
+and systemd units (including a running `t3code-server` left on an older
+build after a rebuild or switch)—read-only, no `sudo`, exits `1` on
+`PROBLEM` and prints `→` fix hints.
 
 Pass `--json` (or `nix run github:boltflake/t3code-nix#doctor -- --json`)
 for machine-readable JSON output with the same exit codes (`0` when clean
