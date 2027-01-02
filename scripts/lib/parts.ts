@@ -39,6 +39,18 @@ export function stablePart(name: string): StablePart {
   return /t3code/.test(name) ? "a" : "b";
 }
 
+/** The test/final matrix legs needed for a tree: always TEST_PARTS, plus
+ * STABLE_PARTS when the stable group must run (`nixpkgs-stable` input or an
+ * open `stable-broken` issue), and `<part>-next` when the NixOS-stable
+ * snapshot is behind the tree's pins. */
+export function testLegs({ stable, stableNext }: { stable: boolean; stableNext: boolean }): string[] {
+  return [
+    ...TEST_PARTS,
+    ...(stable ? STABLE_PARTS : []),
+    ...(stableNext ? STABLE_PARTS.map((p) => `${p}-next`) : []),
+  ];
+}
+
 /** The part given on the command line (`--part=NAME`), checked against the
  * script's parts; undefined when none is given (the whole suite). */
 export function partArg<P extends string>(argv: string[], parts: readonly P[]): P | undefined {

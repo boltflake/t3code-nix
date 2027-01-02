@@ -1240,3 +1240,44 @@ test("evaluateChecks: a part evaluates its own checks, the desktop apps' and (re
   assert.deepEqual(Object.keys(evaluateChecks("x86_64-linux", "desktop", nix)).sort(), [...names].sort());
   assert.ok(!asked.some((a) => a.some((x) => x.includes("inherit (cs)"))));
 });
+
+test("parts.testLegs: returns default parts plus only the requested NixOS-stable groups", async () => {
+  const { testLegs } = await import("../scripts/lib/parts.ts");
+  assert.deepEqual(testLegs({ stable: false, stableNext: false }), ["desktop", "rest1", "rest2"]);
+  assert.deepEqual(testLegs({ stable: true, stableNext: false }), ["desktop", "rest1", "rest2", "a", "b"]);
+  assert.deepEqual(testLegs({ stable: false, stableNext: true }), ["desktop", "rest1", "rest2", "a-next", "b-next"]);
+  assert.deepEqual(testLegs({ stable: true, stableNext: true }), ["desktop", "rest1", "rest2", "a", "b", "a-next", "b-next"]);
+});
+
+test("cache.ts: cacheNeeded gates the cache job on allowlisted inputs, nixpkgs, latest Electron fallback, and open cache issues", async () => {
+  const { cacheInputs, cacheNeeded } = await import("../scripts/ci/cache.ts");
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { execFileSync } = await import("node:child_process");
+  const root = join(import.meta.dirname, "..");
+  const allowlist = JSON.parse(readFileSync(join(root, "ci", "cache-allowlist.json"), "utf8")) as string[];
+  const inputs = cacheInputs(allowlist);
+  assert.ok(inputs.has("nixpkgs"));
+  // Every allowlisted package maps to a real pin in versions/.
+  for (const pkg of allowlist) {
+    const pin = pkg.replace(/-unwrapped(?=-|$)/, "");
+    assert.ok(inputs.has(pin), `${pkg} maps to ${pin}`);
+    assert.ok(existsSync(join(root, "versions", `${pin}.json`)), `versions/${pin}.json exists`);
+  }
+  // Allowlisted pins, nixpkgs, latest fallback, and retry all require cache.
+  for (const names of [["t3code"], ["t3"], ["codex"], ["fx"], ["opencode"], ["pi"], ["nixpkgs"], ["t3code-nightly", "codex"]]) {
+    assert.equal(cacheNeeded(names, [], allowlist), true, names.join(","));
+  }
+  assert.equal(cacheNeeded(["claude-code"], ["t3code"], allowlist), true, "latest Electron fallback changes t3code-unwrapped");
+  assert.equal(cacheNeeded(["t3code-nightly"], [], allowlist, true), true, "open cache issue forces retry");
+  // Nightly-only, unfree-only, and nixpkgs-stable-only skip cache.
+  for (const names of [["t3code-nightly", "t3-nightly"], ["claude-code"], ["antigravity", "cursor-agent", "grok", "kiro-cli", "muse"], ["nixpkgs-stable"], []]) {
+    assert.equal(cacheNeeded(names, [], allowlist), false, names.join(","));
+  }
+  assert.equal(cacheNeeded(["t3code-nightly"], ["t3code-nightly"], allowlist), false, "nightly Electron fallback does not change cached packages");
+  // CLI matches.
+  const cli = join(root, "scripts", "ci", "cache.ts");
+  assert.equal(execFileSync(process.execPath, [cli, "needed", "t3code-nightly,t3-nightly"], { encoding: "utf8" }).trim(), "false");
+  assert.equal(execFileSync(process.execPath, [cli, "needed", "t3code-nightly", "--retry"], { encoding: "utf8" }).trim(), "true");
+  assert.equal(execFileSync(process.execPath, [cli, "needed", "claude-code", "--electron=t3code"], { encoding: "utf8" }).trim(), "true");
+  assert.equal(execFileSync(process.execPath, [cli, "needed", "codex"], { encoding: "utf8" }).trim(), "true");
+});

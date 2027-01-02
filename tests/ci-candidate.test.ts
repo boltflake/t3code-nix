@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import * as candidate from "../scripts/ci/candidate.ts";
 import { writeHeld } from "../scripts/ci/held.ts";
@@ -12,11 +13,11 @@ import { Fake } from "./fake-gh.ts";
 
 useCiFixtures();
 
-test("held: the resolve job's file lists the open holds", async () => {
+test("held: the resolve job's file lists the open holds and open-issue flags", async () => {
   const gh = new Fake();
   await issues.apply([obs("test-failed", "grok", "2", "d")], gh, now);
   const out = join(tmp, "held.json");
-  assert.deepEqual(await writeHeld(out, gh), { held: [{ package: "grok", version: "2" }] });
+  assert.deepEqual(await writeHeld(out, gh), { held: [{ package: "grok", version: "2" }], stableBroken: false, cacheRetry: false });
   assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), [{ package: "grok", version: "2" }]);
   await issues.apply([obs("test-failed", "muse", "3", "d")], gh, now);
   const result = await writeHeld(out, gh);
@@ -25,6 +26,19 @@ test("held: the resolve job's file lists the open holds", async () => {
   assert.deepEqual(held.sort((a, b) => a.package.localeCompare(b.package)), [
     { package: "grok", version: "2" }, { package: "muse", version: "3" },
   ], "the resolve job's hold file must keep both versions");
+
+  // Run-level update-failed does NOT trigger cacheRetry; per-system cache issues and stable-broken do.
+  await issues.apply([obs("update-failed", null, null, "run failed")], gh, now);
+  assert.deepEqual(issues.openFlags(gh.issueList), { stableBroken: false, cacheRetry: false });
+  await issues.apply([obs("stable-broken", null, null, "x86_64-linux: stable-unit")], gh, now);
+  assert.deepEqual(issues.openFlags(gh.issueList), { stableBroken: true, cacheRetry: false });
+  await issues.apply([obs("update-failed", null, null, "cache failed", "x86_64-linux")], gh, now);
+  assert.deepEqual(issues.openFlags(gh.issueList), { stableBroken: true, cacheRetry: true });
+  // Closing them clears both flags; nondeterministic on a system channel also sets cacheRetry.
+  await issues.apply([obs("stable-ok"), obs("cache-ok", null, null, "", "x86_64-linux")], gh, now);
+  assert.deepEqual(issues.openFlags(gh.issueList), { stableBroken: false, cacheRetry: false });
+  await issues.apply([obs("nondeterministic", "codex", null, "mismatch", "aarch64-linux")], gh, now);
+  assert.deepEqual(issues.openFlags(gh.issueList), { stableBroken: false, cacheRetry: true });
 });
 
 // A candidate repo with a nixpkgs lock, and holds in HELD_JSON.
@@ -132,4 +146,42 @@ test("candidate: a change under versions/stable/ is refused (only the publish jo
   mkdirSync(join(repo.work, "versions", "stable"));
   writeFileSync(join(repo.work, "versions", "stable", "grok.json"), pinText("grok", "2"));
   assert.throws(() => candidate.make(join(tmp, "c")), /written only by the publish job/);
+});
+
+test("candidate: legs skips unaffected NixOS-stable groups and recomputes behind for final subsets", () => {
+  const repo = new Repo({ codex: "1", "t3code-nightly": "0.1.0-n1", "nixpkgs-stable": "rev1" });
+  mkdirSync(join(repo.work, "versions", "stable"), { recursive: true });
+  writeFileSync(join(repo.work, "versions", "stable", "codex.json"), pinText("codex", "1"));
+  git(repo.work, "add", "-A");
+  git(repo.work, "commit", "-q", "-m", "snapshot");
+
+  // 1. Nightly-only on a current snapshot: neither stable nor stable-next.
+  let dir = repo.candidate({ "t3code-nightly": "0.1.0-n2" });
+  assert.deepEqual(candidate.legs(dir), ["desktop", "rest1", "rest2"]);
+  // With stable-broken open: adds stable (a, b), still no stable-next.
+  assert.deepEqual(candidate.legs(dir, undefined, true), ["desktop", "rest1", "rest2", "a", "b"]);
+  // CLI form matches.
+  const cli = join(import.meta.dirname, "..", "scripts", "ci", "candidate.ts");
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [cli, "legs", dir], { cwd: repo.work, encoding: "utf8" })),
+    ["desktop", "rest1", "rest2"]);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [cli, "legs", dir, "--stable-broken"], { cwd: repo.work, encoding: "utf8" })),
+    ["desktop", "rest1", "rest2", "a", "b"]);
+
+  // 2. Non-nightly pin + nightly + nixpkgs-stable: candidate needs all four stable legs,
+  //    but narrowing subsets flip stable / stable-next independently.
+  dir = repo.candidate({ codex: "2", "t3code-nightly": "0.1.0-n2", "nixpkgs-stable": "rev2" });
+  assert.deepEqual(candidate.legs(dir), ["desktop", "rest1", "rest2", "a", "b", "a-next", "b-next"]);
+  assert.deepEqual(candidate.legs(dir, "codex"), ["desktop", "rest1", "rest2", "a-next", "b-next"]);
+  assert.deepEqual(candidate.legs(dir, "nixpkgs-stable"), ["desktop", "rest1", "rest2", "a", "b"]);
+  // behind: true -> false when codex is dropped in final.
+  assert.deepEqual(candidate.legs(dir, "t3code-nightly"), ["desktop", "rest1", "rest2"]);
+
+  // 3. behind: false -> true when main is behind (codex 2 vs snapshot 1), candidate downgrades
+  //    codex back to 1 alongside nightly, and narrowing drops codex.
+  repo.bump("codex", "2");
+  git(repo.work, "add", "-A");
+  git(repo.work, "commit", "-q", "-m", "main behind");
+  dir = repo.candidate({ codex: "1", "t3code-nightly": "0.1.0-n3" });
+  assert.deepEqual(candidate.legs(dir), ["desktop", "rest1", "rest2"], "candidate matches snapshot again");
+  assert.deepEqual(candidate.legs(dir, "t3code-nightly"), ["desktop", "rest1", "rest2", "a-next", "b-next"], "final without downgrade is behind again");
 });

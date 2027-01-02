@@ -68,7 +68,11 @@ automatically through `t3code-unwrapped`'s closure and verified in
 name tracks nixpkgs' Electron version rather than a pin in `versions/`,
 `OWN_BUILDS` in `scripts/lib/nixcache.ts` recognizes `t3code-electron-X.Y.Z`
 as one of our own builds during nixpkgs bumps (while still checking that its
-`electron_N-bin` input is on `cache.nixos.org`). If the job fails for a
+`electron_N-bin` input is on `cache.nixos.org`). The cache job runs only when
+a publish changes an allowlisted package (or `nixpkgs`, or the latest channel's
+Electron fallback) or when a per-system cache failure issue (`update-failed` or
+`nondeterministic`) is open; nightly-only, unfree-only, and `nixpkgs-stable`
+publishes skip it. If the job fails for a
 system, an `update-failed: all (<system>)` issue stays open until a later
 publish pushes that system's packages; re-running the run's failed jobs
 pushes them sooner.

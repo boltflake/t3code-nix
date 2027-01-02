@@ -218,6 +218,25 @@ test("stable: publish without a move says why the snapshot is behind", async () 
   assert.equal(o.find((x) => x.kind === "stable-behind")!.detail, "t3code: 0.1.9\n\nwhy: stable-next failed: x86_64-linux: stable-next-unit");
 });
 
+test("stable: publish with no stable result files emits stable-current when current and fails closed when behind", async () => {
+  const repo = new Repo({ t3code: "0.1.9", "t3code-nightly": "0.1.9-n1" });
+  snapshot(repo, { t3code: "0.1.9" });
+  // Nightly-only on a current snapshot: no stable files -> moveOf returns behind/null, snapshotOf still sees current.
+  const dir1 = repo.candidate({ "t3code-nightly": "0.1.9-n2" });
+  const t1 = candidate.tree(dir1, "t3code-nightly");
+  const move1 = narrow.moveOf(new Map(), "candidate");
+  const o1 = await publish(dir1, ["t3code-nightly"], t1, new Fake(), env(), "origin", move1);
+  assert.deepEqual(kinds(o1), ["published", "stable-current"]);
+
+  // Behind tree without stable results: fail closed -> stable-behind with clear reason.
+  git(repo.work, "fetch", "-q", "origin");
+  git(repo.work, "reset", "-q", "--hard", "origin/main");
+  const dir2 = repo.candidate({ t3code: "0.2.0" });
+  const t2 = candidate.tree(dir2, "t3code");
+  const o2 = await publish(dir2, ["t3code"], t2, new Fake(), env(), "origin", move1);
+  assert.equal(o2.find((x) => x.kind === "stable-behind")!.detail, "t3code: 0.1.9\n\nwhy: stable-next had no complete result");
+});
+
 test("stable: the issues open and close on their own evidence", async () => {
   const gh = new Fake();
   await issues.apply([obs("stable-behind", null, null, "t3code: 0.1.9\n\nwhy: x"), obs("stable-broken", null, null, "x86_64-linux: stable-unit"),
