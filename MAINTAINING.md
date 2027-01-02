@@ -357,10 +357,19 @@ until a later run writes it again. An entry that still matches its bundled
 version and revision but is wrong after a code change fails the
 `electron-runtime` check.
 
-**The server's VM test.** `programs.t3code.server` is checked in the
-sandbox by `module-eval` and `server-unit`. Booting it in a NixOS VM needs
-KVM, so it isn't among the checks:
-`nix build .#legacyPackages.x86_64-linux.vmTests.server -L`. First check
-that `/dev/kvm` exists and that `nix config show system-features` lists
-`kvm` (on a script-installed Nix, the build users must be able to open
-`/dev/kvm`). Without it the test falls back to emulated QEMU.
+**The VM tests.** `programs.t3code.server` and the Home Manager server module
+are checked in the sandbox by `module-eval`, `server-unit`, and `hm-*`.
+Booting them in NixOS VMs needs KVM, so they aren't among the flake's checks
+or branch CI; `.github/workflows/vm-tests.yml` runs both weekly on `main`
+(once `UPDATES` is `true`) and on manual `workflow_dispatch` (which can target
+any branch). Locally, run them with:
+
+```sh
+nix build .#legacyPackages.x86_64-linux.vmTests.server -L
+nix build .#legacyPackages.x86_64-linux.vmTests.homeManager -L
+```
+
+First check that `/dev/kvm` exists and is accessible, and that
+`nix config show system-features` lists `kvm` and `nixos-test` (on a
+script-installed Nix, the build users must be able to open `/dev/kvm`).
+Without `kvm` in `system-features`, Nix refuses to build the VM tests.

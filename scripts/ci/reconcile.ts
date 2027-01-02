@@ -41,6 +41,7 @@ export const SCHEDULED: [string, string][] = [
   ["health.yml", "backstop-enabled"],
   ["pages.yml", "pages-enabled"],
   ["tooling.yml", "tooling-enabled"],
+  ["vm-tests.yml", "vm-tests-enabled"],
 ];
 
 /** {version: first commit on ref's history where `path` had it}. */

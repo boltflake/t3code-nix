@@ -729,3 +729,40 @@ test("workflows: one-shot watcher and live-site curl reads retry in bounded loop
   assert.match(health, /for attempt in 1 2 3; do\n\s+rm -f "\$out"\n\s+if curl -sS --fail-with-body --max-time 20 -H "Authorization: Bearer \$TOKEN" -o "\$out" "\$URL\/health" 2> "\$RUNNER_TEMP\/curl\.err"; then/);
   assert.ok(health.includes('if [ -f "$out" ]; then head -c 300 "$out"; fi'), "missing body file on pre-response curl error does not fail the step");
 });
+
+test("workflow: vm-tests runs server and homeManager VM tests on ubuntu-26.04 with KVM checks", () => {
+  const wf = workflow("vm-tests.yml");
+  assert.ok(Array.isArray(wf.on.schedule) && wf.on.schedule.length === 1, "scheduled weekly");
+  assert.ok("workflow_dispatch" in wf.on, "manual dispatch enabled");
+  assert.deepEqual(wf.permissions, { contents: "read" });
+  assert.equal(wf.concurrency.group, "vm-tests-${{ github.ref }}");
+  assert.equal(wf.concurrency["cancel-in-progress"], false);
+
+  const job = wf.jobs["vm-test"];
+  assert.ok(job, "vm-test job exists");
+  assert.equal(job.if, "github.event_name == 'workflow_dispatch' || (vars.UPDATES == 'true' && github.ref == 'refs/heads/main')");
+  assert.equal(job["runs-on"], "ubuntu-26.04");
+  assert.equal(job.strategy["fail-fast"], false);
+  assert.deepEqual(job.strategy.matrix.test, ["server", "homeManager"]);
+  assert.ok(job["timeout-minutes"] > 0 && job["timeout-minutes"] <= 60, "bounded job timeout");
+
+  const checkout = job.steps.find((s: any) => s.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkout?.with?.["persist-credentials"], false);
+  assert.equal(checkout?.with?.ref, undefined, "no hardcoded ref so manual dispatches test the selected branch");
+
+  const setupIndex = job.steps.findIndex((s: any) => s.uses === "./.github/actions/setup");
+  const kvmIndex = job.steps.findIndex((s: any) => s.name === "Check KVM and Nix system-features");
+  const runIndex = job.steps.findIndex((s: any) => s.name === "Run VM test");
+  assert.ok(setupIndex > 0 && kvmIndex > setupIndex && runIndex > kvmIndex, "setup -> KVM check -> VM test order");
+
+  const kvm = job.steps[kvmIndex];
+  assert.match(kvm.run, /\/dev\/kvm/);
+  assert.match(kvm.run, /nix config show system-features/);
+  assert.match(kvm.run, /for feature in kvm nixos-test;/);
+
+  const build = job.steps[runIndex];
+  assert.ok(build["timeout-minutes"] > 0 && build["timeout-minutes"] < job["timeout-minutes"], "step timeout fits inside job timeout");
+  assert.equal(build.env.TEST, "${{ matrix.test }}");
+  assert.doesNotMatch(build.run, /\$\{\{/, "no template expression inside shell run");
+  assert.equal(build.run.trim(), 'nix build --no-link --no-accept-flake-config -L ".#legacyPackages.x86_64-linux.vmTests.$TEST"');
+});
