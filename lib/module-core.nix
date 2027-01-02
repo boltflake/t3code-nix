@@ -6,9 +6,10 @@
 #
 #   packages:     this flake's own packages, by system
 #   stable:       the NixOS-stable set (legacyPackages.<system>.stable), by system
-#   serverBackup: by system, { unstable, stable }: version -> the database
-#                 copy script (lib/server-backup.nix), from the flake's own
-#                 package set, so both modules' ExecStartPre is one store path
+#   serverBackup: by system, { unstable, stable }: { version, keep ? 3 } ->
+#                 the database copy script (lib/server-backup.nix), from the
+#                 flake's own package set, so both modules' ExecStartPre is
+#                 one store path
 {
   packages,
   stable ? { },
@@ -327,6 +328,29 @@ in
             `t3code-nix doctor` only knows `home`.
           '';
         };
+
+        backup = {
+          enable = lib.mkOption {
+            type = lib.types.bool;
+            default = true;
+            description = ''
+              Whether to copy the server's SQLite database (`statev2.sqlite`)
+              into `t3code-nix-backups` before a new version of `t3` first
+              starts, so an older generation can be rolled back to with its
+              data.
+            '';
+          };
+
+          keep = lib.mkOption {
+            type = lib.types.ints.positive;
+            default = 3;
+            description = ''
+              How many database copies to keep in `t3code-nix-backups` (newest
+              first); older copies are removed after each new copy. Has no
+              effect when `backup.enable` is `false`.
+            '';
+          };
+        };
       };
 
       package = lib.mkOption {
@@ -614,12 +638,6 @@ in
         serviceConfig = {
           Type = "simple";
           WorkingDirectory = "%h";
-          # Before a new version first starts, a copy of the database it may
-          # migrate, so an older generation can be rolled back to with its
-          # data.
-          ExecStartPre = serverBackup.${system}.${if onStable then "stable" else "unstable"} (
-            lib.getVersion cli
-          );
           ExecStart = "${lib.getExe cli} serve";
           # t3 serve's exit on SIGTERM: a clean stop, not a failure.
           SuccessExitStatus = 130;
@@ -632,9 +650,6 @@ in
             # Home Manager's, which would leave out home.sessionPath.
             "__HM_SESS_VARS_SOURCED"
           ];
-          # The start is the database copy (t3 serve is Type=simple), which
-          # takes as long as a database of several GB takes to read.
-          TimeoutStartSec = "infinity";
           Restart = "always";
           RestartSec = 5;
           RestartPreventExitStatus = stateDirOwned;
@@ -645,6 +660,18 @@ in
           MemoryLow = "1536M";
           OOMScoreAdjust = 100;
           ManagedOOMPreference = "avoid";
+        }
+        // lib.optionalAttrs srv.backup.enable {
+          # Before a new version first starts, a copy of the database it may
+          # migrate, so an older generation can be rolled back to with its
+          # data.
+          ExecStartPre = serverBackup.${system}.${if onStable then "stable" else "unstable"} {
+            version = lib.getVersion cli;
+            inherit (srv.backup) keep;
+          };
+          # The start is the database copy (t3 serve is Type=simple), which
+          # takes as long as a database of several GB takes to read.
+          TimeoutStartSec = "infinity";
         }
         // lib.optionalAttrs (srv.environmentFile != null) { EnvironmentFile = srv.environmentFile; };
       };

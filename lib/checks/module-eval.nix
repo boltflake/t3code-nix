@@ -237,6 +237,25 @@
         server.enable = true;
         cli.allowUpstreamService = true;
       };
+      srvBackupOff = server { backup.enable = false; };
+      srvBackupOffKeep = server {
+        backup = {
+          enable = false;
+          keep = 5;
+        };
+      };
+      srvBackupKeepDefault = server { backup.keep = 3; };
+      srvBackupKeep1 = server { backup.keep = 1; };
+      srvBackupKeep5 = server { backup.keep = 5; };
+      srvBackupAliased = aliasedSystem {
+        server = {
+          enable = true;
+          backup = {
+            enable = lib.mkForce false;
+            keep = lib.mkDefault 5;
+          };
+        };
+      };
       cliAlone = system self.nixosModules.default { cli.enable = true; };
       compatAlone = system self.nixosModules.default { runtimeCompat = true; };
       unitOf = c: c.systemd.user.services.t3code-server;
@@ -1284,5 +1303,45 @@
         (builtins.head (installed srvAllowed "t3")).drvPath
         == (latestCli.override { allowUpstreamService = true; }).drvPath
         && latestCli.drvPath != (latestCli.override { allowUpstreamService = true; }).drvPath;
+      "server.backup defaults to enabled with keep = 3 and sets ExecStartPre and TimeoutStartSec" =
+        srvDefault.programs.t3code.server.backup == {
+          enable = true;
+          keep = 3;
+        }
+        && (unitOf srvDefault).serviceConfig ? ExecStartPre
+        && (unitOf srvDefault).serviceConfig.TimeoutStartSec == "infinity";
+      "server.backup.enable = false omits ExecStartPre and TimeoutStartSec" =
+        !((unitOf srvBackupOff).serviceConfig ? ExecStartPre)
+        && !((unitOf srvBackupOff).serviceConfig ? TimeoutStartSec)
+        && !failedAssertion srvBackupOff
+        && !((unitOf srvBackupOffKeep).serviceConfig ? ExecStartPre)
+        && !((unitOf srvBackupOffKeep).serviceConfig ? TimeoutStartSec)
+        && !failedAssertion srvBackupOffKeep;
+      "server.backup.keep preserves the default store path for 3, varies per count, and rejects non-positive values" =
+        (unitOf srvBackupKeepDefault).serviceConfig.ExecStartPre == (unitOf srvDefault)
+        .serviceConfig.ExecStartPre
+        &&
+          (unitOf srvBackupKeep1).serviceConfig.ExecStartPre != (unitOf srvDefault).serviceConfig.ExecStartPre
+        &&
+          (unitOf srvBackupKeep5).serviceConfig.ExecStartPre != (unitOf srvDefault).serviceConfig.ExecStartPre
+        &&
+          (unitOf srvBackupKeep1).serviceConfig.ExecStartPre != (unitOf srvBackupKeep5)
+          .serviceConfig.ExecStartPre
+        && fails (server { backup.keep = 0; }).programs.t3code.server.backup.keep
+        && fails (server { backup.keep = -1; }).programs.t3code.server.backup.keep
+        && fails (server { backup.keep = "3"; }).programs.t3code.server.backup.keep
+        &&
+          fails
+            (import ../server-backup.nix { inherit pkgs; } {
+              version = "1.0.0";
+              keep = 0;
+            }).drvPath;
+      "server.backup options work through the programs.t3code-nix alias" =
+        srvBackupAliased.programs.t3code.server.backup == {
+          enable = false;
+          keep = 5;
+        }
+        && !((unitOf srvBackupAliased).serviceConfig ? ExecStartPre)
+        && !((unitOf srvBackupAliased).serviceConfig ? TimeoutStartSec);
     } "";
 }

@@ -46,6 +46,8 @@ user is logged in.
 | `server.tailscaleServe.enable`, `.port` | `false`, `443` | serve over HTTPS on your tailnet via Tailscale Serve (needs `services.tailscale` and `tailscale set --operator=<user>`) |
 | `server.logLevel` | `null` (`Info`) | `T3CODE_LOG_LEVEL`: `All`, `Trace`, `Debug`, `Info`, `Warn`, `Error`, `Fatal`, or `None` |
 | `server.environmentFile` | `null` | `NAME=value` file read at start and kept out of the Nix store (absolute path or under `%h/`). Values win over module options; use `server.home` rather than `T3CODE_HOME` here so `t3code-nix doctor` knows it |
+| `server.backup.enable` | `true` | copies `statev2.sqlite` before a new server version first starts (`ExecStartPre`) |
+| `server.backup.keep` | `3` | how many database copies to retain (positive integer; newest kept, older removed) |
 
 ## Pairing and remote access
 
@@ -90,14 +92,20 @@ Connect uses your nixpkgs' `cloudflared` (must be `2025.6.1` or newer). Use
 
 ## Database copies
 
-Before a new version of the server first starts, the service backs up
-`~/.t3/userdata/statev2.sqlite` (via SQLite's online backup) to
+By default (`server.backup.enable = true`), before a new version of the
+server first starts, the service backs up `~/.t3/userdata/statev2.sqlite`
+(via SQLite's online backup) to
 `~/.t3/t3code-nix-backups/statev2-<previous version>-<time>.sqlite` and
-keeps the newest three (under `server.home` if set; `<previous version>` is
-`unknown` on first start against an existing database).
+keeps the newest `server.backup.keep` copies (default `3`, positive integer;
+under `server.home` if set; `<previous version>` is `unknown` on first start
+against an existing database).
 
 - Each backup is the full size of the database, which can be several GB
-  (`du -h ~/.t3/userdata/statev2.sqlite`).
+  (`du -h ~/.t3/userdata/statev2.sqlite`). Adjust `server.backup.keep` to
+  control disk usage, or set `server.backup.enable = false` to disable
+  pre-start copies altogether (disabling them omits `ExecStartPre` and
+  `TimeoutStartSec = "infinity"`, so no automatic rollback copy is taken
+  before upgrades).
 - If a rollback leaves the server unable to open a migrated database,
   quit the desktop app (and stop anything else using that T3 home) before
   restoring the matching backup (losing changes since then):

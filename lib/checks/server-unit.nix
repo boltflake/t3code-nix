@@ -14,7 +14,8 @@
   server-unit =
     let
       port = 37731;
-      unit =
+      evalUnit =
+        extra:
         (import (path + "/nixos/lib/eval-config.nix") {
           system = null;
           modules = [
@@ -24,10 +25,15 @@
               programs.t3code.server = {
                 enable = true;
                 inherit port;
-              };
+              }
+              // extra;
             }
           ];
         }).config.systemd.user.services.t3code-server;
+      unit = evalUnit { };
+      unitKeep1 = evalUnit { backup.keep = 1; };
+      unitKeep2 = evalUnit { backup.keep = 2; };
+      unitNoBackup = evalUnit { backup.enable = false; };
       env = removeAttrs unit.environment [ "PATH" ];
       version = lib.getVersion packages.t3;
     in
@@ -49,11 +55,17 @@
         [ ${lib.escapeShellArg unit.serviceConfig.KillMode} = mixed ] \
           || { echo "server KillMode must let the main process shut down its clients"; exit 1; }
         backup=${lib.escapeShellArg unit.serviceConfig.ExecStartPre}
+        backupKeep1=${lib.escapeShellArg unitKeep1.serviceConfig.ExecStartPre}
+        backupKeep2=${lib.escapeShellArg unitKeep2.serviceConfig.ExecStartPre}
         case "$backup" in
           /*) ;;
           *) echo "server ExecStartPre must run the backup without an ignore-failure prefix: $backup"; exit 1 ;;
         esac
         shellcheck "$backup"
+        [ ${lib.boolToString (unitNoBackup.serviceConfig ? ExecStartPre)} = false ] \
+          || { echo "backup.enable = false must omit ExecStartPre"; exit 1; }
+        [ ${lib.boolToString (unitNoBackup.serviceConfig ? TimeoutStartSec)} = false ] \
+          || { echo "backup.enable = false must omit TimeoutStartSec"; exit 1; }
         export HOME=$(mktemp -d)
         db=$HOME/.t3/userdata/statev2.sqlite
         dir=$HOME/.t3/t3code-nix-backups
@@ -148,6 +160,35 @@
         if $backup 2>/dev/null; then echo "a failed copy succeeded"; exit 1; fi
         chmod 700 $dir
         [ "$(cat $dir/last-version)" = 0.0.5 ]
+
+        # Configurable retention: keep = 1 retains only the newest backup.
+        k1=$HOME/keep1
+        mkdir -p "$k1/userdata" && cp "$db" "$k1/userdata/statev2.sqlite"
+        for v in 0.0.1 0.0.2 0.0.3; do
+          mkdir -p "$k1/t3code-nix-backups"
+          echo "$v" > "$k1/t3code-nix-backups/last-version"
+          T3CODE_HOME=$k1 "$backupKeep1"
+        done
+        set -- "$k1/t3code-nix-backups"/statev2-*.sqlite
+        [ "$#" = 1 ] || { echo "keep = 1 retained $# copies: $*"; exit 1; }
+        one "$k1/t3code-nix-backups"/statev2-0.0.3-*.sqlite
+        [ "$(sqlite3 "$k1/t3code-nix-backups"/statev2-0.0.3-*.sqlite 'select x from t where x = 42')" = 42 ]
+
+        # Configurable retention + pruning with spaces and backslashes in T3CODE_HOME.
+        tricky="$HOME/dir with space/sub\\dir"
+        mkdir -p "$tricky/userdata" && cp "$db" "$tricky/userdata/statev2.sqlite"
+        for v in 0.0.1 0.0.2 0.0.3 0.0.4; do
+          mkdir -p "$tricky/t3code-nix-backups"
+          echo "$v" > "$tricky/t3code-nix-backups/last-version"
+          T3CODE_HOME=$tricky "$backupKeep2"
+        done
+        set -- "$tricky/t3code-nix-backups"/statev2-*.sqlite
+        [ "$#" = 2 ] || { echo "keep = 2 with tricky T3CODE_HOME retained $# copies: $*"; exit 1; }
+        set -- "$tricky/t3code-nix-backups"/statev2-0.0.1-* "$tricky/t3code-nix-backups"/statev2-0.0.2-*
+        [ "$#" = 0 ] || { echo "old copies were not pruned under tricky T3CODE_HOME: $*"; exit 1; }
+        one "$tricky/t3code-nix-backups"/statev2-0.0.3-*.sqlite
+        one "$tricky/t3code-nix-backups"/statev2-0.0.4-*.sqlite
+        [ "$(sqlite3 "$tricky/t3code-nix-backups"/statev2-0.0.4-*.sqlite 'select x from t where x = 42')" = 42 ]
 
         # The server, configured by the unit's environment only.
         ${lib.concatStrings (lib.mapAttrsToList (n: v: "export ${n}=${lib.escapeShellArg v}
