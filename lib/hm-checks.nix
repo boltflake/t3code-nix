@@ -205,6 +205,24 @@ let
     server.enable = true;
   };
   serverOnly = ours { server.enable = true; };
+  serverBackupOff = ours {
+    server = {
+      enable = true;
+      backup.enable = false;
+    };
+  };
+  serverBackupKeepDefault = ours {
+    server = {
+      enable = true;
+      backup.keep = 3;
+    };
+  };
+  serverBackupKeep5 = ours {
+    server = {
+      enable = true;
+      backup.keep = 5;
+    };
+  };
   serverCodex = ours {
     server.enable = true;
     providers = [ "codex" ];
@@ -569,6 +587,26 @@ let
         };
       };
     };
+    backup-off = paired {
+      server = {
+        enable = true;
+        backup.enable = false;
+      };
+      nixos.programs.t3code.server = {
+        enable = true;
+        backup.enable = false;
+      };
+    };
+    backup-keep = paired {
+      server = {
+        enable = true;
+        backup.keep = 5;
+      };
+      nixos.programs.t3code.server = {
+        enable = true;
+        backup.keep = 5;
+      };
+    };
   };
 
   # A profile's store path, or null when it doesn't evaluate.
@@ -659,6 +697,41 @@ in
           && (u.Install.WantedBy or null) == [ "default.target" ]
           &&
             (u.Service.ExecStart or null) == [ "${(first (installed serverOnly "t3")).outPath}/bin/t3 serve" ];
+        "server.backup defaults to enabled with keep = 3, can be disabled, and varies with keep" =
+          let
+            uDefault = unitOf serverOnly;
+            uOff = unitOf serverBackupOff;
+            uKeep3 = unitOf serverBackupKeepDefault;
+            uKeep5 = unitOf serverBackupKeep5;
+          in
+          (cfgOf serverOnly).programs.t3code-nix.server.backup == {
+            enable = true;
+            keep = 3;
+          }
+          && uDefault.Service ? ExecStartPre
+          && (uDefault.Service.TimeoutStartSec or null) == "infinity"
+          && !(uOff.Service ? ExecStartPre)
+          && !(uOff.Service ? TimeoutStartSec)
+          && noneFailed serverBackupOff
+          && (uKeep3.Service.ExecStartPre or null) == (uDefault.Service.ExecStartPre or null)
+          && (uKeep5.Service.ExecStartPre or null) != (uDefault.Service.ExecStartPre or null)
+          && noneFailed serverBackupKeep5
+          &&
+            valueOr "caught"
+              (cfgOf (ours {
+                server = {
+                  enable = true;
+                  backup.keep = 0;
+                };
+              })).programs.t3code-nix.server.backup.keep == "caught"
+          &&
+            valueOr "caught"
+              (cfgOf (ours {
+                server = {
+                  enable = true;
+                  backup.keep = -1;
+                };
+              })).programs.t3code-nix.server.backup.keep == "caught";
         "the server needs Home Manager's systemd integration" =
           failsWith noSystemd "server.enable needs Home Manager's systemd.user.enable";
         "the module tells the NixOS module what it needs" =
@@ -1118,18 +1191,31 @@ in
         name: p:
         ''
           # Not the variables NixOS gives every unit (systemd.globalEnvironment).
-          lines() { grep -E '^(ExecStart|ExecStartPre|Environment|EnvironmentFile)=' "$1" | grep -vE '^Environment="(LOCALE_ARCHIVE|TZDIR)=' | sort; }
+          lines() { grep -E '^(ExecStart|ExecStartPre|TimeoutStartSec|Environment|EnvironmentFile)=' "$1" | grep -vE '^Environment="(LOCALE_ARCHIVE|TZDIR)=' | sort; }
           [ -s "${p.nixosUnit}" ] || { echo "${name}: NixOS unit is missing or empty"; exit 1; }
           [ -s "${p.homeUnit}" ] || { echo "${name}: Home Manager unit is missing or empty"; exit 1; }
           if ! diff <(lines ${p.nixosUnit}) <(lines ${p.homeUnit}); then
             echo "${name}: the units differ"; exit 1
           fi
           [ "$(lines ${p.nixosUnit} | wc -l)" -ge 6 ] || { echo "${name}: too few lines compared"; exit 1; }
-          # Both run the database copy first (the same, compared above).
-          for u in ${p.nixosUnit} ${p.homeUnit}; do
-            grep -q '^ExecStartPre=.*t3code-server-backup' $u || { echo "${name}: $u doesn't run the database copy first (ExecStartPre)"; exit 1; }
-          done
         ''
+        + (
+          if name == "backup-off" then
+            ''
+              for u in ${p.nixosUnit} ${p.homeUnit}; do
+                ! grep -q '^ExecStartPre=' $u || { echo "${name}: $u still has ExecStartPre"; exit 1; }
+                ! grep -q '^TimeoutStartSec=' $u || { echo "${name}: $u still has TimeoutStartSec"; exit 1; }
+              done
+            ''
+          else
+            ''
+              # Both run the database copy first (the same, compared above).
+              for u in ${p.nixosUnit} ${p.homeUnit}; do
+                grep -q '^ExecStartPre=.*t3code-server-backup' $u || { echo "${name}: $u doesn't run the database copy first (ExecStartPre)"; exit 1; }
+                grep -qxF 'TimeoutStartSec=infinity' $u || { echo "${name}: $u lacks TimeoutStartSec=infinity"; exit 1; }
+              done
+            ''
+        )
         + lib.optionalString (name == "quoted") ''
           # Its environmentFile is in both, not left out of both.
           for u in ${p.nixosUnit} ${p.homeUnit}; do

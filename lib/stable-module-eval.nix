@@ -49,6 +49,20 @@ let
     nixpkgs = "stable";
     server.enable = true;
   };
+  serverBackupOff = eval {
+    nixpkgs = "stable";
+    server = {
+      enable = true;
+      backup.enable = false;
+    };
+  };
+  serverBackupKeep = eval {
+    nixpkgs = "stable";
+    server = {
+      enable = true;
+      backup.keep = 5;
+    };
+  };
   explicit = eval {
     enable = true;
     nixpkgs = "stable";
@@ -112,6 +126,12 @@ let
       && !failedAssertion firewall;
     "the server runs the stable set's t3" =
       lib.hasPrefix "${stableCli}/bin/" server.systemd.user.services.t3code-server.serviceConfig.ExecStart;
+    "server.backup can be disabled or have its retention changed on stable" =
+      !(serverBackupOff.systemd.user.services.t3code-server.serviceConfig ? ExecStartPre)
+      && !(serverBackupOff.systemd.user.services.t3code-server.serviceConfig ? TimeoutStartSec)
+      &&
+        serverBackupKeep.systemd.user.services.t3code-server.serviceConfig.ExecStartPre
+        != server.systemd.user.services.t3code-server.serviceConfig.ExecStartPre;
     "an explicit package wins; the CLI stays stable, with the app's providers" =
       drvs (installed explicit "t3code") == [ explicit.programs.t3code.package.drvPath ]
       && map (p: p.passthru.unwrapped.drvPath) (installed explicit "t3") == [ set.t3-unwrapped.drvPath ]
