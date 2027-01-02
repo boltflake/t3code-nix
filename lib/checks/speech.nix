@@ -2,7 +2,7 @@
 {
   fetchurl,
   lib,
-  nodejs_26,
+  nodejs,
   packages,
   pinOf,
   pkgs,
@@ -148,7 +148,7 @@ let
     runCommand "koffi-vulkan"
       {
         nativeBuildInputs = [
-          nodejs_26
+          nodejs
           pkgs.patchelf
         ];
       }
@@ -182,7 +182,7 @@ let
   # Upstream's worker starts, as the server starts it, and lists devices.
   speechWorker =
     t3:
-    runCommand "${t3.name}-speech-worker" { nativeBuildInputs = [ nodejs_26 ]; } ''
+    runCommand "${t3.name}-speech-worker" { nativeBuildInputs = [ nodejs ]; } ''
       export HOME=$TMPDIR
       node ${speechScript}/speech-check.ts worker ${t3}/libexec/t3/t3
       touch $out
@@ -202,7 +202,7 @@ let
     runCommand "${t3.name}-speech-smoke"
       {
         nativeBuildInputs = [
-          nodejs_26
+          nodejs
           pkgs.espeak-ng
         ];
       }

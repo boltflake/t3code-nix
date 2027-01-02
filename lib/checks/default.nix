@@ -35,6 +35,7 @@
   homeManager ? throw "lib/checks/default.nix: no Home Manager source given",
 }:
 let
+  nodejs = nodejs_26;
   common = import ./common.nix {
     inherit
       fetchurl
@@ -55,7 +56,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
       fontconfig
       git
       makeFontsConf
-      nodejs_26
+      nodejs
       openssh
       packages
       pkgs
@@ -69,7 +70,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
     inherit
       fetchurl
       lib
-      nodejs_26
+      nodejs
       packages
       pkgs
       runCommand
@@ -82,7 +83,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
   (import ./acp.nix {
     inherit
       lib
-      nodejs_26
+      nodejs
       packages
       pkgs
       runCommand
@@ -92,7 +93,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
 
   # Preview browser.
   (import ./preview-browser.nix {
-    inherit (pkgs) coreutils;
+    inherit (pkgs) coreutils shellcheck;
     inherit
       getent
       lib
@@ -257,7 +258,7 @@ lib.foldl' lib.attrsets.unionOfDisjoint { } [
       fetchurl
       git
       lib
-      nodejs_26
+      nodejs
       pkgs
       runCommand
       typescript

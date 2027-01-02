@@ -5,7 +5,7 @@
   fetchurl,
   git,
   lib,
-  nodejs_26,
+  nodejs,
   pkgs,
   runCommand,
   typescript,
@@ -65,7 +65,7 @@ let
     runCommand "unit"
       {
         nativeBuildInputs = [
-          nodejs_26
+          nodejs
           git
           pkgs.actionlint
           pkgs.zizmor
@@ -78,7 +78,7 @@ let
       ''
         cp -r ${sources}/. . && chmod -R u+w .
         export HOME=$(mktemp -d)
-        node --test tests/*.test.ts
+        node --test --test-timeout=120000 tests/*.test.ts
         zizmor() {
           command zizmor --offline --strict-collection --no-progress \
             --config .github/zizmor.yml "$@"
@@ -181,7 +181,7 @@ let
   no-self-rev = runCommand "no-self-rev" { } ''
     # The flake's own revision only (a fetcher's `rev = …` is fine).
     if grep -rnE '\b(self|sourceInfo)\.(rev|shortRev|dirtyRev|dirtyShortRev|lastModified|lastModifiedDate|narHash)\b|\bsourceInfo\b' \
-        ${../../flake.nix} ${../../pkgs} ${../../nixos} \
+        ${../../flake.nix} ${../../default.nix} ${../../pkgs} ${../../nixos} ${../../home-manager} \
         $(find ${../.} -path '${../.}/checks' -prune -o -name '*.nix' -print); then
       echo "the Nix code above refers to the flake's revision"; exit 1
     fi
@@ -189,7 +189,8 @@ let
   '';
 
   # lib/cache.nix is the one definition of the binary cache; flake.nix's
-  # nixConfig (which Nix can't evaluate) and the README have to repeat it.
+  # nixConfig (which Nix can't evaluate), the templates, the README and
+  # docs/home-manager.md have to repeat it.
   cache-settings =
     let
       nixConfig = (import ../../flake.nix).nixConfig or null;
@@ -197,6 +198,7 @@ let
       templateConfig = (import ../../templates/default/flake.nix).nixConfig or null;
       hmTemplateConfig = (import ../../templates/home-manager/flake.nix).nixConfig or null;
       readme = builtins.readFile ../../README.md;
+      hmDoc = builtins.readFile ../../docs/home-manager.md;
     in
     conditions "cache-settings" (
       if cache.publicKey == null then
@@ -205,6 +207,7 @@ let
           "no cache, so the templates must have no nixConfig either" =
             templateConfig == null && hmTemplateConfig == null;
           "no cache, so the README must not give a key" = !lib.hasInfix ".cachix.org-1:" readme;
+          "no cache, so docs/home-manager.md must not give a key" = !lib.hasInfix ".cachix.org-1:" hmDoc;
         }
       else
         {
@@ -228,6 +231,8 @@ let
             };
           "the README must give lib/cache.nix's substituter and key" =
             lib.hasInfix cache.url readme && lib.hasInfix cache.publicKey readme;
+          "docs/home-manager.md must give lib/cache.nix's substituter and key" =
+            lib.hasInfix cache.url hmDoc && lib.hasInfix cache.publicKey hmDoc;
         }
     ) "";
 in

@@ -52,7 +52,7 @@ t3codeLinkPreviewBrowser() {
   case $base in
     "") base=$home/.t3 ;;
     "~") base=$home ;;
-    "~/"* | "~\\"*) base=$home/${base:2} ;;
+    \~/* | \~\\*) base=$home/${base:2} ;;
     /*) ;;
     *) if [ "$cli" = 1 ]; then base=$PWD/$base; else base=$home/$base; fi ;;
   esac

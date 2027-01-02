@@ -22,14 +22,15 @@ pkgs.writeShellScript "t3code-server-backup" ''
   # directory, %h.
   home=$(printf '%s' "''${T3CODE_HOME-}" | ${gnused}/bin/sed -z -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
   [ -n "$home" ] || home=$HOME/.t3
-  case $home in "~") home=$HOME ;; "~/"* | '~\'*) home=$HOME/''${home:2} ;; esac
+  case $home in "~") home=$HOME ;; \~/* | \~\\*) home=$HOME/''${home:2} ;; esac
   home=$(${coreutils}/bin/realpath -m -- "$home")
   db=$home/userdata/statev2.sqlite
   dir=$home/t3code-nix-backups
   version=${lib.escapeShellArg version}
   last=$(${coreutils}/bin/cat "$dir/last-version" 2>/dev/null || true)
   [ "$last" != "$version" ] || exit 0
-  ${coreutils}/bin/mkdir -p -m 700 "$dir"
+  ${coreutils}/bin/mkdir -p -- "$home"
+  [ -d "$dir" ] || ${coreutils}/bin/mkdir -m 700 -- "$dir"
   # A copy cut short by a stop or a shutdown.
   ${coreutils}/bin/rm -f -- "$dir"/*.part
   if [ -f "$db" ]; then
